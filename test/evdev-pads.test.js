@@ -44,15 +44,42 @@ test('parseInputEvents + applyEvents: PS down/up, face-button timestamp, SYN_DRO
     const events = ev.parseInputEvents(evBuf([[1, ev.BTN_MODE, 1], [1, 0x134, 1], [0, 0, 0]]));
     assert.deepEqual(events[0], { type: 1, code: ev.BTN_MODE, value: 1 });
     const st = ev.applyEvents(ev.emptyPadState(), events, 1000);
-    assert.deepEqual(st, { ps: true, lastFaceAt: 1000 });
+    assert.deepEqual(st, { ps: true, select: false, lastFaceAt: 1000, holdSince: null, holdFired: false });
     ev.applyEvents(st, [{ type: 1, code: 0x134, value: 0 }], 1100); // release does not update
     assert.equal(st.lastFaceAt, 1000);
     ev.applyEvents(st, [{ type: 1, code: 0x130, value: 2 }], 1200); // nor autorepeat
     assert.equal(st.lastFaceAt, 1000);
+    ev.applyEvents(st, [{ type: 1, code: ev.BTN_SELECT, value: 1 }], 1250);
+    assert.equal(st.select, true);
     ev.applyEvents(st, [{ type: 0, code: ev.SYN_DROPPED, value: 0 }], 1300);
-    assert.deepEqual(st, { ps: false, lastFaceAt: 0 });
+    assert.deepEqual(st, { ps: false, select: false, lastFaceAt: 0, holdSince: null, holdFired: false });
     // Truncated buffer: only the complete 24-byte records.
     assert.equal(ev.parseInputEvents(Buffer.alloc(30)).length, 1);
+});
+
+test('checkHoldCombo: PS + Select held for holdMs fires ONCE; releasing either re-arms it', () => {
+    const st = ev.emptyPadState();
+    assert.equal(ev.checkHoldCombo(st, 0, 2000), false);
+    ev.applyEvents(st, [{ type: 1, code: ev.BTN_MODE, value: 1 }], 0);
+    assert.equal(ev.checkHoldCombo(st, 100, 2000), false); // PS alone: nothing
+    ev.applyEvents(st, [{ type: 1, code: ev.BTN_SELECT, value: 1 }], 500);
+    assert.equal(ev.checkHoldCombo(st, 500, 2000), false); // the hold starts now
+    assert.equal(ev.checkHoldCombo(st, 2400, 2000), false);
+    assert.equal(ev.checkHoldCombo(st, 2500, 2000), true);
+    assert.equal(ev.checkHoldCombo(st, 4000, 2000), false); // still held: no repeat
+    ev.applyEvents(st, [{ type: 1, code: ev.BTN_SELECT, value: 0 }], 4100);
+    assert.equal(ev.checkHoldCombo(st, 4100, 2000), false);
+    ev.applyEvents(st, [{ type: 1, code: ev.BTN_SELECT, value: 1 }], 4200);
+    assert.equal(ev.checkHoldCombo(st, 4200, 2000), false);
+    assert.equal(ev.checkHoldCombo(st, 6200, 2000), true); // a new hold fires again
+});
+
+test('checkHoldCombo: a short tap (released before holdMs) does not fire', () => {
+    const st = ev.applyEvents(ev.emptyPadState(), [{ type: 1, code: ev.BTN_MODE, value: 1 }, { type: 1, code: ev.BTN_SELECT, value: 1 }], 0);
+    assert.equal(ev.checkHoldCombo(st, 0, 2000), false);
+    ev.applyEvents(st, [{ type: 1, code: ev.BTN_MODE, value: 0 }], 1500);
+    assert.equal(ev.checkHoldCombo(st, 1500, 2000), false);
+    assert.equal(ev.checkHoldCombo(st, 5000, 2000), false);
 });
 
 test('pickComboPad: exactly 1 hit → MAC; 0 / 2+ / expired window → none', () => {
@@ -114,6 +141,28 @@ test('createEvdevPads.resolveComboPad: the MAC of the pressing device from the e
         assert.deepEqual(pads.resolveComboPad(), { ok: true, matched: true, mac: '02:00:00:00:00:A1' });
         clock += ev.COMBO_WINDOW_MS + 10; // the window has expired
         assert.deepEqual(pads.resolveComboPad(), { ok: true, matched: false, mac: null });
+    } finally {
+        pads.stop();
+        fs.rmSync(t.root, { recursive: true, force: true });
+    }
+});
+
+test('createEvdevPads: PS + Select held on a pad → onHoldCombo once, with the pad', () => {
+    const t = makeTree();
+    let clock = 0;
+    const fired = [];
+    const pads = ev.createEvdevPads({ sysRoot: t.sys, devRoot: t.dev, now: () => clock, onHoldCombo: (pad) => fired.push(pad) });
+    try {
+        pads.start(); // the first rescan opens the devices
+        fs.appendFileSync(path.join(t.dev, 'event20'), evBuf([[1, ev.BTN_MODE, 1], [1, ev.BTN_SELECT, 1], [0, 0, 0]]));
+        pads.tick();
+        clock = ev.HOLD_COMBO_MS - 1;
+        pads.tick();
+        assert.equal(fired.length, 0);
+        clock = ev.HOLD_COMBO_MS;
+        pads.tick();
+        pads.tick();
+        assert.deepEqual(fired, [{ mac: '02:00:00:00:00:A1', name: 'DualSense Wireless Controller' }]);
     } finally {
         pads.stop();
         fs.rmSync(t.root, { recursive: true, force: true });

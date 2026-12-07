@@ -1,18 +1,23 @@
 // "What's new" panel after a self-update. The `renderer/main.js` init calls `maybeShowChangelog()`: if main returns `pending: true` (the
 // `pendingChangelog` marker is set), shows a one-off panel from the latest CHANGELOG.md section. ✕/○/PS = close → `dismiss-changelog` (the
 // marker is cleared).
-//
-// Load order: AFTER card-menu.js, BEFORE gamepad.js (pollGamepad references the `changelogPanel.isOpen()` flag + `handleChangelogInput`).
+
+import { BTN, edge, edgeRepeat } from './controller/controller-edge.js';
+import { btnIcon } from './controller/controller-labels.js';
+import { feedback } from './feedback.js';
+import { tr } from './i18n/i18n.js';
+import { HOME_EDGE_KEYS, buttonStates } from './state.js';
+import { $, createOverlay, emptyState, esc } from './util.js';
 
 // Lifecycle on the shared `createOverlay` (renderer/util.js). It opens by itself at startup (no opening button press) → empty entry state.
-const changelogPanel = createOverlay({
+export const changelogPanel = createOverlay({
     elementId: 'changelogOverlay',
-    syncOnClose: () => ({ states: buttonStates, keys: ['cross', 'ps'] }),
+    syncOnClose: () => ({ states: buttonStates, keys: HOME_EDGE_KEYS }),
     onOpen: (data) => renderChangelog(data),
     onClose: () => window.launcher.dismissChangelog(),
 });
 
-async function maybeShowChangelog() {
+export async function maybeShowChangelog() {
     let data;
     try {
         data = await window.launcher.getChangelog();
@@ -26,10 +31,10 @@ async function maybeShowChangelog() {
 // The lines of the `## …` section: `### X` → subheader, `- item` → list row, any other non-empty line → plain paragraph. Markdown markers
 // (`**`, `` ` ``) are simply stripped.
 function stripMd(s) {
-    return String(s).replace(/\*\*/g, '').replace(/`/g, '');
+    return String(s).replace(/\*\*/g, '').replace(/\x60/g, '');
 }
 
-function renderChangelog(data) {
+export function renderChangelog(data) {
     $('changelogTitle').textContent = data.heading
         ? tr('changelog.titleWith', { heading: data.heading })
         : tr('changelog.title');
@@ -50,9 +55,9 @@ function renderChangelog(data) {
     $('changelogContent').innerHTML = rows.join('') || emptyState(tr('changelog.empty'));
 }
 
-function closeChangelog(gp) { changelogPanel.close(gp); }
+export function closeChangelog(gp) { changelogPanel.close(gp); }
 
-function handleChangelogInput(gp) {
+export function handleChangelogInput(gp) {
     // Any "confirm/back/home" button closes it (the panel is purely informational).
     edge(changelogPanel.states, 'close',
         gp.buttons[BTN.cross]?.pressed || gp.buttons[BTN.circle]?.pressed || gp.buttons[BTN.ps]?.pressed,

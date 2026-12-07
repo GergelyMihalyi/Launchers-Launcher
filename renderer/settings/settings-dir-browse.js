@@ -1,8 +1,15 @@
 // Controller-driven folder browser for the Settings subviews — a SHARED factory (melonDS ROM folders, backup target folder, manual launcher
-// folder). The `browse-dir` IPC (lib/dir-browse.js) lists the host filesystem from home. Rows: "✓ choose this folder" / ".. up" / subfolders /
-// "⌨ Manual entry..." (on-screen keyboard). Draws into the calling subview's `#settingsContent`, with its own edge state; on close the caller's
-// `onClose(gp)` syncs. Load order: AFTER settings.js, BEFORE the subviews using it.
-// Background: docs/dev/renderer/settings.md#directory-browser-and-manual-launcher-path
+// folder). The `browse-dir` IPC (lib/dir-browse.js) lists the host filesystem from home. Rows: "✓ choose this folder" / ".. up" /
+// subfolders / "⌨ Manual entry..." (on-screen keyboard). Draws into the calling subview's `#settingsContent`, with its own edge state; on
+// close the caller's `onClose(gp)` syncs. Background: docs/dev/renderer/settings.md#directory-browser-and-manual-launcher-path
+
+import { navList, stepIndex } from '../controller/controller-edge.js';
+import { currentTag, tr } from '../i18n/i18n.js';
+import { openKeyboard } from '../keyboard.js';
+import { showStatus } from '../toast.js';
+import { $, emptyState, esc, skeletonList } from '../util.js';
+import { scrollSettingsFocusIntoView, subviewHint } from './settings-subview-kit.js';
+import { settingsView } from './settings.js';
 
 /**
  * @param {Object} o
@@ -16,7 +23,7 @@
  * @param {() => boolean} [o.isActive] is the calling view still open (default: `settingsView === viewId`)
  * @param {() => void} [o.scroll] scrolls the focused row into view (default: `scrollSettingsFocusIntoView`)
  */
-function createDirBrowser({
+export function createDirBrowser({
     viewId, isPicked = () => false, pickedTagKey = 'sv.tagAdded', onPick, onClose,
     ui = { content: 'settingsContent', title: 'settingsPanelTitle', hint: 'settingsPanelHint' },
     isActive = () => settingsView === viewId,

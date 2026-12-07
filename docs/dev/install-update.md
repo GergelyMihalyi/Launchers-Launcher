@@ -11,6 +11,7 @@ Files: `install.sh`, `get-launchers-launcher.sh`, `bootstrap.js`, `bin/*.sh`, `s
 - [Privileges](#privileges)
 - [`install.sh`](#installsh)
 - [Self-update and rollback](#self-update-and-rollback)
+- [Background launcher updates](#background-launcher-updates)
 - [The desktop entry](#the-desktop-entry)
 - [Electron major upgrade checklist](#electron-major-upgrade-checklist)
 
@@ -19,8 +20,8 @@ Files: `install.sh`, `get-launchers-launcher.sh`, `bootstrap.js`, `bin/*.sh`, `s
 ```
 BT controller connects ─► launchers-launcher-bt-trigger.service (user unit, runs from the repo)
                           └─ guards ─► bin/tv-mode-enter.sh ─► socket ─► launchers-launcher-watcher.sh (/usr/local/bin)
-                                                                         └─ npm start → node bin/start.js → electron . → bootstrap.js → main.js
-.desktop icon / XDG autostart ─► bin/launchers-launcher-show.sh ─► (running? front it : socket "launch", fallback npm start)
+                                                                         └─ bin/start.sh (exec) → electron . → bootstrap.js → main.js
+.desktop icon / XDG autostart ─► bin/launchers-launcher-show.sh ─► (running? front it : socket "launch", fallback bin/start.sh)
 ```
 
 - **`bootstrap.js` is the real Electron entry** (`package.json` `main`), not `main.js`. The single-instance lock lives
@@ -29,7 +30,7 @@ BT controller connects ─► launchers-launcher-bt-trigger.service (user unit, 
   `try { require('./main.js') } catch` because a syntax error **inside** `main.js` throws at `require()` (parse) time,
   which a try/catch *inside* `main.js` could never catch. It also installs global `uncaughtException` / `unhandledRejection`
   handlers for asynchronous start-up errors; **`unhandledRejection` is fatal only in the start-up window**
-  (first renderer load + `STARTUP_FATAL_GRACE_MS`; `lib/fatal-policy.js`), afterwards it is `log.error` + a counter in
+  (first renderer load + `STARTUP_FATAL_GRACE_MS`; `lib/startup/fatal-policy.js`), afterwards it is `log.error` + a counter in
   Diagnostics; `uncaughtException` is always fatal. **Scope: only the Node main process** — a broken
   `renderer/*.js` syntax error does not throw in main, and this mechanism does not cover it.
 - `__dirname`-relative code in `main.js` (assets, `CHANGELOG.md`, the `git`/`npm` `cwd`, the `preload.js` path) works from any
@@ -47,25 +48,34 @@ BT controller connects ─► launchers-launcher-bt-trigger.service (user unit, 
 | `bin/launchers-launcher-bt-trigger.sh` | the repo (`%h/launchers-launcher/bin/…`) | only after `systemctl --user restart launchers-launcher-bt-trigger.service` (a long-running `while true` — bash reads the whole block at start, so an edit does not reach the running process; this cost a live bug on 2026-09-12) |
 | `bin/tv-mode-enter.sh` | the repo | at the **next trigger** (a fresh process each time) |
 | `bin/launchers-launcher-show.sh` | the repo | at the next use |
+| `bin/launchers-launcher-steam-env.sh` | **`~/.local/share/launchers-launcher/steam-env.sh`** (the launcher copies it at every start — the Steam launch options name this fixed path) | at the next launcher start; never deleted, not even by `--uninstall` ([proton.md](proton.md#steam-games)) |
 
 All `bin/*.sh` and `install.sh` are **`shellcheck -S warning -x` clean** (`test/contracts/shell.test.js`: `bash -n`
 always, shellcheck with `t.skip()` when not installed; `npm run lint:shell` runs it via the npx cache — deliberately not a
 devDependency, it would pull in 124 packages).
 
 - **The watcher** (`launchers-launcher-watcher.sh`): the socket watcher and launcher lifecycle. **Crash-restart lives in the
-  script itself**, not in a systemd unit: `start_launcher()` records the `npm start` exit code (`LAUNCHER_RC`); in the
+  script itself**, not in a systemd unit: `start_launcher()` runs `bin/start.sh` (which `exec`s Electron, so `$!` and the exit code
+  are Electron's own; a checkout without it — e.g. after a self-update rollback to an older commit — falls back to `npm start`)
+  and records the exit code (`LAUNCHER_RC`); in the
   `while true` loop `LAUNCHER_RC != 0` (a crash) → an immediate restart without waiting for a socket message, with a burst
   limit `CRASH_MAX` (5) / `CRASH_WINDOW` (60 s) (env-overridable), beyond which it `break`s back to waiting on the socket;
   a clean exit (0, e.g. PS+○ / TV-mode exit → `app.quit()`) goes straight back to the top. A separate
   `systemd/launchers-launcher.service` was **deliberately not made** (dual life-cycle responsibility). The exit-code convention
   matters: a successful self-update / rollback does `app.relaunch(); app.exit(0)` so the watcher does not start a second
-  copy.
+  copy. The watcher writes its own log, `~/.local/share/launchers-launcher-watcher.log` (not rotated; Electron's stderr lands
+  there too).
 - **The BT trigger** and `tv-mode-enter.sh`: see [output-tv.md](output-tv.md#the-tv-mode-lifecycle). They read the sidecars
   ([infrastructure.md](infrastructure.md#sidecar-files-for-shell-scripts)).
-- **`launchers-launcher-show.sh`**: the `.desktop` icon's `Exec=`. Running → a second `npm start` → the `second-instance` handler
+- **`launchers-launcher-show.sh`**: the `.desktop` icon's `Exec=`. Running → a second `bin/start.sh` → the `second-instance` handler
   brings the window forward; not running → `printf 'launch' | ncat --send-only -U <watcher-socket>` (the `tv-mode-enter.sh`
-  pattern), fallback a direct `npm start`. Both scripts put the installed user-local Node first on `PATH`.
-- The repo **must** live at `~/launchers-launcher` (the user unit's `ExecStart` and the scripts rely on it).
+  pattern), fallback a direct `bin/start.sh`. Both scripts put the installed user-local Node first on `PATH`.
+- **The install folder is the user's choice** (default `~/launchers-launcher`). Nothing in the app depends on it (`__dirname`-relative);
+  the shell side gets it like this: `launchers-launcher-show.sh` derives it from its own path, the watcher reads
+  `LAUNCHERS_LAUNCHER_DIR` (the watcher unit's `Environment=`; default `~/launchers-launcher` — an older unit without the line keeps
+  working), the BT-trigger unit has it in `ExecStart`. The `systemd/*.service` templates carry the default `%h/launchers-launcher`,
+  which `install.sh` `install_unit()` rewrites (`sed`) to the real folder when copying. Moving the folder = run `install.sh` again
+  from the new place (units, `.desktop`, autostart entry are rewritten; the `xdg-autostart` entry is rewritten on the next start too).
 
 ## systemd user units
 
@@ -97,28 +107,39 @@ install -y` / `dnf install -y` / `pacman -S --needed --noconfirm`, with sudo; th
 `lib/host-deps/host-packages.js` `PACKAGE_MAP` — `test/contracts/host-packages-mirror.test.js`) → if Node is missing or below
 `engines.node` (**Debian 13's `nodejs` is 20.x**), download the official Node into `~/.local/share/launchers-launcher/node` (no sudo:
 `nodejs.org/dist/latest-v<major>.x/` → `SHASUMS256.txt` → the `linux-x64`/`arm64` `.tar.xz` → `sha256sum -c` → extract into
-`node.new`, swap on success; verified on a scratch HOME with v22.23.3; `curl` + `xz` then join the package list) → `npm install` →
+`node.new`, swap on success; verified on a scratch HOME with v22.23.3; the major is `engines.node`'s — 24 since 2026-12-06; `curl` +
+`xz` then join the package list. **An install from before the bump keeps its Node 22**: the self-update does not check Node, its
+`npm install` only warns on the `engines` mismatch, the app runs on Electron's Node — only `bin/start-plan.js` (+
+`lib/startup/ozone-platform.js`) runs on the PATH `node`, so that chain stays free of Node 24-only APIs) → `npm install` →
 `flatpak remote-add --user --if-not-exists flathub` → for a CEC device the `video` group question → the `.desktop` icon
 (`setup_desktop_entry()`: `sed` of the `@REPO@` token in `share/launchers-launcher.desktop` into `~/.local/share/applications/`)
 → optionally (with confirmation) the watcher into `/usr/local/bin` + the two user units + `systemctl --user enable --now`.
 **The watcher runs from `/usr/local/bin`: the auto-start step re-copies it.**
 
-- Required: `git`, `kscreen-doctor` (not on GNOME), `pactl`, `bluetoothctl`, `gdbus` (+ `npm` if Node is the distro's); optional:
-  `ncat`, `flatpak`, `zstd`, `cec-ctl` (only with `/dev/cec*`). Package names verified for Debian (`kscreen-doctor` →
-  `libkscreen-bin`; `kscreen` is the KCM module); Fedora (`pactl` → `pulseaudio-utils`, since `pipewire-utils` has no `pactl`;
-  `kscreen-doctor` → `libkscreen`) and Arch names are from documentation, **not verified on a machine**. `check_node_version`
+- Required: `git`, `which` (the launcher's command lookup — [infrastructure.md](infrastructure.md#host-dependencies)),
+  `kscreen-doctor` (not on GNOME), `pactl`, `bluetoothctl`, `gdbus` (+ `npm` if Node is the distro's); optional: `ncat`,
+  `flatpak`, `zstd`, `cec-ctl` (only with `/dev/cec*`). **Every package name is verified by a real install** on Debian 13,
+  Fedora 45 and Arch ([install smoke test](testing.md#install-smoke-test-in-containers), 2026-12-05, `cec-ctl` → `v4l-utils`
+  included). Not obvious: Debian `kscreen-doctor` → `libkscreen-bin` (`kscreen` is the KCM module), Fedora `pactl` →
+  `pulseaudio-utils` (`pipewire-utils` has no `pactl`). `check_node_version`
   enforces `package.json` `engines.node` (`sort -V`) as a hard requirement (Electron's install script fails on older).
 - Flags: `--yes` / `-y` (yes to every question, including auto-start), `--no-packages` (print the missing, the old behaviour),
-  `--dry-run`, `--uninstall`. An unknown distro only prints. `LAUNCHERS_LAUNCHER_OS_RELEASE` for tests. `do_install` compares the
-  resolved path (a `launchers-launcher` → repo symlink works).
+  `--no-autostart` (skip the auto-start chain without asking, also with `--yes` — for a machine without a user systemd, such as the
+  [install smoke test](testing.md#install-smoke-test-in-containers)), `--dry-run`, `--uninstall`. An unknown distro only prints. `LAUNCHERS_LAUNCHER_OS_RELEASE` for tests. `check_repo_dir` accepts any folder
+  the user can write whose path has no whitespace / `% | & \ " ' $` / backtick (it goes into `sed` replacements, an unquoted
+  `ExecStart=` and a systemd `%`-specifier context).
 - **`get-launchers-launcher.sh`** is the one-line bootstrap (`curl -fsSL …/get-launchers-launcher.sh | bash`, `| bash -s -- --yes`):
-  installs git if missing (one question), clones into `~/launchers-launcher` (or `pull --ff-only`), then
+  installs git if missing (one question), asks for the install folder (default `~/launchers-launcher`; `LAUNCHERS_LAUNCHER_DIR`
+  skips the question, `--yes` / no tty takes the default; `~`/relative paths are expanded, the same character rule as `install.sh`),
+  clones there (or `pull --ff-only`), then
   `exec install.sh "$@" </dev/tty` (the `curl | bash` stdin is the script itself). **⚠️ The GitHub repo is private
   (2026-09-25) — an anonymous HTTPS clone / raw URL does not work; until then
   `LAUNCHERS_LAUNCHER_REPO=git@github.com:<owner>/Launchers-Launcher.git ./get-launchers-launcher.sh`.**
 - The launcher itself can install missing commands (Diagnostics / wizard; [infrastructure.md](infrastructure.md#host-dependencies)).
 - Tests: `test/contracts/install-sh.test.js` (arg handling + `--dry-run` scenarios with a trimmed `PATH`, a fake os-release and a
-  **temporary HOME** — including a `launchers-launcher` → repo symlink), `shell.test.js` (+ `get-launchers-launcher.sh`).
+  **temporary HOME** — including a `launchers-launcher` → repo symlink; `REPO_DIR` is the resolved path), `shell.test.js`
+  (+ `get-launchers-launcher.sh`), and the real install on clean distro images:
+  [`tools/install-smoke.sh`](testing.md#install-smoke-test-in-containers) (by hand, not in CI).
 
 ## Self-update and rollback
 
@@ -146,19 +167,51 @@ operation in reverse. **Still to verify on the machine:** that `git fetch/pull` 
   (network) may leave it uncertain until a future start — rare and no worse than the old fully manual instruction.
 - **Rollback marker:** after a successful pull (+ npm install) `pendingUpdateRollback = { fromSha, appliedAt }` is written with the
   pre-pull HEAD SHA, then `app.relaunch(); app.exit(0)`. It is **cleared** (a) on a healthy start — `main.js` `app.whenReady()`
-  after `createWindow()`/`applyStartupOutputs()`/`startRunningPoll()`, with a guarded read+write (no needless disk write on a normal
+  after `createWindow()`/`applyStartupOutputs()`/`startLauncherWatchers()`, with a guarded read+write (no needless disk write on a normal
   start), (b) in `performPendingRollback()` — only after a **successful** `git reset --hard` (a failed reset keeps the marker and the
   caller does *not* relaunch into a still-broken state, leaving it to the watcher's crash-restart). `isValidRollbackTarget(pending)`
   checks the marker is a hex SHA. If the next start's new code does not come up, `bootstrap.js` (both its `uncaughtException` and
   `unhandledRejection` paths) calls `performPendingRollback(repoRoot, log)`: `git reset --hard` and `app.relaunch();
   app.exit(0)` (**the same exit-code convention as a successful `apply-update`**); no valid marker → `app.exit(1)` **without**
   relaunch, left to the watcher's crash restart, as for any unhandled `uncaughtException` today. `GIT_RESET_TIMEOUT_MS` 15 s.
-- **"What's new":** after the pull `pendingChangelog = <HEAD sha>`; the next start shows a one-off panel parsed from the top of
-  `CHANGELOG.md` (`lib/update/changelog.js` `parseLatestSection(md)` → `{ heading, lines }`).
+- **"What's new":** after the pull `pendingChangelog = <HEAD sha>`; the next start shows a one-off panel with the first
+  **non-empty** section of `CHANGELOG.md` (`lib/update/changelog.js` `parseLatestSection(md)` → `{ heading, lines }`): a release
+  commit starts with a fresh, empty `## [Unreleased]`, and the panel must show the release under it.
 - **Dependency report** (Update view's "Dependencies" section): [infrastructure.md](infrastructure.md#diagnostics-log-startup-timeline-format-drift);
   report-only — packages update with the repo's commits.
 - Tests: `test/update/self-update.test.js` uses real temp git repos (an `origin` + `work` clone pair with a real `@{u}`), temp
   `XDG_CONFIG_HOME`, `isValidRollbackTarget`, `performPendingRollback`.
+
+## Background launcher updates
+
+Goal (user request, 2026-12-03): no update dialog should pop up when a game is launched, so the launcher updates the **added**
+launchers/emulators itself, in the background. `lib/update/app-updates.js` `createAppUpdater` (built in `lib/ipc/update-ipc.js`,
+started by `main.js` after the startup warm-up, aborted by `onLaunchSequenceStart`):
+
+- **When:** first check `APP_UPDATE_START_DELAY_MS` (2 min) after the warm-up, then every `APP_UPDATE_TICK_MS` (30 min). A tick only
+  runs if `appAutoUpdate` is on (default **on**), the last completed run is older than `APP_UPDATE_INTERVAL_MS` (12 h, `appUpdates.lastRunAt`),
+  and no launch sequence / host package install is active. A session start **aborts** the run (SIGTERM to `flatpak`, `AbortSignal` into
+  `lib/net.js`); an aborted run does not set `lastRunAt`, so the next tick retries. Not in safe mode (the warm-up branch).
+- **Flatpak:** only the app ids of the added `flatpak run <id>` launchers, **per installation** (`flatpak list --app
+  --columns=application,installation,version` → `--user` / `--system` / `--installation=<name>`; `flatpak update` defaults to the system
+  installation, so mixed user/system installs need separate calls), `flatpak update -y --noninteractive <ids>`
+  (`FLATPAK_UPDATE_TIMEOUT_MS`, 30 min — a runtime update can be hundreds of MB). No password: the polkit `org.freedesktop.Flatpak.app-update` /
+  `runtime-update` actions are `allow_active=yes` (checked on Fedora 45). A version before/after the run → `updated` / `up-to-date`.
+- **Native updaters** (`NATIVE_UPDATERS`, launcher id → factory; only for a launcher whose `cmd` is not `flatpak`). Today: **RPCS3 AppImage**
+  (`lib/update/rpcs3-update.js`): the command resolved on `PATH` + `realpath`; only an AppImage (ELF + `AI\x02` at offset 8) that the user can
+  write, and only while RPCS3 is not running. It queries RPCS3's own update API (`https://update.rpcs3.net/?api=v3&c=<commit>&os_type=linux&os_arch=x64`;
+  the commit comes from the first line of `~/.cache/rpcs3/RPCS3.log`, an unknown commit still gets `latest_build`), compares the **sha256 of
+  the local file** with `latest_build.linux.checksum` (the log is stale after our own update, the hash is not), downloads next to the
+  AppImage, checks size + sha256 + header, keeps the old one as a hard-linked `<file>.launchers-launcher.bak`, and swaps with one rename.
+  The download URL must start with `https://github.com/RPCS3/`. It also sets `[Meta] checkUpdateStart=false` in
+  `~/.config/rpcs3/GuiConfigs/CurrentSettings.ini` (RPCS3 source: `gui_settings.h` `m_check_upd_start`; values `true`/`false`/`auto`/`background`),
+  so RPCS3 itself never asks at startup.
+- **Steam is deliberately left out** (user decision). Lutris (rpm) and other distro packages are the package manager's job.
+- UI: Settings → Launchers → *Launcher updates* (`renderer/settings/settings-app-updates.js`): the on/off row, "Update now" (`run-app-updates`,
+  ignores the interval but not a running game), the last run per launcher. `app-updates-changed` pushes the state; after an automatic run
+  that updated something the renderer toasts the names.
+- A new native updater = a module with `run({ launcher, signal, isRunning })` → `{ status, from?, to?, reason? }` + one `NATIVE_UPDATERS` row.
+- Tests: `test/update/app-updates.test.js`, `test/update/rpcs3-update.test.js`.
 
 ## The desktop entry
 
@@ -173,24 +226,29 @@ half a year. When Settings → System → Update's "Dependencies" section shows 
 Step one or two majors at a time, never ten: the single native failure of the 28 → 44 jump (the missing `ozone-platform=wayland` →
 SIGSEGV) only showed up on the machine and was hard to pin down.
 
-1. **Preparation (agent/sandbox):** a branch `electron-<N>`; bump `package.json` `electron` and `npm install` (the `postinstall`
-   downloads the binary); read the intermediate majors' breaking changes (`webPreferences` defaults, `sandbox`, `contextBridge`,
+1. **Preparation (agent/sandbox):** a branch `electron-<N>` **in a separate `git worktree`** (the live install runs from the
+   checkout: an `npm install` there would hand the new binary to the watcher's next start); bump `package.json` `electron` and
+   `npm install` (the `postinstall` downloads the binary); read the intermediate majors' breaking changes (`webPreferences` defaults, `sandbox`, `contextBridge`,
    `webContents` events such as `render-process-gone`/`will-navigate`, `app.getGPUFeatureStatus`, `BrowserWindow`
    fullscreen/`showInactive`); `npm run typecheck` (Electron's own `electron.d.ts` shows removed APIs as errors); `npm test` +
    `npm run test:e2e` at several resolutions (`E2E_WIDTH=3840 E2E_HEIGHT=2160`, `E2E_WIDTH=2560 E2E_HEIGHT=1080`); compare
    screenshots between the old and new version (`E2E_SHOTS=<folder>` on both branches, then a pixel diff — 28 ↔ 44 differed
-   by ≤ 0.03 % (font anti-aliasing) and the search view 0.4–0.8 % (sub-pixel shift); look at anything bigger by eye); review the
-   Chromium switches (`main.js` `app.commandLine.appendSwitch`) — a removed flag does not fail, it is silently ineffective.
+   by ≤ 0.03 % (font anti-aliasing) and the search view 0.4–0.8 % (sub-pixel shift), 44 ↔ 45 only in the clock and a toast's fade
+   phase; look at anything bigger by eye); run the harness once by hand (`env -u ELECTRON_RUN_AS_NODE
+   node_modules/electron/dist/electron test/e2e/harness.js --headless --no-sandbox`) and read its stderr for `(electron) …
+   deprecated` warnings and new Chromium errors; review the Chromium switches (`main.js` `app.commandLine.appendSwitch`) — a removed flag does not fail, it is silently ineffective.
 2. **Machine test (the user, from a normal terminal — not from the Update sub-view):** a native crash (SIGSEGV) is not caught
    by `bootstrap.js`'s rollback, and `git reset` would leave the new binary in `node_modules`. So stop the watcher first:
    `systemctl --user stop launchers-launcher-watcher.service`, then `cd ~/launchers-launcher && git fetch && git checkout electron-<N> &&
    npm install && npm start`; the way back is `git checkout main && npm install` (the old zip is in `~/.cache/electron`), then
    start the watcher again. The manual list (all passed on 28 → 44): clean start with no black/flickering window and Diagnostics
-   → Version showing GPU on and the right graphical platform; theme + background without a flash; the controller basics (◀▶,
+   → Version showing GPU on and the right graphical platform; the colours match the old version — if they look off, measure before changing anything:
+   a KWin screenshot of a visible fullscreen window under both versions (44 ↔ 45 were pixel-identical; turning Chromium's
+   Wayland colour management off is what made it darker — see [platforms.md](platforms.md#wayland-vs-x11-ozone)); the home screen without a flash; the controller basics (◀▶,
    held-repeat, ✕ launch, △ Games, Select Settings, Start power menu); sound + rumble and no "unknown error" overlay; a Steam
    game (the launcher hides, no desktop flash on exit, it returns fullscreen); Heroic + RetroArch + a flatpak emulator launch and
-   return; switching to a running launcher (● RUNNING) and returning when the PID disappears; melonDS PS closes the game (the
-   kill-watch's un-hidden window); the PS combos (evdev); the foreground guard retaking focus; the screensaver after the set time
+   return; switching to a running launcher (● RUNNING) and returning when the PID disappears; PS + Select held closes a running
+   game (evdev, the launcher hidden); the PS combos (evdev); the foreground guard retaking focus; the screensaver after the set time
    and not starting on focus loss; the Games panel (cover grid, lazy covers, search with the docked keyboard); Settings (BT list,
    audio output, startup output + "Keep this display?" countdown); TV mode (start on the TV: monitor + audio + CEC; ○ held exits →
    desktop monitor/audio back); a second start (the `.desktop` icon) raises the existing window; the watcher's crash-restart

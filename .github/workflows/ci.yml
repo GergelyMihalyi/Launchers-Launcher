@@ -9,14 +9,42 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      # The unit and contract tests need no Electron binary; the e2e smoke test (not run here) does.
+      # The unit and contract tests need no Electron binary; the e2e job below does.
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+
+  # The real index.html in an offscreen Electron window (test/e2e/): `--ozone-platform=headless` needs no display server, so no xvfb.
+  # With CI set, a missing Electron binary fails the run instead of skipping it.
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      # `npm ci`'s postinstall (install-electron) downloads the Electron zip into ~/.cache/electron; keyed by the lockfile.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci
+      # The unit tests once more on Electron's own Node (what the main process runs on: its V8 / BoringSSL build, not the setup-node one).
+      - run: npm run test:electron
+      - run: npm run test:e2e
+        env:
+          E2E_SHOTS: ${{ runner.temp }}/e2e-shots
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-shots
+          path: ${{ runner.temp }}/e2e-shots
+          if-no-files-found: ignore

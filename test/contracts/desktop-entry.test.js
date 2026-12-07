@@ -44,5 +44,5 @@ test('bin/launchers-launcher-show.sh — executable + messages the watcher socke
     const src = fs.readFileSync(p, 'utf8');
     assert.match(src, /launchers-launcher\.sock/);
     assert.match(src, /ncat --send-only -U/);
-    assert.match(src, /npm start/); // fallback / second-instance
+    assert.match(src, /bash bin\/start\.sh/); // fallback / second-instance
 });

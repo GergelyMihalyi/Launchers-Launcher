@@ -1,6 +1,6 @@
 'use strict';
 
-// lib/ipc/recent-ipc.js — favorites / Continue / "recently played" / statistics / game details.
+// lib/ipc/recent-ipc.js — favorites / Continue / "recently played" / statistics / launch options.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,7 +9,7 @@ const { withTempHome, writeFile } = require('../helpers/fs.js');
 const { fakeIpcMain } = require('../helpers/ipc.js');
 const { registerRecentIpc } = require('../../lib/ipc/recent-ipc.js');
 
-function registered({ recent = [], loadGames = () => [], emulatorSources = {}, usageMap = {} } = {}) {
+function registered({ recent = [], usageMap = {} } = {}) {
     const ipcMain = fakeIpcMain();
     const calls = [];
     let favorites = [{ source: 'steam', id: '620', name: 'Portal 2', cover: null }];
@@ -22,13 +22,12 @@ function registered({ recent = [], loadGames = () => [], emulatorSources = {}, u
         usage: {
             getFavoriteGames: () => favorites,
             toggleFavoriteGame: (entry) => { favorites = [...favorites, entry]; return { favorite: true, list: favorites }; },
+            setFavoriteOrder: (keys) => { calls.push(['order', keys]); return { ok: true, list: [...favorites].reverse() }; },
         },
         recentCovers: {
             withResolvedAllCovers: (list) => list.map((g) => ({ ...g, resolved: true })),
             ensureAllFavoriteCovers: () => calls.push('ensure-covers'),
         },
-        emulatorSources,
-        loadGames,
         getActiveLaunchers: () => [],
         findInstalledSteamGames: () => [],
         defaultSteamRoot: () => '/steam',
@@ -38,11 +37,11 @@ function registered({ recent = [], loadGames = () => [], emulatorSources = {}, u
     return { ipcMain, calls, h };
 }
 
-test('registerRecentIpc — the favorites/Continue/statistics/details channels', () => {
+test('registerRecentIpc — the favorites/Continue/statistics/launch option channels', () => {
     const { ipcMain } = registered();
     assert.deepEqual(ipcMain.channels().sort(), [
-        'clear-cover-override', 'get-continue-games', 'get-favorite-games', 'get-game-details', 'get-game-launch-option', 'get-games-sort-stats', 'get-usage-stats',
-        'list-cover-images', 'list-games-recent', 'note-games-seen', 'set-cover-override', 'set-game-launch-option', 'toggle-favorite-game',
+        'get-continue-games', 'get-favorite-games', 'get-game-launch-option', 'get-games-sort-stats', 'get-usage-stats', 'note-games-seen',
+        'set-favorite-order', 'set-game-launch-option', 'toggle-favorite-game',
     ]);
 });
 
@@ -56,23 +55,23 @@ test('favorites: resolved cover + downloading the missing ones, the toggle gives
     assert.deepEqual(calls, ['ensure-covers', 'ensure-covers']);
 });
 
-test('list-games-recent / get-continue-games — 10 and 3 items, with manual cover override', async () => {
+test('set-favorite-order — the keys go through, the answer\'s list gets the covers too', () => {
+    const { ipcMain, calls } = registered();
+    const res = ipcMain.invoke('set-favorite-order', ['b', 'a']);
+    assert.equal(res.ok, true);
+    assert.ok(res.list.every((g) => g.resolved));
+    assert.deepEqual(calls, [['order', ['b', 'a']], 'ensure-covers']);
+});
+
+test('get-continue-games — the combined list, with manual cover override', async () => {
     await withTempHome(async (home) => {
         const pcsx2 = writeFile(path.join(home, 'Pictures', 'launchers-launcher', 'covers'), 'pcsx2/SCUS-97472.png', 'x');
         const recent = Array.from({ length: 12 }, (_, i) => ({ key: i ? `x-${i}` : 'pcsx2-game-SCUS-97472', cover: null }));
         const { h } = registered({ recent });
-        const list = (await h.listGamesRecent()).items;
-        assert.equal(list.length, 10);
+        const list = await h.getContinueGames();
+        assert.equal(list.length, 8);
         assert.equal(list[0].cover, pcsx2);
-        assert.equal((await h.getContinueGames()).length, 8);
     });
-});
-
-test('get-game-details — the native playtime through loadGames of games-ipc (Steam)', async () => {
-    const { h } = registered({ loadGames: (id) => (id === 'steam' ? [{ appid: '620', lastPlayed: 1700000000 }] : []) });
-    const res = await h.getGameDetails({ kind: 'steam', key: 'steam-game-620', name: 'Portal 2', params: { appid: '620' } });
-    assert.equal(res.ok, true);
-    assert.deepEqual(res.native, { playtimeMs: null, lastPlayedAt: 1700000000000, label: 'Steam' });
 });
 
 test('get-games-sort-stats — only game-level, measurable usage entries, in ms', async () => {
@@ -91,3 +90,4 @@ test('get-games-sort-stats — only game-level, measurable usage entries, in ms'
         'ryujinx-game-x': { at: 0, totalMs: 1000, added: 0 },
     });
 });
+

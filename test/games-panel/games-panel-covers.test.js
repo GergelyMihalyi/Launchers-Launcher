@@ -5,9 +5,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { requireRenderer } = require('../helpers/renderer-env.js');
 const {
     retroCoverBatchLabels, visibleMissingCoverIds,
-} = require('../../renderer/games-panel/games-panel-covers.js');
+} = requireRenderer('games-panel/games-panel-covers.js');
 
 // Lazy cover download of the RetroArch system ROM grid.
 function makeGames(labels, covers = {}) {

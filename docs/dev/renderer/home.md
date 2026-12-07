@@ -1,104 +1,61 @@
-# Home screen
+# Home-screen helpers (`renderer/home/`)
 
-Code: `renderer/home/*` (`carousel.js`, `card-menu.js`, `quick-power.js`, `idle.js`, `warmup.js`, `idle-power.js`,
-`tips.js`), plus the markup in `index.html`.
+The home screen itself is the sidebar layout — [sidebar.md](sidebar.md) (`renderer/sidebar/`, registered as `homeView`,
+[overview.md](overview.md#home-screen-homeview)). `renderer/home/` holds the pieces around it: the per-launcher menu
+(`card-menu.js`), the quick power menu (`quick-power.js`), the screensaver (`idle.js`) + the idle auto-suspend / controller
+disconnect (`idle-power.js`), the first-use tips (`tips.js`) and the warm-up indicator (`warmup.js`). The earlier classic carousel
+(cards, quick-launch bar, Continue bar) lives on the `classic-ui` git branch (frozen — [history.md](../history.md)).
 
 ## Contents
 
-- [Carousel](#carousel)
-- [Quick-launch bar under the focused card](#quick-launch-bar-under-the-focused-card)
-- [Continue bar](#continue-bar)
-- [Card quick actions](#card-quick-actions)
+- [Launcher menu](#launcher-menu)
 - [Quick power menu](#quick-power-menu)
 - [Screensaver](#screensaver)
 - [Startup splash](#startup-splash)
 
-## Carousel
+## Launcher menu
 
-Cards are **absolutely positioned** on a `.cards` stage (no flex/gap). `layoutCarousel()` computes, for each card, a
-**ring offset** relative to the focused one (`ringOffset(i, focused, n)` — the short way round, signed) and sets
-inline `transform` / `opacity` / `z-index` / `pointer-events` from `computeCarouselPos(baseWidth)`: `center` =
-`scale(1)` + `.focused`; `left`/`right` = `translateX(∓0.71×baseWidth) scale(0.66)` at opacity 0.4; `far-*` = off
-screen, opacity 0. With N ≥ 3 launchers exactly 3 cards are visible; N = 2 → centre + right; N = 1 → centre only.
-
-- **Inline transforms, not CSS classes**: theme CSS (`.card.focused { transform }`) would out-rank a class under the
-  `:root[data-theme]` prefix; themes' `.card.focused` transforms were removed. `.card.focused` now only carries the
-  border and glow — the "size" comes from `scale(1)` vs `scale(0.66)`.
-- **Spacing from the measured width** (`measureCardWidth()` → `getComputedStyle(cards[0]).width`; `transform` does not
-  change it, so the shrunk side cards report the same base) — no JS copy of the CSS `vh` values. `resize` re-runs
-  `layoutCarousel()` (resolution change when entering TV mode). Card size is `vh`-based `clamp()`: follow that
-  pattern for any scalable card element.
-- **Animation:** transition `cubic-bezier(0.34, 1.4, 0.64, 1)` (a slight overshoot); the blurred `.card-bg` icon
-  moves with a **parallax** (`CARD_BG_PARALLAX = 0.1` of the card's `p.x`, opposite direction); `data-motion=off`
-  disables both. **Wrap teleport:** when navigating makes a card's offset jump by more than 1 (wrapping round), for
-  one frame it gets `.no-anim` and is placed at the off-screen point of the destination side, then a
-  `requestAnimationFrame` re-enables the animation and slides it home (a reflow `void card.offsetWidth` between
-  the steps; the pending rAF recomputes a fresh offset so quick consecutive navigation doesn't drift). `win31`
-  keeps `transition: none` so the carousel snaps.
-- `renderCards()` ends with `cardPrevOffset.clear()` + `layoutCarousel()` + `renderRecentBar()` +
-  `updateCarouselPeek()`; `updateFocus()` only sets `focusedIndex` + `layoutCarousel()`. Edge "peek" arrows
-  (`#carouselPeek{Left,Right}`, faint `‹ ›`, `z-index: 0`, only with more than 3 cards, `peek-breathe` animation).
-- **Initial focus = the most recently launched launcher** (`mostRecentLauncherIndex`), set by `initLaunchers()`
-  after `renderCards()`, **only on the first load**.
-- **Per-launcher accent:** the optional `accent` (`#rrggbb`) → `cardAccent(l)` (regex-validated: the hex is
-  interpolated into a `style` attribute) → `style="--card-accent:<hex>"` on the `.card`; CSS uses
-  `var(--card-accent, var(--accent))`; the glow colour goes through the `--focus-glow-color` token (default
-  `var(--accent)`, the `.card` rule sets it to `var(--card-accent, var(--accent))`; `--focus-shadow` uses
-  `color-mix(... var(--focus-glow-color) N%, transparent)`). `neon`/`nintendo`/`deck` honour it; `win31`/`oled`
-  exclude it with `& .card { --card-accent: var(--accent) !important }`.
-- The **Games pseudo-card** (`GAMES_CARD`, id `__games__`) is appended by `renderCards()` and is deliberately not in
-  `launchers` ([../games-panel.md](../games-panel.md#the-panel-ui)).
-- Each `.card` also gets a blurred background icon (`<img class="card-bg">`, same `src`, `z-index: -1`,
-  `filter: blur()`, `opacity: var(--card-bg-opacity)`; error → `display: none`, not the fallback icon).
-  Icons: `assets/icons/<id>.(png|svg)`, referenced by a relative path; `renderCards()` binds an `error` listener
-  → `FALLBACK_ICON`, so a missing file is not a broken-image glyph. A new launcher: download the icon there and
-  reference it relatively.
-
-## Quick-launch bar under the focused card
-
-`#recentBar` (below `.cards`) shows the **focused** card's `recentGames` (from the `launchersWithUsage()` payload) as
-mini cover icons (`<button class="recent-game">`, cover `<img>` via `fileUrl()` with an `error` fallback to the
-`.recent-game-noart` title placeholder); only on the focused card; fixed `min-height` so the layout doesn't jump
-between launchers; empty list → the bar is empty but keeps its space. Colour `var(--accent)`.
-- `recentBarFocus` (global in `carousel.js`): `-1` = on the card, `0..2` = in the bar. The main navigation branch in
-  `gamepad.js` handles it (the bar is part of the main nav, not its own overlay): in the bar ◀▶ steps between
-  icons, ▼ enters (if any), ▲ returns, ✕ calls `launchRecentGame(entry)`. **A short ○ does not step back** (the main
-  nav watches ○ for the 5 s TV-mode-exit hold) — only ▲.
-- `launchRecentGame(entry)` follows the games-panel launch helpers (`isLaunching` + `showLoading` + the `kind`'s
-  `launch*` + `armLaunchWatchdog`). `renderRecentBar()` is called from `renderCards()`, `updateFocus()`,
-  `initLaunchers()` (after the initial focus) and `onAppClosed`; `updateFocus()` resets `recentBarFocus`.
-
-## Continue bar
-
-`#continueBar` (in `.container`, after `.header`, above the carousel) shows the **latest games of all sources**
-(`get-continue-games` = `globalRecentGames(8)` merged with Lutris; `CONTINUE_BAR_MAX` = 8). No push channel: `ipc.js`
-`onRunningChanged` / `onAppClosed` and `initLaunchers()` call `refreshContinueBar()` (fetch + render). Empty → `bar.hidden =
-true` (unlike `#recentBar` it takes no space; the `.container` loses `has-continue`). The focused item's cover is
-**blurred in the background** (`#continueBackdrop`, `updateContinueBackdrop()`; `data-motion="off"` = no cross-fade),
-and a still-running launcher-started game adds a "▶ BACK" first item ([../launching.md](../launching.md#cancel-resume-session-summary)).
-- **Vertical three-zone navigation** (`nav*` helpers in `gamepad.js`, `continueFocus` in `state.js`): continue bar
-  (top) ↔ cards (middle) ↔ `#recentBar` (bottom); ▲ from the cards enters the continue bar, ▼ returns; ◀▶ steps between
-  icons; ✕ launches `continueBarGames()[continueFocus]`; `inContinueBar()` / `inRecentBar()` guards; `updateFocus()`
-  resets both. The keyboard fallback goes through the same `nav*` helpers.
-
-## Card quick actions
-
-On the focused **real** launcher card (not the Games card, not the bars — `focusedLauncherCardId()`) a **long ✕**
-(550 ms, `handleCardCrossInput()`; a short ✕ launches **on release** = `navActivate`) **or an immediate □** opens a
-standalone `.settings-overlay` (`cardMenuOpen`, `handleCardMenuInput`, after the games-panel branch in `pollGamepad`);
-□ was added because the hold was undiscoverable. `closeCardMenu(gp)` → `syncEdge(buttonStates, gp, ['cross','ps'])`;
-on entry `{ cross: true }`.
-- **Root page:** "Move to the front" (`setLauncherOrder([id, …rest])`) / "Open games" / "Accent colour ▸" /
-  "Remove" (only `l.custom`). **The row indexes vary per launcher** ("Open games" appears only for some), so returning
-  from the accent page computes the focus with `cardMenuRootRows().findIndex(r => r.id === 'accent')`, never a
-  hard-coded `1`.
+`renderer/home/card-menu.js` — the `#cardMenuOverlay` popup, opened **anchored next to a launcher tile** of the sidebar's grids
+(`openAnchoredCardMenu`, sidebar-views.js: the `anchored` class + `--pop-x/--pop-y`, removed again by the overlay's `onClose`) — but
+**only the `actions` page is anchored**: `renderCardMenu` writes the page into the overlay's `data-page`, and every other page (the
+settings + category / accent / covers) opens in the middle with tighter rows (styles/sidebar/04-sidebar-grids.css); after each render
+the focused row is scrolled into view (a long list scrolls inside the 82vh panel):
+✕ on a launcher / emulator tile = the `actions` page, □ = the settings page directly (user decision 2026-12-03 — earlier △; △ only
+undoes a removal). `createOverlay` lifecycle, on entry
+`{ cross: true }`, on close `syncEdge(buttonStates, gp, HOME_EDGE_KEYS)`.
+- **The ONE place of every per-launcher setting** (user decision 2026-11-30). Pages (`cardMenuPage`):
+  `actions` — Launch (`launchLauncher`) / Its games / Launcher settings ▸; `root` — the settings: Category ▸ / Accent colour ▸ /
+  Native-flatpak variant… + Set the folder manually… (only a dual-variant catalog entry — `cardMenuCatalog`, the
+  catalog's static fields fetched once on the first open) / Custom ROM folder… (`launcherCanHaveRomSource`) / ROM folders… (melonDS, `launcherHasRomDirs`) / **Frame generation (Lossless
+  Scaling): ready|set up ▸** (only when the launcher is in the frame-generation status `apps` and not `unsupported` — fetched on
+  every open, `loadCardMenuFrameGen`, TTL-cached main-side; the row appears late on the first open and the focus stays on its row
+  by id; ✕ = `openFrameGenWizardFor(id)`, the wizard scoped to this emulator, docs/dev/frame-gen.md) / **One entry per game:
+  on (USA first)|off** (only the `retroarch` launcher: ✕ flips the `retroOneVariant` pref — the variants of a RetroArch title collapsed in
+  the Games panel, [../launchers/retroarch.md](../launchers/retroarch.md#duplicates-and-variants); the value is refetched on every
+  RetroArch open, `loadCardMenuRetroOneVariant`, and the `pref-changed` push — `PREF_PUSH` → `onRetroOneVariantPref` — redraws the row,
+  toasts and calls `homeView.refreshGameCounts()`) / **Download missing covers ▸** (only `retroarch`: page `covers`,
+  `renderer/home/card-menu-covers.js` — per system the missing boxarts + what the libretro-thumbnails listing has of them + the size,
+  ✕ starts a system / every system or stops the background job; its state push `retroarch-covers-state` toasts each finished run,
+  [../launchers/retroarch.md](../launchers/retroarch.md#download-every-missing-cover)) / **Emulator setup…** (the emulators of `EMU_SETUP_LAUNCHER_IDS`: closes the
+  menu and opens Settings → Games → Emulator setup, [../emu-setup.md](../emu-setup.md#checklist)) / Move to
+  the front (`setLauncherOrder([id, …rest])`) / Remove
+  (only `l.custom`); `category` — the built-in categories + `customSections`, ✕ = `setLauncherCategory`; `accent`; `covers` (above —
+  `renderCardMenu` / `handleCardMenuInput` hand it to `card-menu-covers.js` in one line each).
+  ○ on `root` steps back to `actions` if it came from there (`cardMenuFromActions`). **The row indexes vary per
+  launcher**, so a sub-page's ○ returns onto its row by id (`cardMenuBackToRoot(rowId)`), never a hard-coded index.
+- **Variant / manual folder / ROM folder(s)** run their multi-step pickers in Settings → Launchers: the row calls
+  `openLauncherRowAction(id, item)` (settings-launcher-row-menu.js) — it opens that sub-view, focuses the launcher and starts the
+  same □-menu item (`runPendingLauncherRowAction`); if the item is not offered (e.g. one variant installed), the □ menu stays open.
 - **Remove = confirm + undo:** the first ✕ only arms (`.armed`, "ONCE MORE ✕…", resets after
   `CARD_REMOVE_ARM_MS` 3 s; navigating/closing also disarms), the second calls `removeLauncher`. Then for
   `CARD_REMOVE_UNDO_MS` (8 s) the toast reads "NAME REMOVED · △ UNDO" (`showStatus(..., { ms })`) and the home screen's
-  △ calls `undoLauncherRemoval()` → `undo-remove-launcher`. The main process keeps a one-element trash for
+  △ (`handleSidebarContentInput` checks `launcherUndoPending()` before the tile's own △)
+  calls `undoLauncherRemoval()` → `undo-remove-launcher`. The removal step itself is `removeLauncherWithUndo(id, name)`,
+  shared with Settings → Launchers (same arm + undo there) — the undo half lives in `renderer/home/launcher-remove-undo.js`
+  (loaded before `card-menu.js`). Main logs `launcher removed: <id>` / `launcher restored: <id>`. The main process keeps a one-element trash (`lib/launcher-list/launcher-trash.js`) for
   `LAUNCHER_REMOVE_UNDO_MS` (30 s) with the entry, its order position and its custom ROM sources; the imported icon
   is deleted when the trash empties. A new removal finalises the earlier one.
-- **"Open games" row:** shown only if `launcherHasGamesEntry(l.id)`: the id is in `LAUNCHER_ID_TO_GAMES_SOURCE`
+- **"Its games" row** (`actions`): shown only if `launcherHasGamesEntry(l.id)`: the id is in `LAUNCHER_ID_TO_GAMES_SOURCE`
   (usually 1:1 with the panel's source id: ryujinx/pcsx2/cemu/rpcs3/ppsspp/dolphin/melonds/duckstation/lutris/
   steam; `retroarch` → `'retro'`, as there is no single RetroArch list) **or** `l.id === 'heroic'` (its three stores
   have no single `heroic` filter). On select, `openLauncherGamesFromCardMenu(id, gp)` **closes the menu first**,
@@ -107,7 +64,7 @@ on entry `{ cross: true }`.
   panel flash). Heroic: `pickHeroicSource(gameRows)` filters to the first non-empty store in
   `HEROIC_SOURCE_PRIORITY = ['gog','legendary','nile']` (L2/R2 hops to another; there is deliberately no combined
   virtual `heroic` filter). `openGamesPanel(initialSource)` takes the starting source.
-- **Accent page:** the fixed `CARD_ACCENT_PALETTE` (8 hex + "Default") as `.theme-swatch` swatches; ✕ =
+- **Accent page:** the fixed `CARD_ACCENT_PALETTE` (8 hex + "Default") as `.theme-swatch` colour swatches; ✕ =
   `setLauncherAccent({ id, accent })` (`null` clears). A fixed palette, not HSV (the overlay is 85 % opaque).
   The `suppressLaunchersToast` flag swallows the generic "ORDER SAVED" toast (the menu shows its own).
 - Keyboard fallback: `cardMenuKey(btnIndex)` (the `settingsKey` pattern, shared `synthPadFrame`).
@@ -115,8 +72,8 @@ on entry `{ cross: true }`.
 ## Quick power menu
 
 Start/Options/Menu (`BTN.start`, `buttons[9]`) opens, from **anywhere** on the home screen, a standalone overlay:
-Power off / Reboot / Sleep / Close program. `quickPowerOpen`, `handleQuickPowerInput`, `closeQuickPowerMenu(gp)` →
-`syncEdge(buttonStates, gp, ['cross','ps','start'])`, on entry `{ cross: true }`. `QP_ROWS`: `poweroff`/`reboot`/`suspend`
+Power off / Reboot / Sleep / Close program. `createOverlay` (`quickPower`), `handleQuickPowerInput`; closing syncs
+`HOME_EDGE_KEYS` (`syncOnClose`), on entry `{ cross: true }`. `QP_ROWS`: `poweroff`/`reboot`/`suspend`
 (`armed: true`, two-step ✕) + `quit` (`armed: false`, immediate `window.launcher.quit()` — the same as the PS combo;
 the watcher restarts the launcher at the next BT trigger). No new IPC (`systemAction`/`quit` already existed).
 Hand-rolled `edge()` input (not `navList`: "armed" is a third state next to focus/selection), through
@@ -172,17 +129,30 @@ its flame shrinks to the logo's short one → the lettering **"LAUNCHERS / LAUNC
 (final frame = the logo, rocket + lettering centred; no controller). The program's user-visible name is *Launchers Launcher*.
 - **Parts:** `index.html` `#bootSplash` (first element of `<body>`: an inline SVG, 1280×720 viewBox — the controller/smoke are in the design's own coordinates inside `.sp-world`, the CSS places them — the letters are *paths*, so no
   font/network is needed at the first paint) + `styles/08-boot-splash.css` + `renderer/boot/boot-splash.js` (a boot script after
-  `#cards`, outside the renderer bundle). **Pure CSS animation**, no JS frame loop.
+  `#sbMenu`, outside the renderer bundle). **Pure CSS animation**, no JS frame loop.
 - **Timeline** (the `sp-total` animation on the root = 3.4 s; the delays/durations of the parts sum to that —
   `test/contracts/boot-splash.test.js` guards it): fade-in 0–0.5 s · ignition 0.5–1.2 s · lift-off 1.2–2.7 s (the rocket flies to the logo position, the world drops away, the flame goes long → short) · lettering 2.3–3.4 s.
-- **Dismissal = BOTH:** the real cards are drawn (`boot-splash.js` observes `#cards`: `renderCards()` overwrites the
-  `.card-skeleton` placeholders — no coupling to renderer code) **and** `sp-total` ended. The animation always plays through
+- **Dismissal = BOTH:** the home screen is drawn (`boot-splash.js` observes the menu rail `#sbMenu` getting its rows — no coupling
+  to renderer code) **and** `sp-total` ended. The animation always plays through
   (user decision) — a fast start does not cut it short; a slow start holds the final frame (the flame keeps flickering).
   Then `.is-leaving` fades it out (0.45 s) and the element is removed. A 20 s failsafe removes it anyway.
+- **Skip + input lock (2026-12-02, user request):** a **new** button press (or a key) during the splash jumps to the final frame
+  (`boot-splash.js` `skip()`: the finite animations are `finish()`ed — the infinite twinkle/flicker keep running), holds it for
+  `SKIP_HOLD_MS` (0.5 s), then fades (still only once the home screen is drawn). **No input reaches the UI behind the splash**: the
+  gamepad loop's `splashBlocksInput()` (`renderer/gamepad.js`, first thing after the idle check — not even L1/R1 or a PS combo) swallows
+  every frame while `#bootSplash` exists, sends the skip as a `splash-skip` DOM event on the root (the boot script is outside the bundle),
+  and after the splash is gone keeps blocking **until every button is released** — so the skipping press never acts on the home screen or
+  the setup wizard. Sticks/axes are not checked (a drifting stick or a trigger axis resting at −1 would keep the gate shut). Keys: a
+  window-capture `keydown` listener in `boot-splash.js` swallows them (except while the fatal overlay is shown).
+- **Starts over when the window is shown (2026-12-05):** at startup the window is created hidden while the outputs switch
+  ([output-tv.md](../output-tv.md#the-window-during-the-startup-switch)) and the page — and this animation — already run. The
+  `startup-window-shown` push (`onStartupWindowShown`) sets every splash animation's `currentTime` back to 0, unless it already
+  ended, was skipped or is leaving — so it is seen whole. A missed push (the boot script not yet loaded) only means it started
+  moments early. The e2e boot scenario checks it.
 - **The BASE style is the final frame**; keyframes only give the `from` state (`both` fill). So `data-motion="off"` (the global
   `animation: none !important`) leaves a **static logo** — and the `animationcancel` event (or `animationName === 'none'` at
-  the first style resolve) marks the animation done, so the static logo goes away as soon as the cards are ready.
-- **Theme-independent** (fixed `#0E1120` / `#FF7A1A`; the theme is not necessarily applied at the first paint). `z-index: 340`:
+  the first style resolve) marks the animation done, so the static logo goes away as soon as the menu is ready.
+- **Fixed colours** (`#0E1120` / `#FF7A1A`; no stylesheet is needed for the first paint). `z-index: 340`:
   above the screensaver (300), below the brightness/night filters (350/351) and the fatal error overlay (400).
 - The renderer reload (fatal overlay ✕, renderer-crash recovery) shows it again — the only reload triggers.
 - **Offscreen tools:** `test/e2e/harness.js` has a scenario that checks the splash is removed (and not before 3.3 s);

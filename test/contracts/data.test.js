@@ -39,6 +39,16 @@ function assertValidLauncher(l, where) {
             assert.ok(typeof c === 'string' && /^[A-Za-z0-9][A-Za-z0-9._+-]*$/.test(c), `${where}: nativeCmd a plain command name: ${c}`);
         }
     }
+    // Optional `renamedFrom`: old, end-of-life Flathub app IDs of the same app (Flathub renames — e.g. Jellyfin); an added
+    // launcher still carrying one is rewritten at startup (`applyFlatpakRenames`). Only on a flatpak entry, never its own id.
+    if ('renamedFrom' in l) {
+        assert.equal(l.cmd, 'flatpak', `${where}: renamedFrom only makes sense with a flatpak cmd`);
+        assert.ok(Array.isArray(l.renamedFrom) && l.renamedFrom.length, `${where}: renamedFrom a non-empty array`);
+        for (const old of l.renamedFrom) {
+            assert.match(old, /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*){2,}$/, `${where}: renamedFrom a flatpak app id: ${old}`);
+            assert.notEqual(old, l.args[l.args.indexOf('run') + 1], `${where}: renamedFrom must not list the current app id`);
+        }
+    }
     // Optional `nativeArgs`: the native variant's arguments
     // (Steam: Big Picture flags) — only next to `nativeCmd`, a string array.
     if ('nativeArgs' in l) {
@@ -69,6 +79,11 @@ test('every icon points to a local, existing file (assets/icons/)', () => {
             `${l.id}: missing icon file: ${l.icon}`,
         );
     }
+});
+
+test('every catalog entry has a category (launcher / emulator / media — the sidebar layout\'s sections)', () => {
+    const { BUILTIN_CATEGORIES } = require('../../lib/launcher-list/launcher-list.js');
+    for (const l of catalog) assert.ok(BUILTIN_CATEGORIES.includes(l.category), `${l.id}: category ${l.category}`);
 });
 
 test('every catalog entry has an accent color', () => {
@@ -124,32 +139,5 @@ test('flatpak catalog entries are of the form "run <appid>"', () => {
     for (const l of catalog.filter((e) => e.cmd === 'flatpak')) {
         const i = l.args.indexOf('run');
         assert.ok(i !== -1 && l.args[i + 1], `${l.id}: "run <appid>" is missing from args`);
-    }
-});
-
-// --- Background manifest (data/backgrounds.json) ---
-const backgrounds = readJson('data/backgrounds.json');
-
-test('backgrounds.json — valid schema (id / label / 2-hex swatch), unique id', () => {
-    assert.ok(Array.isArray(backgrounds) && backgrounds.length > 0);
-    const ids = new Set();
-    for (const b of backgrounds) {
-        assert.equal(typeof b.id, 'string', `${b.id}: id string`);
-        assert.ok(b.id.length, 'id not empty');
-        assert.equal(typeof b.label, 'string', `${b.id}: label string`);
-        assert.ok(Array.isArray(b.swatch) && b.swatch.length === 2, `${b.id}: 2-element swatch`);
-        for (const c of b.swatch) assert.match(c, /^#[0-9a-fA-F]{6}$/, `${b.id}: swatch hex`);
-        assert.ok(!ids.has(b.id), `duplicate background id: ${b.id}`);
-        ids.add(b.id);
-    }
-});
-
-test('an existing assets/backgrounds/<id>.svg for every background id', () => {
-    for (const b of backgrounds) {
-        const p = path.join(root, 'assets', 'backgrounds', `${b.id}.svg`);
-        assert.ok(fs.existsSync(p), `missing SVG: ${b.id}.svg`);
-        const svg = fs.readFileSync(p, 'utf8');
-        assert.match(svg, /<svg[\s>]/, `${b.id}: not an SVG`);
-        assert.match(svg, /<\/svg>\s*$/, `${b.id}: no closing </svg>`);
     }
 });

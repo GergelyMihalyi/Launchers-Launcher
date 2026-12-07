@@ -3,13 +3,15 @@
 // it to the `games-warmup-state` push + queries the current state at startup. The top level does not touch `window`/`document`
 // (test/home/warmup.test.js).
 
-const WARMUP_SHOW_DELAY_MS = 400;
+import { $ } from '../util.js';
 
-let warmupTimer = null;
-let warmupVisible = false;
+export const WARMUP_SHOW_DELAY_MS = 400;
+
+export let warmupTimer = null;
+export let warmupVisible = false;
 
 // Pure decision: what to do with the new `running` value, given the scheduled-show (`timerPending`) and the visible (`visible`) state.
-function warmupAction(running, timerPending, visible) {
+export function warmupAction(running, timerPending, visible) {
     if (running) return (timerPending || visible) ? 'none' : 'schedule';
     if (timerPending) return 'cancel';
     if (visible) return 'hide';
@@ -23,7 +25,7 @@ function setWarmupVisible(on) {
 }
 
 // `state` = `{ running, done, total }` from main's `games-warmup-state` push / invoke.
-function applyWarmupState(state) {
+export function applyWarmupState(state) {
     const running = !!(state && state.running);
     const action = warmupAction(running, warmupTimer !== null, warmupVisible);
     if (action === 'schedule') {
@@ -38,5 +40,3 @@ function applyWarmupState(state) {
         setWarmupVisible(false);
     }
 }
-
-if (typeof module !== 'undefined' && module.exports) Object.assign(module.exports, { warmupAction, WARMUP_SHOW_DELAY_MS });

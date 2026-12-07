@@ -1,5 +1,5 @@
 {
-    "//": "Build-free type checking of the renderer (renderer/**/*.js) — `npm run typecheck` / `test/contracts/typecheck.test.js`. The renderer files are classic <script src>s sharing ONE global scope: TS treats them as global scripts too (hence the `module.exports` guard is `Object.assign(module.exports, …)` and the guarded require is `module.require(…)` — TS does not see these as module markers). The type of `window.launcher` comes from preload.js `api` (renderer/globals.d.ts).",
+    "//": "Build-free type checking of the renderer (renderer/**/*.js) — `npm run typecheck` / `test/contracts/typecheck.test.js`. The renderer files are native ES modules (`import` / `export`); the `shared/*.js` classic scripts index.html loads before them and the type of `window.launcher` (preload.js `api`) are declared in renderer/globals.d.ts.",
     "compilerOptions": {
         "checkJs": true,
         "allowJs": true,
@@ -8,7 +8,8 @@
         "moduleResolution": "bundler",
         "target": "es2022",
         "lib": [
-            "es2023",
+            "es2024",
+            "esnext.collection",
             "dom",
             "dom.iterable"
         ],

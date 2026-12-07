@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { listJsFiles } = require('../helpers/fs.js');
-const { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids } = require('../../tools/capture-host-output.js');
+const { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids, redactBluetoothctlNames } = require('../../tools/capture-host-output.js');
 
 const root = path.join(__dirname, '..', '..');
 
@@ -53,4 +53,10 @@ test('redact — the BT device name and monitor serial number do not remain in t
     assert.equal(redact(bt, 'Device AA:BB:CC:DD:EE:FF Zoë Müller headphones\n'), 'Device 02:00:00:00:00:01 Device-1\n');
     const mutter = PROBES.find((p) => p.id === 'mutter-state');
     assert.equal(redact(mutter, '[["DP-1","DEL","U2720Q","ABC123"]]'), '[["DP-1","DEL","U2720Q","REDACTED"]]');
+});
+
+test('redactBluetoothctlNames — the prompt\'s device name and the device-line names go, the colours and bluetoothctl\'s own prompt stay', () => {
+    const raw = '\u001b[0;94m[bluetoothctl]> \u001b[0m\r\u001b[0;94m[Keychron K2]> \u001b[0m\r[NEW] Device 02:00:00:00:00:01 Living room pad\n';
+    assert.equal(redactBluetoothctlNames(raw),
+        '\u001b[0;94m[bluetoothctl]> \u001b[0m\r\u001b[0;94m[Device]> \u001b[0m\r[NEW] Device 02:00:00:00:00:01 Device-1\n');
 });

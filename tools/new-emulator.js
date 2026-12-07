@@ -2,13 +2,13 @@
 'use strict';
 
 // Skeleton generator for a new, FULL (library-module) emulator integration (docs/dev/launchers/README.md).
-// Creates the `lib/launchers/<id>-library.js` + `test/launchers/<id>-library.test.js` +
-// `docs/dev/launchers/<id>.md` skeleton (ROM directory walk by extension, path-hash id, name from the
-// file name — like the custom ROM-folder source), and inserts the rows: `launcher-registry.js` (registry
-// row), `lib/launchers/emulator-sources.js` (descriptor, including the `launch` starter),
-// `lib/scan/scan-sources.js` (worker scan), `lib/ipc/games-ipc.js` (`GAME_WARMUP_ORDER`), i18n
-// (subhead + missing-path error, hu + en). The rest (catalog entry + icon, save locations, the real
-// format logic) is printed — those cannot be filled in meaningfully by a machine.
+// Creates the `lib/launchers/<id>-library.js` + `test/launchers/<id>-library.test.js` + `docs/dev/launchers/<id>.md` skeleton (ROM
+// directory walk by extension, path-hash id, name from the file name — like the custom ROM-folder source) + its descriptor
+// `lib/launchers/emulator-sources/<id>-source.js` (`platform`, `scan`, `launch` — the composer derives the loader, the ROM visibility
+// check's arguments and the rest from the registry row), and inserts the rows: `launcher-registry.js` (registry row),
+// `lib/scan/scan-sources.js` (worker scan), `lib/ipc/games-ipc.js` (`GAME_WARMUP_ORDER`), i18n (subhead + missing-path error, hu + en).
+// The rest (catalog entry + icon, save locations, the real format logic) is printed — those cannot be filled in meaningfully by a
+// machine.
 //
 //   npm run new-emulator -- <id> --name "<Name>" --flatpak <app.id> --ext .nsp,.xci [--dry-run]
 //
@@ -53,8 +53,33 @@ function validateArgs(o) {
 function docTemplate(o) {
     return `# ${o.name}
 
-\`lib/launchers/${o.id}-library.js\`; flatpak \`${o.flatpak}\`. TODO: the format gotchas, the verified facts (and what is NOT verified),
-the cover source, how "recently played" works, the launch CLI flags.
+\`lib/launchers/${o.id}-library.js\` (descriptor: \`lib/launchers/emulator-sources/${o.id}-source.js\`); flatpak \`${o.flatpak}\`.
+TODO: the format gotchas, the verified facts (and what is NOT verified), the cover source, how "recently played" works, the launch CLI
+flags.
+`;
+}
+
+/** @param {{ id: string, name: string, flatpak: string, exts: string[] }} o */
+function sourceTemplate(o) {
+    return `// @ts-check
+'use strict';
+
+// ${o.name} in the emulator descriptor (the fields: ./emulator-sources.js \`EmulatorSourceSpec\`) — GENERATED SKELETON
+// (tools/new-emulator.js). Cover, native playtime, recent, metadata, screenshots: the library TODOs + the \`EmulatorSourceSpec\` fields.
+
+/** @type {import('./emulator-sources.js').EmulatorSourceFactory} */
+const createSource = (lib) => ({
+    platform: null, // TODO: its shared/facet-vocabulary.js id (the Games panel's platform filter)
+    // worker scan (the ROM folder may be on NFS — it would freeze the main process); the ROM visibility check gets the same roots
+    scan: { root: lib.${o.id}ConfigRoot },
+    launch: {
+        gameId: (p) => lib.${o.id}GameId(null, p.path),
+        args: (p) => lib.${o.id}GameArgs(p.path),
+        missingReason: 'Missing ${o.name} ROM path',
+    },
+});
+
+module.exports = { createSource };
 `;
 }
 
@@ -67,18 +92,20 @@ function libraryTemplate(o) {
 
 // ${o.name} game discovery — GENERATED SKELETON (tools/new-emulator.js).
 // TODO for the real integration (see docs/dev/launchers/README.md "Adding an emulator"):
-//   - the ROM folders from the emulator's OWN config (now: \`<configRoot>/roms\` + the \`romDirs\` parameter);
+//   - the ROM folders from the emulator's OWN config (now: \`<configRoot>/roms\` + the game folder's \`extraDirs\`);
 //   - a real id (serial / title ID) from the file header → first argument of \`${o.id}GameId\`;
-//   - cover (local decoding or network \`ensure${cap(o.id)}Covers\` → registry \`networkCover\`);
-//   - "recently played" (the emulator's own bookkeeping → registry \`derivedRecent\`, or launch-time
-//     bookkeeping — a registry row that is NOT \`derivedRecent\` → launch-ipc records it automatically);
+//   - cover: \`createCoverStore('${o.id}', ext)\` of ./shared/cover-cache.js — \`local(key, produce)\` for an icon decoded from the
+//     game, or \`downloader({ keyField, url, label })\` as \`ensure${cap(o.id)}Covers\` → registry \`networkCover\`;
+//   - "recently played" (the emulator's own bookkeeping as the rows' \`lastPlayedAt\` → registry \`derivedRecent\` + \`recent:
+//     kit.scanRecent\` in the descriptor, or launch-time bookkeeping — a registry row that is NOT \`derivedRecent\` → launch-ipc records
+//     it automatically);
 //   - the launch CLI flags (\`${o.id}GameArgs\`: fullscreen, batch mode) — verify live!
 //   - the native root, if it differs from the XDG equivalent (the \`native\` option of \`appConfigRoot\`).
 
 const path = require('path');
 const { appConfigRoot } = require('../xdg.js');
 const { filterExistingDirs, walkFilesByExtension } = require('../dir-browse.js');
-const { pathHashId, cleanFilenameLabel } = require('./shared/game-id.js');
+const { pathHashId, cleanFilenameLabel, sortGamesByName } = require('./shared/game-id.js');
 
 const ${C}_FLATPAK_ID = '${o.flatpak}';
 const ${C}_APP_NAME = '${appName}';
@@ -88,10 +115,12 @@ function ${o.id}ConfigRoot() {
     return appConfigRoot(${C}_FLATPAK_ID, ${C}_APP_NAME);
 }
 
-// TODO: read the game folders from the emulator's own config.
-/** @param {string} configRoot */
-function readRomDirs(configRoot) {
-    return [path.join(configRoot, 'roms')];
+// The folders the scan walks: the emulator's own list + the game folder's system folders (\`extraDirs\`, lib/emu-setup/rom-root.js),
+// the existing ones only. ALSO the ROM visibility check calls it (lib/launchers/rom-access.js, the descriptor's \`romDirArgs\`).
+// TODO: read the game folders from the emulator's own config (now: \`<configRoot>/roms\`).
+/** @param {string} configRoot @param {string[]} [extraDirs] */
+function readGameDirs(configRoot, extraDirs = []) {
+    return filterExistingDirs([path.join(configRoot, 'roms'), ...(Array.isArray(extraDirs) ? extraDirs : [])]);
 }
 
 // Stable id: the real one (serial / title ID), otherwise a path-hash substitute.
@@ -102,17 +131,18 @@ function ${o.id}GameId(realId, romPath) {
 
 // The launch argument list (flatpak form: \`run <appid> …\` — for the native variant
 // \`variantExecSpec\` in lib/ipc/launch-ipc.js strips the prefix). Called by the descriptor's
-// \`launch.args\` (lib/launchers/emulator-sources.js).
+// \`launch.args\` (lib/launchers/emulator-sources/${o.id}-source.js).
 /** @param {string} romPath */
 function ${o.id}GameArgs(romPath) {
     return ['run', ${C}_FLATPAK_ID, romPath];
 }
 
-/** @param {string} configRoot @param {string[]} [romDirs] */
-function findInstalledGames(configRoot, romDirs = readRomDirs(configRoot)) {
+// The RAW scan — it runs in the worker thread (lib/scan/scan-sources.js), with the SAME arguments as the descriptor's \`romDirArgs\`.
+/** @param {string} configRoot @param {string[]} [extraDirs] */
+function findInstalledGames(configRoot, extraDirs = []) {
     const games = [];
     const seen = new Set();
-    for (const dir of filterExistingDirs(romDirs)) {
+    for (const dir of readGameDirs(configRoot, extraDirs)) {
         for (const file of walkFilesByExtension(dir, ROM_EXTENSIONS)) {
             const id = ${o.id}GameId(null, file);
             if (seen.has(id)) continue;
@@ -120,13 +150,12 @@ function findInstalledGames(configRoot, romDirs = readRomDirs(configRoot)) {
             games.push({ id, name: cleanFilenameLabel(path.basename(file)), path: file, cover: null });
         }
     }
-    games.sort((a, b) => a.name.localeCompare(b.name, 'hu', { numeric: true, sensitivity: 'base' }));
-    return games;
+    return sortGamesByName(games);
 }
 
 
 module.exports = {
-    ${C}_FLATPAK_ID, ${o.id}ConfigRoot, readRomDirs, ${o.id}GameId, ${o.id}GameArgs, findInstalledGames,
+    ${C}_FLATPAK_ID, ${o.id}ConfigRoot, readGameDirs, ${o.id}GameId, ${o.id}GameArgs, findInstalledGames,
 };
 `;
 }
@@ -145,15 +174,23 @@ const path = require('node:path');
 const { tmpDir, writeFile } = require('../helpers/fs.js');
 const lib = require('../../lib/launchers/${o.id}-library.js');
 
-test('findInstalledGames — the ${o.exts.join('/')} files of the ROM folder, the name from the file name, a path-hash id', () => {
+test('findInstalledGames — the ${o.exts.join('/')} files of the ROM folder + the game folder, the name from the file name, a path-hash id', () => {
     const root = tmpDir();
+    const gameFolder = tmpDir();
     writeFile(root, 'roms/Some_Game${ext}', 'x');
     writeFile(root, 'roms/readme.txt', 'x');
-    const games = lib.findInstalledGames(root);
-    assert.deepEqual(games.map((g) => g.name), ['Some Game']);
-    assert.equal(games[0].path, path.join(root, 'roms', 'Some_Game${ext}'));
-    assert.equal(games[0].id, lib.${o.id}GameId(null, games[0].path));
+    writeFile(gameFolder, 'Other_Game${ext}', 'x');
+    const games = lib.findInstalledGames(root, [gameFolder]);
+    assert.deepEqual(games.map((g) => g.name), ['Other Game', 'Some Game']);
+    assert.equal(games[1].path, path.join(root, 'roms', 'Some_Game${ext}'));
+    assert.equal(games[1].id, lib.${o.id}GameId(null, games[1].path));
     assert.deepEqual(lib.findInstalledGames(path.join(root, 'missing')), []);
+});
+
+test('readGameDirs — the existing folders only (the ROM visibility check reads the same list)', () => {
+    const root = tmpDir();
+    writeFile(root, 'roms/x${ext}', 'x');
+    assert.deepEqual(lib.readGameDirs(root, [path.join(root, 'missing')]), [path.join(root, 'roms')]);
 });
 `;
 }
@@ -164,7 +201,7 @@ function plannedEdits(o) {
     const chip = o.name.toUpperCase().replace(/[^A-Z0-9 ]/g, '');
     return [
         {
-            file: 'launcher-registry.js',
+            file: 'shared/launcher-registry.js',
             anchor: "    ];\n\n    // The non-emulator (\"store\") sources",
             where: 'before',
             text: `        {
@@ -174,32 +211,10 @@ function plannedEdits(o) {
 `,
         },
         {
-            file: 'lib/launchers/emulator-sources.js',
-            anchor: '};\n\nconst RECENT_MAX',
-            where: 'before',
-            text: `    ${o.id}: () => require('./${o.id}-library.js'),\n`,
-        },
-        {
-            file: 'lib/launchers/emulator-sources.js',
-            anchor: '    };\n    for (const [id, s] of Object.entries(SOURCES)) {',
-            where: 'before',
-            text: `        ${o.id}: {
-            // GENERATED (tools/new-emulator.js) — cover / native playtime / derived recent: see the library TODOs
-            // worker scan (the ROM folder may be on NFS — it would freeze the main process)
-            loader: workerLoader('${o.id}', libs.${o.id}.${o.id}ConfigRoot),
-            launch: {
-                gameId: (p) => libs.${o.id}.${o.id}GameId(null, p.path),
-                args: (p) => libs.${o.id}.${o.id}GameArgs(p.path),
-                missingReason: 'Missing ${o.name} ROM path',
-            },
-        },
-`,
-        },
-        {
             file: 'lib/scan/scan-sources.js',
-            anchor: '    retroAll: (retroarchRoot) =>',
+            anchor: '    romDirs: (id, ...args) =>',
             where: 'before',
-            text: `    ${o.id}: (configRoot) => require('../launchers/${o.id}-library.js').findInstalledGames(configRoot),\n`,
+            text: `    ${o.id}: (configRoot, extraDirs) => require('../launchers/${o.id}-library.js').findInstalledGames(configRoot, extraDirs),\n`,
         },
         {
             file: 'lib/ipc/games-ipc.js',
@@ -240,12 +255,13 @@ function plannedEdits(o) {
 function planNewEmulator(o, root = ROOT) {
     const errors = validateArgs(o);
     if (errors.length) return { ok: false, errors };
-    const registry = fs.readFileSync(path.join(root, 'launcher-registry.js'), 'utf8');
+    const registry = fs.readFileSync(path.join(root, 'shared', 'launcher-registry.js'), 'utf8');
     if (registry.includes(`id: '${o.id}'`)) return { ok: false, errors: [`such an id already exists in the registry: ${o.id}`] };
     const creates = [
         { file: `lib/launchers/${o.id}-library.js`, content: libraryTemplate(o) },
         { file: `test/launchers/${o.id}-library.test.js`, content: testTemplate(o) },
         { file: `docs/dev/launchers/${o.id}.md`, content: docTemplate(o) },
+        { file: `lib/launchers/emulator-sources/${o.id}-source.js`, content: sourceTemplate(o) },
     ];
     for (const c of creates) {
         if (fs.existsSync(path.join(root, c.file))) errors.push(`already exists: ${c.file}`);
@@ -274,11 +290,17 @@ function applyPlan(plan, root = ROOT) {
 /** @param {{ id: string, name: string }} o */
 function manualSteps(o) {
     return [
-        `data/launcher-catalog.json — the catalog entry (\`${o.id}\`, flatpak + \`nativeCmd\` OR \`flatpakOnly\`) + assets/icons/${o.id}.png`,
+        `data/launcher-catalog.json — the catalog entry (\`${o.id}\`, \`"category": "emulator"\`, flatpak + \`nativeCmd\` OR \`flatpakOnly\`) + assets/icons/${o.id}.png`,
         `lib/launchers/${o.id}-library.js — the TODOs (ROM folders from the config, real id, cover, recent)`,
+        `lib/emu-setup/emu-systems.js — EMU_SYSTEMS: '${o.id}' into the \`emulators\` of the system folder(s) it plays (the game folder → \`rootDirs('${o.id}')\`), and renderer/settings/settings-emu-setup.js EMU_SETUP_LAUNCHER_IDS`,
+        `lib/games/art-origin.js — CACHE_ORIGINS: one row if the library gets a cover cache folder (\`coverCacheDir('${o.id}')\`)`,
         `lib/saves/save-sources.js — SAVE_SOURCE_DEFS: the save locations of ${o.name} (verified on a machine)`,
         `lib/launchers/${o.id}-library.js — ${o.id}GameArgs: the launch CLI flags, verified live (the generated one is only \`flatpak run <id> <rom>\`)`,
         'test/ipc/launch-ipc.test.js — EMULATOR_CASES: one row for the new emulator',
+        `lib/launchers/emulator-sources/${o.id}-source.js — its \`platform\`: a shared/facet-vocabulary.js id (the Games panel filter)`,
+        `lib/launchers/emulator-sources/${o.id}-source.js — optional \`metadata\`: \`{ gametdb: { db, query, rowKey, rowTdbId, paramKey } }\` (a GameTDB platform) or \`{ nlib: … }\` — the game details' description / genres / year`,
+        `lib/launchers/emulator-sources/${o.id}-source.js — the cover (\`ensureCovers\` + \`resolveCover\` with the registry's \`networkCover\`), \`nativePlay\`, \`recent\` (with \`derivedRecent\` / \`nativeRecent\`) once the library has them`,
+        `lib/games/metadata/emulator-screenshots.js — if ${o.name} saves screenshots with the game in the folder / file name: a \`${o.id}ShotDirs\` (from its source code) + \`screenshots(p, name)\` in ${o.id}-source.js`,
         `docs/dev/launchers/${o.id}.md — the format gotchas (the skeleton is generated) + a row in the page list of docs/dev/README.md`,
         'npm test (test/contracts/launcher-tables.test.js tells you if a table was left out)',
     ];
@@ -302,4 +324,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { parseArgs, validateArgs, planNewEmulator, applyPlan, manualSteps, libraryTemplate, testTemplate };
+module.exports = { parseArgs, validateArgs, planNewEmulator, applyPlan, manualSteps, libraryTemplate, testTemplate, sourceTemplate };

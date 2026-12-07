@@ -5,9 +5,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { requireRenderer } = require('../helpers/renderer-env.js');
 const {
-    customLauncherSlug, customLauncherId, filterInstalledApps, launcherAddPayload,
-} = require('../../renderer/settings/settings-launcher-add.js');
+    customLauncherSlug, customLauncherId, filterInstalledApps, launcherAddPayload, launcherAddCategoryChoices,
+} = requireRenderer('settings/settings-launcher-add.js');
 
 test('customLauncherSlug / customLauncherId — without accents, -2, -3 on collision', () => {
     assert.equal(customLauncherSlug('Crème Brûlée Game!'), 'creme-brulee-game');
@@ -52,4 +53,12 @@ test('launcherAddPayload — native/custom: custom-<name> id; a built-in icon ov
     });
     const none = launcherAddPayload({ kind: 'custom', name: 'X', cmd: 'x', args: [], iconFile: '/i/x.png', useOwnIcon: false, builtinIcon: '' }, []);
     assert.equal('iconFile' in none, false, 'if the user chose "no icon", we do not send it');
+});
+
+test('launcherAddPayload — a chosen category goes along, "automatic" (null) does not; the ◀▶ category order', () => {
+    const base = { kind: 'custom', name: 'X', cmd: 'x', args: [], iconFile: null, useOwnIcon: false, builtinIcon: '' };
+    assert.equal(launcherAddPayload({ ...base, category: 'media' }, []).category, 'media');
+    assert.equal('category' in launcherAddPayload({ ...base, category: null }, []), false);
+    assert.deepEqual(launcherAddCategoryChoices(['launcher', 'emulator', 'media'], [{ id: 'section-a', name: 'A' }]),
+        [null, 'launcher', 'emulator', 'media', 'section-a']);
 });

@@ -24,10 +24,8 @@ const SAFE_CALL = /^(?:esc|tr|rawHtml|attr|escAttr|fileUrl|safeHtml|String)\(|\.
 const ALLOWLIST = new Set([
     // Compound (ternary / map) expressions: the inner data text is inside `esc(...)`, the outer name is only a condition.
     'renderer/controller/controller-help.js|CONTROLS_HELP.map(',    // static table; the texts are in `esc(tr(...))`
-    'renderer/games-panel/games-panel-details.js|facts.map(',
-    'renderer/home/carousel.js|g.cover ?',                           // `fileUrl(g.cover)` + `esc(g.name)` inside
     'renderer/settings/settings-bt.js|CONTROLLER_ICONS[classifyController(f.name)]', // internal SVG constant for the type key
-    'renderer/settings/settings-launcher-add.js|thumb(',             // `thumb()` itself writes `esc(src)`
+    'renderer/settings/settings-launcher-add-views.js|launcherAddThumb(', // `launcherAddThumb()` itself writes `esc(src)`
     'renderer/settings/settings-launchers.js|path',                  // `path` = `esc(manual.manualPath)`
 ]);
 

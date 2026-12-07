@@ -15,7 +15,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 // Short timers to keep the test fast (the real values are 1.5–8 s).
 const TIMINGS = {
     hideFallbackMs: 60, hideMinMs: 10, spawnWatchdogMs: 25,
-    bringToFrontMs: 10, externalWatchMs: 10, externalWatchMaxMs: 10000, quickExitMs: 5000,
+    bringToFrontMs: 10, externalWatchMs: 10, externalWatchMaxMs: 10000, quickExitMs: 5000, forceCloseGraceMs: 20,
 };
 
 function fakeWindow() {
@@ -71,10 +71,10 @@ test('childEnv — supplies the session variables (type, desktop, DISPLAY)', () 
     assert.ok(env.DISPLAY);
 });
 
-test('spawnGame — app-launched + blur listener + the spawn watchdog sends an app-error', async () => {
+test('spawnGame — blur listener, nothing pushed yet + the spawn watchdog sends an app-error', async () => {
     const { ctl, win, events } = makeController();
     ctl.spawnGame('steam', 'steam', ['-x']);
-    assert.deepEqual(chans(events).filter((c) => !c.startsWith('__')), ['app-launched']);
+    assert.deepEqual(chans(events).filter((c) => !c.startsWith('__')), []);
     assert.equal(win.listenerCount('blur'), 1);
 
     await delay(TIMINGS.spawnWatchdogMs + 15);
@@ -211,6 +211,8 @@ test('child "close" — covers the hidden window IMMEDIATELY (showInactive), foc
     assert.ok(win.calls.includes('setFullScreen:true'));
     assert.ok(!win.calls.includes('focus'), 'it does not take over the focus yet');
     assert.ok(!chans(events).includes('app-closed'), 'app-closed has not been sent yet');
+    // …but the renderer already knows the launch is over: no "STARTING" text / cancel on the loading screen any more.
+    assert.deepEqual(chans(events), ['launcher-returning']);
 
     await delay(TIMINGS.bringToFrontMs + 15);
     assert.ok(win.calls.includes('focus'));
@@ -318,72 +320,94 @@ test('switchToRunning — non-Steam, no activatable window → falls back to spa
     assert.equal(spawnCalls[0][0], 'flatpak');
 });
 
-// --- Controller forced close ("kill-watch", melonDS only FOR NOW) ---
-// Throttling the webContents background of a `hide()`-ed window did NOT WORK on the machine
-// (with a controller), so the current solution SIMPLY DOES NOT CALL scheduleLauncherHide() for a
-// killable session (the window stays "shown", melonDS's `--fullscreen` goes on top because of
-// KWin stacking — see lib/launch/launch-controller.js).
+// --- No per-emulator window exception (the melonDS kill-watch was removed 2026-12-04) ---
 
-test('spawnGame — meta.killable: does NOT subscribe to blur (does not hide the window), app-launched {killable:true}', () => {
+test('spawnGame — a melonDS game hides the launcher like any other launch (PS + Select is its controller exit)', () => {
     const { ctl, win, events } = makeController();
-    ctl.spawnGame('melonds-game-x', 'flatpak', ['run'], { launcherId: 'melonds', killable: true, flatpakId: 'net.kuribo64.melonDS' });
-    assert.equal(win.listenerCount('blur'), 0, 'a killable session does not call scheduleLauncherHide()');
-    assert.ok(!win.calls.includes('hide'));
-    const launched = events.find((e) => e.ch === 'app-launched');
-    assert.deepEqual(launched.payload, { killable: true });
-    // The "● RUNNING" poller still stops, as if we were hidden (saves resources).
-    assert.ok(events.some((e) => e.ch === '__hidden'));
+    ctl.spawnGame('melonds-game-x', 'flatpak', ['run', 'net.kuribo64.melonDS', '--fullscreen', '/r.nds'],
+        { launcherId: 'melonds', key: 'melonds-game-x', kind: 'melonds', params: { path: '/r.nds' } });
+    assert.equal(win.listenerCount('blur'), 1, 'scheduleLauncherHide() runs');
+    assert.ok(!events.some((e) => e.ch === '__hidden'), 'the "● RUNNING" poller stops only when the window actually hides');
 });
 
-test('spawnGame — non-killable meta (e.g. heroic): the usual blur-listener hiding runs', () => {
-    const { ctl, win, events } = makeController();
-    ctl.spawnGame('heroic-game-x', 'flatpak', ['run'], { launcherId: 'heroic', key: 'k' });
-    assert.equal(win.listenerCount('blur'), 1);
-    const launched = events.find((e) => e.ch === 'app-launched');
-    assert.equal(launched.payload, undefined);
-});
+// --- Force close with the controller (PS + Select held) ---
 
-test('killActiveGame — during a killable session: killFlatpakApp with the meta.flatpakId', async () => {
-    const killCalls = [];
-    const { ctl, getChild } = makeController({ killFlatpakApp: async (id) => { killCalls.push(id); return true; } });
-    ctl.spawnGame('melonds-game-x', 'flatpak', ['run'], { launcherId: 'melonds', killable: true, flatpakId: 'net.kuribo64.melonDS' });
-    getChild().emit('spawn');
-    const ok = await ctl.killActiveGame();
-    assert.equal(ok, true);
-    assert.deepEqual(killCalls, ['net.kuribo64.melonDS']);
-});
+function fakeForceClose() {
+    const calls = [];
+    return {
+        calls,
+        terminate: async (t) => { calls.push(['terminate', t]); return { method: 'sigterm', targets: [{ pid: 42, comm: 'app' }] }; },
+        forceKill: async (t) => { calls.push(['forceKill', t]); return 1; },
+    };
+}
 
-test('killActiveGame — native variant (flatpakId: null): the spawned process gets SIGTERM', async () => {
-    const killCalls = [];
-    const signals = [];
-    const { ctl, getChild } = makeController({ killFlatpakApp: async (id) => { killCalls.push(id); return true; } });
-    ctl.spawnGame('melonds-game-x', 'melonDS', ['--fullscreen', '/r.nds'], { launcherId: 'melonds', killable: true, flatpakId: null });
+test('forceCloseSession — flatpak app: terminate with the app id, then forceKill after the grace period while it still runs', async () => {
+    const fc = fakeForceClose();
+    const { ctl, getChild } = makeController({ deps: { forceClose: fc } });
+    ctl.spawnGame('pcsx2-game-x', 'flatpak', ['run', 'net.pcsx2.PCSX2', '--x']);
     const child = getChild();
-    child.kill = (sig) => { signals.push(sig); return true; };
+    child.pid = 4242;
     child.emit('spawn');
-    assert.equal(await ctl.killActiveGame(), true);
-    assert.deepEqual(signals, ['SIGTERM']);
-    assert.equal(killCalls.length, 0);
+    assert.deepEqual(await ctl.forceCloseSession(), { ok: true });
+    assert.deepEqual(fc.calls, [['terminate', { pid: 4242, flatpakId: 'net.pcsx2.PCSX2' }]]);
+    assert.deepEqual(await ctl.forceCloseSession(), { ok: false, reason: 'pending' }); // a second hold within the grace period
+    await delay(TIMINGS.forceCloseGraceMs + 15);
+    assert.deepEqual(fc.calls[1], ['forceKill', { pid: 4242, flatpakId: 'net.pcsx2.PCSX2', targets: [{ pid: 42, comm: 'app' }], childAlive: true }]);
 });
 
-test('killActiveGame — after the "close" of the child (bringToFront) there is no active session anymore', async () => {
-    const killCalls = [];
-    const { ctl, getChild } = makeController({ killFlatpakApp: async (id) => { killCalls.push(id); return true; } });
-    ctl.spawnGame('melonds-game-x', 'flatpak', ['run'], { launcherId: 'melonds', killable: true, flatpakId: 'net.kuribo64.melonDS' });
+test('forceCloseSession — native app exits on SIGTERM: forceKill is told the child is gone, the exit is not a launch error', async () => {
+    const fc = fakeForceClose();
+    const { ctl, events, getChild } = makeController({ deps: { forceClose: fc } });
+    ctl.spawnGame('game-x', 'game-bin', ['--x']);
+    const child = getChild();
+    child.pid = 77;
+    child.emit('spawn');
+    await ctl.forceCloseSession();
+    assert.deepEqual(fc.calls[0], ['terminate', { pid: 77, flatpakId: null }]);
+    child.signalCode = 'SIGTERM';
+    child.emit('close', null, 'SIGTERM');
+    await delay(TIMINGS.forceCloseGraceMs + 15);
+    assert.equal(fc.calls[1][1].childAlive, false);
+    assert.equal(chans(events).includes('app-closed'), true);
+    assert.equal(chans(events).includes('app-error'), false);
+});
+
+test('forceCloseSession — melonDS (flatpak) hard-stopped with 137 right after the start: not a quick-exit launch error', async () => {
+    const fc = fakeForceClose();
+    const { ctl, events, getChild } = makeController({ deps: { forceClose: fc, timings: { ...TIMINGS, quickExitMs: 60000 } } });
+    ctl.spawnGame('melonds-game-x', 'flatpak', ['run', 'net.kuribo64.melonDS', '--fullscreen', '/r.nds'],
+        { launcherId: 'melonds', key: 'melonds-game-x', kind: 'melonds', params: { path: '/r.nds' } });
+    const child = getChild();
+    child.pid = 99;
+    child.emit('spawn');
+    assert.deepEqual(await ctl.forceCloseSession(), { ok: true });
+    assert.deepEqual(fc.calls[0], ['terminate', { pid: 99, flatpakId: 'net.kuribo64.melonDS' }]);
+    child.exitCode = 137;
+    child.emit('close', 137, null);
+    await delay(5);
+    assert.equal(chans(events).includes('app-error'), false, '137 from a forced close is not an error');
+});
+
+test('forceCloseSession — Steam (native or flatpak) is skipped', async () => {
+    for (const [cmd, args] of [['steam', ['steam://rungameid/1']], ['flatpak', ['run', 'com.valvesoftware.Steam', '-gamepadui']]]) {
+        const fc = fakeForceClose();
+        const { ctl, getChild } = makeController({ deps: { forceClose: fc } });
+        ctl.spawnGame('steam', cmd, args);
+        getChild().emit('spawn');
+        assert.deepEqual(await ctl.forceCloseSession(), { ok: false, reason: 'steam' });
+        assert.equal(fc.calls.length, 0);
+    }
+});
+
+test('forceCloseSession — nothing launched / the child already closed → no-op', async () => {
+    const fc = fakeForceClose();
+    const { ctl, getChild } = makeController({ deps: { forceClose: fc } });
+    assert.deepEqual(await ctl.forceCloseSession(), { ok: false, reason: 'none' });
+    ctl.spawnGame('game-x', 'game-bin', []);
     getChild().emit('spawn');
     getChild().emit('close', 0, null);
-    await delay(TIMINGS.bringToFrontMs + 15);
-    const ok = await ctl.killActiveGame();
-    assert.equal(ok, false);
-    assert.equal(killCalls.length, 0);
-});
-
-test('killActiveGame — no active killable session → false, killFlatpakApp is NOT called', async () => {
-    const killCalls = [];
-    const { ctl } = makeController({ killFlatpakApp: async (id) => { killCalls.push(id); return true; } });
-    const ok = await ctl.killActiveGame();
-    assert.equal(ok, false);
-    assert.equal(killCalls.length, 0);
+    assert.deepEqual(await ctl.forceCloseSession(), { ok: false, reason: 'none' });
+    assert.equal(fc.calls.length, 0);
 });
 
 // --- Cancelling a launch on the loader ---
@@ -515,7 +539,7 @@ test('spawnGame — quick exit, installed flatpak: err.quickExit with the exit c
     assert.deepEqual(err.payload.params, { name: 'dolphin-emu', code: 2 });
 });
 
-test('spawnGame — exit 0 (e.g. steam wrapper) / signal / forced close: NOT an error', async () => {
+test('spawnGame — exit 0 (e.g. steam wrapper) / signal: NOT an error', async () => {
     for (const [code, signal] of [[0, null], [null, 'SIGTERM']]) {
         const { ctl, events, getChild } = makeController();
         ctl.spawnGame('steam', 'steam', ['-x']);
@@ -524,14 +548,6 @@ test('spawnGame — exit 0 (e.g. steam wrapper) / signal / forced close: NOT an 
         await delay(5);
         assert.equal(events.filter((e) => e.ch === 'app-error').length, 0, `code=${code} signal=${signal}`);
     }
-    const { ctl, events, getChild } = makeController({ deps: { killFlatpakApp: async () => true } });
-    ctl.spawnGame('melonds-game-x', 'flatpak', ['run', 'net.kuribo64.melonDS', '/r.nds'],
-        { launcherId: 'melonds', killable: true, flatpakId: 'net.kuribo64.melonDS' });
-    getChild().emit('spawn');
-    await ctl.killActiveGame();
-    getChild().emit('close', 137, null);
-    await delay(5);
-    assert.equal(events.filter((e) => e.ch === 'app-error').length, 0, '137 from a forced close is not an error');
 });
 
 test('spawnGame — slow (after quickExitMs) exit with an error code: NOT an error', async () => {

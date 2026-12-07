@@ -1,78 +1,22 @@
 'use strict';
 
 // lib/launchers/dolphin-library.js — Dolphin (GameCube/Wii) installed disc-image discovery.
-// The `.iso`/`.wbfs` header extraction follows the byte layout verified on the machine
-// (hexdump of a real "New Super Mario Bros: Arcadia" SMNP77.wbfs file).
+// The per-format header readers have their own test: test/launchers/dolphin-disc.test.js
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { tmpDir, withTempHome, mkdirp, writeFile } = require('../helpers/fs.js');
+const { tmpDir, withTempHome, mkdirp } = require('../helpers/fs.js');
+const { buildDiscHeader, buildFakeWbfs, buildFakeWia } = require('../helpers/fixtures.js');
 const {
-    parseIsoPaths, readGameDirs, parseDiscHeader, extractIsoDiscMeta,
-    extractWbfsDiscMeta, dolphinGameLabel, dolphinGameId, findInstalledGames,
+    parseIsoPaths, readGameDirs, dolphinGameId, findInstalledGames,
     dolphinCoverPath, dolphinNativeCoverPath, resolveDolphinCover, gametdbRegion, gametdbCoverUrl,
     ensureDolphinCovers,
     dolphinGameArgs,
+    parseTimePlayed, readTimePlayed,
 } = require('../../lib/launchers/dolphin-library.js');
-
-// The native GC/Wii disc header: Game ID 6 bytes @0, Wii magic @0x18 / GC magic @0x1c, title
-// (null-terminated ASCII) @0x20 — layout verified with hexdump on the machine.
-function buildDiscHeader({ gameId = 'SMNP77', title = 'New Super Mario Bros: Arcadia', wii = true } = {}) {
-    const buf = Buffer.alloc(0x60);
-    Buffer.from(gameId, 'ascii').copy(buf, 0);
-    if (wii) buf.writeUInt32BE(0x5d1c9ea3, 0x18);
-    else buf.writeUInt32BE(0xc2339f3d, 0x1c);
-    Buffer.from(title, 'ascii').copy(buf, 0x20);
-    return buf;
-}
-
-function buildFakeWbfs(discHeader, hdSecShift = 9) {
-    const hdSectorSize = 1 << hdSecShift;
-    const buf = Buffer.alloc(hdSectorSize + 0x60);
-    Buffer.from('WBFS', 'ascii').copy(buf, 0);
-    buf.writeUInt32BE(0x000c2000, 4); // n_hd_sec — the value seen on the machine, not relevant here
-    buf.writeUInt8(hdSecShift, 8);
-    buf.writeUInt8(21, 9); // wbfs_sec_sz_s — the value seen on the machine (2^21), not relevant to the parser
-    discHeader.copy(buf, hdSectorSize);
-    return buf;
-}
-
-function writeTempFile(name, buf) {
-    return writeFile(tmpDir('gl-dolphin-'), name, buf);
-}
-
-test('parseDiscHeader — Wii magic / GC magic / neither (null)', () => {
-    assert.deepEqual(parseDiscHeader(buildDiscHeader({ wii: true })), {
-        gameId: 'SMNP77', title: 'New Super Mario Bros: Arcadia', isWii: true,
-    });
-    assert.deepEqual(parseDiscHeader(buildDiscHeader({ gameId: 'GALE01', title: 'Super Smash Bros. Melee', wii: false })), {
-        gameId: 'GALE01', title: 'Super Smash Bros. Melee', isWii: false,
-    });
-    const noMagic = Buffer.alloc(0x60);
-    Buffer.from('XXXXXX', 'ascii').copy(noMagic, 0);
-    assert.equal(parseDiscHeader(noMagic), null);
-    assert.equal(parseDiscHeader(Buffer.alloc(10)), null); // too short
-});
-
-test('extractIsoDiscMeta — raw .iso/.gcm: the header at the start of the file', () => {
-    const p = writeTempFile('game.iso', buildDiscHeader());
-    assert.deepEqual(extractIsoDiscMeta(p), { gameId: 'SMNP77', title: 'New Super Mario Bros: Arcadia', isWii: true });
-    assert.equal(extractIsoDiscMeta('/does/not/exist.iso'), null);
-});
-
-test('extractWbfsDiscMeta — the native disc header AFTER the WBFS header, at the hd_sector_size offset', () => {
-    const p = writeTempFile('game.wbfs', buildFakeWbfs(buildDiscHeader()));
-    assert.deepEqual(extractWbfsDiscMeta(p), { gameId: 'SMNP77', title: 'New Super Mario Bros: Arcadia', isWii: true });
-});
-
-test('extractWbfsDiscMeta — null for a missing WBFS magic or a bad file, does not throw', () => {
-    const p = writeTempFile('bad.wbfs', Buffer.from('NOTWBFS!'));
-    assert.equal(extractWbfsDiscMeta(p), null);
-    assert.equal(extractWbfsDiscMeta('/does/not/exist.wbfs'), null);
-});
 
 test('parseIsoPaths — [General] ISOPath0/1 lines + RecursiveISOPaths, another section does not interfere', () => {
     const ini = [
@@ -106,15 +50,20 @@ test('readGameDirs — only the folders that actually exist, deduped; empty list
         'ISOPath1 = /does/not/exist/somewhere',
         'RecursiveISOPaths = False',
     ].join('\n'));
-    assert.deepEqual(readGameDirs(root), { dirs: [romsDir], recursive: false });
+    assert.deepEqual(readGameDirs(root), { dirs: [romsDir], recursive: false, extra: [] });
 
     const emptyRoot = tmpDir('gl-dolphin-cfg-');
-    assert.deepEqual(readGameDirs(emptyRoot), { dirs: [], recursive: false });
+    assert.deepEqual(readGameDirs(emptyRoot), { dirs: [], recursive: false, extra: [] });
 });
 
-test('dolphinGameLabel — extension stripped, _/. -> space', () => {
-    assert.equal(dolphinGameLabel('New_Super_Mario_Bros.wbfs'), 'New Super Mario Bros');
-    assert.equal(dolphinGameLabel('Some.Game.Name.rvz'), 'Some Game Name');
+test('readGameDirs — the game folder\'s system folders join the list as `extra` (walked recursively), also without Dolphin.ini', () => {
+    const root = tmpDir('gl-dolphin-cfg-');
+    const romsDir = tmpDir('gl-dolphin-roms-');
+    const gcDir = tmpDir('gl-dolphin-gc-');
+    fs.writeFileSync(path.join(root, 'Dolphin.ini'), `[General]\nISOPath0 = ${romsDir}\nRecursiveISOPaths = False\n`);
+    assert.deepEqual(readGameDirs(root, [gcDir, '/does/not/exist', romsDir]),
+        { dirs: [romsDir, gcDir], recursive: false, extra: [gcDir] });
+    assert.deepEqual(readGameDirs(tmpDir('gl-dolphin-cfg-'), [gcDir]), { dirs: [gcDir], recursive: false, extra: [gcDir] });
 });
 
 test('dolphinGameId — the Game ID if present, otherwise a path-hash substitute', () => {
@@ -122,7 +71,7 @@ test('dolphinGameId — the Game ID if present, otherwise a path-hash substitute
     assert.match(dolphinGameId(null, '/roms/wii/x.rvz'), /^p:[0-9a-f]{16}$/);
 });
 
-test('findInstalledGames — .wbfs/.iso with the full title+ID, .rvz only file-name based, sorted, dedup', () => {
+test('findInstalledGames — .wbfs/.iso/.rvz with the full title+ID, .wad / a broken .rvz only file-name based, sorted, dedup', () => {
     // Cover resolution calls `os.homedir()` (`dolphinCacheRoot()`) — a temp HOME is needed, otherwise
     // the test might read a GameTDB cache that really exists on the machine.
     return withTempHome(() => {
@@ -140,18 +89,27 @@ test('findInstalledGames — .wbfs/.iso with the full title+ID, .rvz only file-n
         fs.writeFileSync(path.join(romsDir, 'zelda.iso'), buildDiscHeader({
             gameId: 'GZLE01', title: 'The Legend of Zelda', wii: false,
         }));
-        fs.writeFileSync(path.join(romsDir, 'Some Compressed Game.rvz'), Buffer.from('not a real rvz'));
+        fs.writeFileSync(path.join(romsDir, 'galaxy.rvz'), buildFakeWia(buildDiscHeader({
+            gameId: 'SB4P01', title: 'SUPER MARIO GALAXY MORE',
+        })));
+        fs.writeFileSync(path.join(romsDir, 'Some Channel.wad'), Buffer.from('not parsed'));
+        fs.writeFileSync(path.join(romsDir, 'Broken Dump.rvz'), Buffer.from('not a real rvz'));
 
         const games = findInstalledGames(configRoot);
-        assert.equal(games.length, 3);
+        assert.equal(games.length, 5);
         const byId = Object.fromEntries(games.map((g) => [g.id, g]));
         assert.equal(byId.SMNP77.name, 'New Super Mario Bros: Arcadia');
         assert.equal(byId.SMNP77.cover, null); // no cover cache on the temp HOME
         assert.equal(byId.GZLE01.name, 'The Legend of Zelda');
-        const compressed = games.find((g) => g.path.endsWith('.rvz'));
-        assert.equal(compressed.name, 'Some Compressed Game');
-        assert.equal(compressed.gameId, null);
-        assert.match(compressed.id, /^p:[0-9a-f]{16}$/);
+        assert.equal(byId.SB4P01.name, 'SUPER MARIO GALAXY MORE');
+        assert.equal(byId.SB4P01.gameId, 'SB4P01');
+        const channel = games.find((g) => g.path.endsWith('.wad'));
+        assert.equal(channel.name, 'Some Channel');
+        assert.equal(channel.gameId, null);
+        assert.match(channel.id, /^p:[0-9a-f]{16}$/);
+        const broken = games.find((g) => g.path.endsWith('Broken Dump.rvz'));
+        assert.equal(broken.name, 'Broken Dump');
+        assert.equal(broken.gameId, null);
     }, 'gl-dolphin-home-');
 });
 
@@ -216,10 +174,35 @@ test('ensureDolphinCovers — a failed download does not set the cover, does not
     }, 'gl-dolphin-home-');
 });
 
-// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources.js).
+// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources/).
 test('dolphinGameArgs — flatpak run Dolphin -b -e <discPath> -C Dolphin.Display.Fullscreen=True', () => {
     assert.deepEqual(dolphinGameArgs('/roms/wii/game.wbfs'), [
         'run', 'org.DolphinEmu.dolphin-emu', '-b', '-e', '/roms/wii/game.wbfs',
         '-C', 'Dolphin.Display.Fullscreen=True',
     ]);
+});
+
+// Dolphin's own playtime (`TimePlayed.ini`, the shape found on the machine: hex milliseconds, Dolphin 2609b).
+test('parseTimePlayed — [TimePlayed] hex/decimal milliseconds; another section, zero and broken lines are skipped', () => {
+    const ini = [
+        '[TimePlayed]',
+        'SMNP77 = 0x0000000000016d23',
+        'SB4P01 = 0x0000000000064394',
+        'GALE01=12345',
+        'ZERO01 = 0x0000000000000000',
+        'BAD001 = abc',
+        '[Other]',
+        'GZLE01 = 0x10',
+    ].join('\r\n');
+    assert.deepEqual([...parseTimePlayed(ini)], [['SMNP77', 93475], ['SB4P01', 410516], ['GALE01', 12345]]);
+    assert.equal(parseTimePlayed('').size, 0);
+    assert.equal(parseTimePlayed(null).size, 0);
+    assert.equal(parseTimePlayed('[TimePlayed]\nHUGE01 = 0xffffffffffffffff').size, 0, 'past the safe integer range');
+});
+
+test('readTimePlayed — the file in the config root; missing → empty Map', () => {
+    const root = tmpDir('gl-dolphin-tp-');
+    assert.equal(readTimePlayed(root).size, 0);
+    fs.writeFileSync(path.join(root, 'TimePlayed.ini'), '[TimePlayed]\nSMNP77 = 0x0000000000016d23\n');
+    assert.equal(readTimePlayed(root).get('SMNP77'), 93475);
 });

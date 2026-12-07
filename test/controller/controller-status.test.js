@@ -2,12 +2,12 @@
 
 // Pure helper of the home-screen controller badge: `controllerChips(btItems, pads)`
 // -> the chips to show (BT controllers from the list-bt-devices payload + the extra USB ones
-// from the Gamepad API). renderer/controller/controller-status.js is a classic <script> in the
-// browser, module.exports guard at the bottom of the file (like carousel.js).
+// from the Gamepad API) — renderer/controller/controller-status.js.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { controllerChips, pickBatteryWarnings, chipIndexForPad, chipIndexForMac } = require('../../renderer/controller/controller-status.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { controllerChips, pickBatteryWarnings, chipIndexForPad, chipIndexForMac } = requireRenderer('controller/controller-status.js');
 
 test('controllerChips — empty input -> [] (hidden bar)', () => {
     assert.deepEqual(controllerChips([], []), []);
@@ -128,7 +128,7 @@ test('chipIndexForMac — no MAC / no such chip -> -1', () => {
 });
 
 test('noPadHintVisible: only without a pad, after the delay elapsed, not dismissed, with a visible window', () => {
-    const { noPadHintVisible } = require('../../renderer/controller/controller-status.js');
+    const { noPadHintVisible } = requireRenderer('controller/controller-status.js');
     assert.equal(noPadHintVisible(0, true, false, false), true);
     assert.equal(noPadHintVisible(1, true, false, false), false);
     assert.equal(noPadHintVisible(0, false, false, false), false);

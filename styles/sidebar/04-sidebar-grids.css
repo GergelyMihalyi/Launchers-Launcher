@@ -1,0 +1,302 @@
+/* styles/sidebar/04-sidebar-grids.css — the sidebar layout's launcher grids (Launchers / Multimedia / user-made sections —
+   renderer/sidebar/sidebar-views.js), the popups of this page (the anchored launcher popup, the section form) and the bottom-right button
+   hint row. Continues the cascade of 03-sidebar-games.css. */
+
+/* --- Launcher grids (Launchers / Multimedia / user-made sections) --- */
+/* The content scrolls when a grid is taller than the screen (many launchers); room for the hint row at the bottom. */
+.sb-view {
+    height: calc(100vh - 6rem);
+    overflow-y: auto;
+    padding: 0.5rem 0.5rem 7rem;
+    margin: -0.5rem;
+    scrollbar-width: none;
+}
+
+.sb-grid {
+    margin-top: 1.5rem;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2rem;
+}
+
+.sb-card {
+    height: 13.75rem;
+    border-radius: 1.375rem;
+    padding: 1.75rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--sb-card);
+    border: 1px solid var(--sb-line);
+    transition: box-shadow 0.15s ease, background 0.15s ease;
+    min-width: 0;
+}
+
+.sb-card.focused {
+    background: color-mix(in srgb, var(--sb-card-accent, #1d2a3d) 22%, var(--sb-card-focus));
+    border-color: transparent;
+    box-shadow: 0 0 0 0.3125rem var(--accent), 0 1.5rem 3.75rem color-mix(in srgb, var(--shadow) 50%, transparent);
+}
+
+.sb-card-icon {
+    width: 4.5rem;
+    height: 4.5rem;
+    border-radius: 1.125rem;
+    background: color-mix(in srgb, var(--sb-card-accent, #3a3f4a) 40%, var(--sb-raised));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.sb-card-icon img {
+    width: 3.25rem;
+    height: 3.25rem;
+    object-fit: contain;
+}
+
+.sb-card-initial {
+    font-family: var(--font-display);
+    font-size: 2.125rem;
+    font-weight: 700;
+}
+
+.sb-card-name {
+    font-family: var(--font-display);
+    font-size: 1.75rem;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sb-card-sub {
+    margin-top: 0.25rem;
+    font-size: 1.1875rem;
+    color: var(--sb-text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sb-card.running .sb-card-sub {
+    color: var(--running);
+    font-weight: 600;
+}
+
+/* The closing "＋" tile of every group (dashed, like the design's "+ New launcher"). */
+.sb-card-add {
+    align-items: center;
+    justify-content: center;
+    gap: 0.875rem;
+    background: transparent;
+    border: 2px dashed color-mix(in srgb, var(--ink) 22%, transparent);
+    color: var(--sb-text-2);
+    font-size: 1.375rem;
+    font-weight: 500;
+    text-align: center;
+}
+
+.sb-card-add svg {
+    width: 2.75rem;
+    height: 2.75rem;
+}
+
+.sb-card-add.focused {
+    border-style: solid;
+    border-color: transparent;
+    background: var(--sb-card);
+    color: var(--text);
+}
+
+/* --- Popups on this page: the launcher popup (the shared card menu) + the section form (#sbSectionOverlay) --- */
+#cardMenuOverlay .settings-panel,
+#sbSectionOverlay .settings-panel {
+    width: 32.5rem;
+    padding: 1rem;
+    gap: 0.5rem;
+    background: var(--surface);
+}
+
+/* Anchored next to the focused launcher card (sidebar-views.js openAnchoredCardMenu) — only its small 'actions' page (launch / its
+   games / settings ▸; `data-page`, card-menu.js): a lighter dim, the grid stays visible. The settings page and its sub-pages open in
+   the middle like the game details — RetroArch's 10 settings ran off the bottom of the screen next to a lower tile (2026-12-06). */
+#cardMenuOverlay.anchored[data-page="actions"] {
+    align-items: flex-start;
+    justify-content: flex-start;
+    background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+
+#cardMenuOverlay.anchored[data-page="actions"] .settings-panel {
+    position: absolute;
+    left: var(--pop-x);
+    top: var(--pop-y);
+    transform-origin: top left;
+}
+
+#cardMenuOverlay .settings-panel-title,
+#sbSectionOverlay .settings-panel-title {
+    padding: 0.75rem 1.125rem 0.875rem;
+    text-align: left;
+    font-family: var(--font-body);
+    font-size: 1.125rem;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+    color: var(--dim);
+}
+
+#cardMenuOverlay .settings-item,
+#sbSectionOverlay .settings-item {
+    min-height: 4.75rem;
+    display: flex;
+    align-items: center;
+    gap: 1.125rem;
+    padding: 0 1.375rem;
+    border: 0;
+    border-radius: 1rem;
+    font-family: var(--font-body);
+    font-size: 1.5rem;
+    letter-spacing: 0;
+}
+
+#cardMenuOverlay .settings-item.focused,
+#sbSectionOverlay .settings-item.focused {
+    background: var(--accent);
+    color: var(--sb-on-accent);
+    font-weight: 600;
+}
+
+#cardMenuOverlay .settings-item .bt-disamb,
+#sbSectionOverlay .settings-item .bt-disamb {
+    font-size: 1.25rem;
+    color: var(--dim);
+}
+
+#cardMenuOverlay .settings-item.focused .bt-disamb,
+#sbSectionOverlay .settings-item.focused .bt-disamb {
+    color: var(--sb-on-accent);
+}
+
+/* The settings page and its sub-pages (in the middle): wider, tighter rows — RetroArch's 10 rows fit at 1080p without scrolling. */
+#cardMenuOverlay:not([data-page="actions"]) .settings-panel {
+    width: 40rem;
+}
+
+#cardMenuOverlay:not([data-page="actions"]) .settings-item {
+    min-height: 3.25rem;
+    gap: 0.875rem;
+    padding: 0 1.125rem;
+    border-radius: 0.75rem;
+    font-size: 1.25rem;
+}
+
+#cardMenuOverlay:not([data-page="actions"]) .settings-item .bt-disamb {
+    font-size: 1rem;
+}
+
+/* The RetroArch launcher's "Download missing covers" page (renderer/home/card-menu-covers.js): the system name, its state below it. */
+#cardMenuOverlay .card-covers-intro {
+    padding: 0 1.375rem 0.25rem;
+    font-family: var(--font-body);
+    font-size: 1rem;
+    letter-spacing: 0;
+    line-height: 1.35;
+    text-transform: none;
+}
+
+#cardMenuOverlay .settings-item.card-covers-row {
+    flex-shrink: 0; /* a two-line row keeps its height in the scrolling list */
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0.125rem;
+    padding-block: 0.5rem;
+}
+
+.sb-section-icon-preview svg {
+    width: 1.75rem;
+    height: 1.75rem;
+    vertical-align: middle;
+}
+
+.sb-icon-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.75rem;
+    padding: 0.5rem;
+}
+
+.sb-icon-cell {
+    height: 4.5rem;
+    border-radius: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--sb-card);
+    color: var(--sb-text-3);
+}
+
+.sb-icon-cell svg {
+    width: 2rem;
+    height: 2rem;
+}
+
+.sb-icon-cell.chosen {
+    color: var(--accent);
+}
+
+.sb-icon-cell.focused {
+    background: var(--accent);
+    color: var(--sb-on-accent);
+}
+
+/* --- Button hint row (bottom right) --- */
+.sb-hints {
+    position: fixed;
+    right: 5rem;
+    bottom: 2.25rem;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    gap: 2.25rem;
+    font-family: var(--font-body);
+    font-size: 1.25rem;
+    color: var(--sb-text-3);
+}
+
+.sb-hint {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+}
+
+.sb-hint-text {
+    color: var(--sb-text-2);
+    font-weight: 600;
+}
+
+/* Filled, colored button circles: the PlayStation colors by default, the Xbox ones for an Xbox pad (`data-pad`, renderSidebarHints). */
+.sb-hints .btn-icon {
+    width: 2.125rem;
+    height: 2.125rem;
+    font-size: 1.0625rem;
+    font-family: var(--font-body);
+    border: 0;
+    color: #fff;
+}
+
+.sb-hints .btn-x { background: #4f7fe0; }
+.sb-hints .btn-ps { background: #d0463e; }
+.sb-hints .btn-square { background: #c065b4; }
+.sb-hints .btn-triangle { background: #2fa684; }
+.sb-hints[data-pad="xbox"] .btn-x { background: #3ba55d; }
+.sb-hints[data-pad="xbox"] .btn-ps { background: #d0463e; }
+.sb-hints[data-pad="xbox"] .btn-square { background: #2f7fd6; }
+.sb-hints[data-pad="xbox"] .btn-triangle { background: #c9a227; color: #1a1400; }
+
+/* Under a full overlay / the screensaver the home hint row steps back. */
+body:has(.settings-overlay.visible) .sb-hints,
+body:has(.idle-overlay.visible) .sb-hints,
+body:has(.sb-shot-overlay.visible) .sb-hints:not(.sb-shot-hints) {
+    opacity: 0;
+}

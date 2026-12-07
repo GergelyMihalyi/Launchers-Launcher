@@ -8,11 +8,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createFinishSetup } = require('../../lib/ipc/finish-setup.js');
-const realLaunchersLib = require('../../lib/launcher-list.js');
+const realLaunchersLib = require('../../lib/launcher-list/launcher-list.js');
 
 function fakeDeps(overrides = {}) {
     const customLaunchers = [];
-    const calls = { writeDisplayConfig: [], setAudioSink: [], writeSidecar: [], setTheme: [], setLanguage: [] };
+    const calls = { writeDisplayConfig: [], setAudioSink: [], writeSidecar: [], setTheme: [], setLanguage: [] }; // setTheme: must stay empty (no theme any more)
     return {
         calls,
         customLaunchers,
@@ -104,11 +104,11 @@ test('applyFinishSetup — mainController: a valid mac -> calls it with writeSid
     assert.deepEqual(deps.calls.writeSidecar, ['AA:BB:CC:DD:EE:FF']);
 });
 
-test('applyFinishSetup — theme/language: sets only for a string', async () => {
+test('applyFinishSetup — language: sets only for a string; an old payload\'s `theme` is ignored', async () => {
     const deps = fakeDeps();
     const apply = createFinishSetup(deps);
     await apply({ theme: 'nintendo', language: 'en' });
-    assert.deepEqual(deps.calls.setTheme, ['nintendo']);
+    assert.deepEqual(deps.calls.setTheme, []);
     assert.deepEqual(deps.calls.setLanguage, ['en']);
 });
 
@@ -146,3 +146,19 @@ for (const [installed, requested, cmd] of [
         assert.deepEqual(l.args, cmd === 'steam' ? ['-gamepadui'] : DUAL_STEAM.args);
     });
 }
+
+test('applyFinishSetup — romRoot: applied LAST (after the launchers are added), a failure only logged', async () => {
+    const order = [];
+    const lines = [];
+    const deps = fakeDeps({
+        loadLaunchers: () => order.push('launchers'),
+        log: (m) => lines.push(m),
+        applyRomRoot: async (dir) => { order.push(`root ${dir}`); return { ok: false, reason: 'invalid folder' }; },
+    });
+    await createFinishSetup(deps)({ addLaunchers: ['heroic'], romRoot: '/home/u/ROMs' });
+    assert.deepEqual(order, ['launchers', 'root /home/u/ROMs']);
+    assert.ok(lines.some((l) => /game folder not applied: invalid folder/.test(l)));
+    order.length = 0;
+    await createFinishSetup(deps)({ addLaunchers: [] });
+    assert.deepEqual(order, [], 'no romRoot → nothing applied');
+});

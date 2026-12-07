@@ -1,13 +1,10 @@
 'use strict';
 
-// lib/exec.js — `withTimeout` (timing) + `createLogger` (size-based rotation, on a temp file).
+// lib/exec.js — `withTimeout` (timing), `sessionEnv`, `logError` / `toLogger`.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const { tmpDir } = require('./helpers/fs.js');
-const { withTimeout, createLogger, sessionEnv, logError, toLogger } = require('../lib/exec.js');
+const { withTimeout, sessionEnv, logError, toLogger } = require('../lib/exec.js');
 
 test('withTimeout — the promise fulfills before the timeout', async () => {
     const result = await withTimeout(Promise.resolve('done'), 100, 'test');
@@ -90,45 +87,10 @@ test('sessionEnv — full: missing/meaningless session type → from the platfor
     });
 });
 
-test('createLogger — the log is written to a file, with a timestamp prefix', async () => {
-    const dir = tmpDir('gl-log-');
-    const logFile = path.join(dir, 'test.log');
-    const log = createLogger(logFile, 1024 * 1024);
-    log('first message');
-    await new Promise((resolve) => setTimeout(resolve, 50)); // fs.appendFile is asynchronous
-    const content = fs.readFileSync(logFile, 'utf8');
-    assert.match(content, /^\[\d{4}-\d{2}-\d{2}T.+\] first message\n$/);
-});
-
-test('createLogger — rotation: above the size limit the old content goes to .1', async () => {
-    const dir = tmpDir('gl-log-');
-    const logFile = path.join(dir, 'test.log');
-    const log = createLogger(logFile, 10); // a trivially small limit - rotates after the first line
-    log('aaaaaaaaaaaaaaaaaaaa');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    log('bbbbbbbbbbbbbbbbbbbb');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.ok(fs.existsSync(`${logFile}.1`), 'the old content went to .1');
-    assert.match(fs.readFileSync(logFile, 'utf8'), /bbbbbbbbbbbbbbbbbbbb/);
-});
-
 test('logError — `log` called with the "context: message" format', () => {
     const lines = [];
     logError((m) => lines.push(m), 'audio.applyStartupSink', new Error('pactl failed'));
     assert.deepEqual(lines, ['audio.applyStartupSink: pactl failed']);
-});
-
-test('createLogger — log.warn / log.error with an explicit level marker', async () => {
-    const dir = tmpDir('gl-log-');
-    const logFile = path.join(dir, 'test.log');
-    const log = createLogger(logFile, 1024 * 1024);
-    log.warn('figyelj');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    log.error('trouble');
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n');
-    assert.match(lines[0], /^\[[^\]]+\] WARN figyelj$/);
-    assert.match(lines[1], /^\[[^\]]+\] ERROR trouble$/);
 });
 
 test('logError — if the logger has an .error, through that (ERROR level)', () => {

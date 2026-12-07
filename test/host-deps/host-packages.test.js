@@ -66,3 +66,19 @@ test('installMissingCommands — does not install on an unknown distro, never th
     assert.ok(res.missingAfter.length > 0);
     assert.ok(Array.isArray(res.selftest));
 });
+
+test('removeCommand / ownerQuery / parseOwner — the 1.x lsfg-vk package removal (lib/frame-gen/lsfg-install.js)', () => {
+    const { removeCommand, ownerQuery, parseOwner } = require('../../lib/host-deps/host-packages.js');
+    assert.deepEqual(removeCommand('fedora', ['lsfg-vk'], { hasPkcon: true, hasPkexec: true }), { cmd: 'pkcon', args: ['-y', 'remove', 'lsfg-vk'], installer: 'pkcon' });
+    assert.deepEqual(removeCommand('fedora', ['lsfg-vk'], { hasPkcon: false, hasPkexec: true }).args, ['dnf', 'remove', '-y', 'lsfg-vk']);
+    assert.deepEqual(removeCommand('arch', ['lsfg-vk'], { hasPkcon: false, hasPkexec: true }).args, ['pacman', '-R', '--noconfirm', 'lsfg-vk']);
+    assert.equal(removeCommand('fedora', [], { hasPkcon: true, hasPkexec: true }), null);
+    assert.equal(removeCommand(null, ['x'], { hasPkcon: false, hasPkexec: true }), null);
+    assert.equal(ownerQuery('fedora', '/f').cmd, 'rpm');
+    assert.equal(ownerQuery(null, '/f'), null);
+    assert.equal(parseOwner('fedora', 'lsfg-vk\n'), 'lsfg-vk');
+    assert.equal(parseOwner('debian', 'lsfg-vk: /usr/share/vulkan/implicit_layer.d/x.json\n'), 'lsfg-vk');
+    assert.equal(parseOwner('arch', 'lsfg-vk-git'), 'lsfg-vk-git');
+    assert.equal(parseOwner('fedora', 'error: file x is not owned; rm -rf /'), null);
+});
+

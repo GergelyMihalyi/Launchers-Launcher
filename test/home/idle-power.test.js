@@ -1,11 +1,11 @@
 'use strict';
 
-// The idle sleep / controller disconnect decision (`idlePowerActions`) — renderer/home/idle-power.js
-// is a classic <script> in the browser, module.exports guard at the bottom of the file.
+// The idle sleep / controller disconnect decision (`idlePowerActions`) — renderer/home/idle-power.js.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { idlePowerActions, AUTO_SUSPEND_WARN_MS } = require('../../renderer/home/idle-power.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { idlePowerActions, AUTO_SUSPEND_WARN_MS } = requireRenderer('home/idle-power.js');
 
 const MIN = 60 * 1000;
 const none = () => ({ warn: false, suspend: false, disconnect: false });

@@ -4,7 +4,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { a11yLabelOf, focusedFromMutations } = require('../renderer/a11y.js');
+const { requireRenderer } = require('./helpers/renderer-env.js');
+const { a11yLabelOf, focusedFromMutations } = requireRenderer('a11y.js');
 
 function el({ aria = null, text = '', classes = [], child = null } = {}) {
     return {

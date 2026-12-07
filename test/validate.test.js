@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { str, oneOf, plainObject, primitiveMap, macAddress, flatpakAppId, arrayOf } = require('../lib/validate.js');
+const { str, oneOf, plainObject, primitiveMap, macAddress, flatpakAppId, arrayOf, plainJson } = require('../lib/validate.js');
 
 test('str — only a non-empty string of limited length', () => {
     assert.equal(str('abc'), 'abc');
@@ -42,4 +42,16 @@ test('arrayOf — the valid items stay, a non-array is empty', () => {
     assert.deepEqual(arrayOf('not an array', flatpakAppId), []);
     assert.equal(arrayOf(Array.from({ length: 300 }, () => 'org.a.B'), flatpakAppId).length, 256);
     assert.equal(arrayOf(Array.from({ length: 10 }, () => 'org.a.B'), flatpakAppId, 3).length, 3);
+});
+
+test('plainJson — a deep copy of the JSON types only; depth, item and length limits', () => {
+    const fn = () => 1;
+    assert.deepEqual(plainJson({ a: [1, 'x', true, null, NaN, fn, { b: new Date(0) }], c: undefined }),
+        { a: [1, 'x', true, null, null, null, { b: null }], c: null });
+    assert.deepEqual(plainJson({ a: { b: { c: 1 } } }, { maxDepth: 2 }), { a: { b: null } });
+    assert.deepEqual(plainJson([1, 2, 3], { maxItems: 2 }), [1, 2]);
+    assert.equal(plainJson('abcdef', { maxLen: 3 }), 'abc');
+    assert.equal(plainJson(undefined), null);
+    const input = { list: [{ x: 1 }] };
+    assert.notEqual(plainJson(input).list, input.list, 'a copy, not the same object');
 });

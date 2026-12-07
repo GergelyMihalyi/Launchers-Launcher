@@ -5,7 +5,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { nextKeyFocus, KB_ROWS, KB_ROWS_COMPACT } = require('../renderer/keyboard.js');
+const { requireRenderer } = require('./helpers/renderer-env.js');
+const { nextKeyFocus, buildKbRows, KB_LAYOUTS, KB_ROWS, KB_ROWS_COMPACT } = requireRenderer('keyboard.js');
 
 const LENS = KB_ROWS.map((row) => row.length); // [10,10,10,6,10,10,3,2]
 
@@ -68,9 +69,36 @@ test('nextKeyFocus — works on the compact layout too (clamps to a shorter row,
 });
 
 test('sanitizePaste — line break/control character cleaning, maxLength truncation', () => {
-    const { sanitizePaste } = require('../renderer/keyboard.js');
+    const { sanitizePaste } = requireRenderer('keyboard.js');
     assert.deepEqual(sanitizePaste('a\r\nb\tc\u0007', 50), { text: 'a b c', truncated: false });
     assert.deepEqual(sanitizePaste('abcdef', 3), { text: 'abc', truncated: true });
     assert.deepEqual(sanitizePaste('abc', 0), { text: '', truncated: true });
     assert.deepEqual(sanitizePaste('', 5), { text: '', truncated: false });
+});
+
+const charsOf = (row) => row.filter((k) => k.t === 'char').map((k) => k.v).join('');
+
+test('buildKbRows — abc is the alphabetical grid without indents; an unknown layout falls back to it', () => {
+    assert.deepEqual(KB_ROWS.slice(1, 4).map(charsOf), ['abcdefghij', 'klmnopqrst', 'uvwxyz']);
+    assert.ok(KB_ROWS.every((row) => !row.indent));
+    assert.deepEqual(buildKbRows('nope'), KB_ROWS);
+    assert.deepEqual(buildKbRows('nope', true), KB_ROWS_COMPACT);
+});
+
+test('buildKbRows — qwerty / qwertz: the typewriter letter rows with their indents; the other rows as in abc', () => {
+    const q = buildKbRows('qwerty');
+    assert.deepEqual(q.slice(1, 4).map(charsOf), ['qwertyuiop', 'asdfghjkl', 'zxcvbnm']);
+    assert.deepEqual(q.slice(1, 4).map((row) => row.indent), [0, 0.5, 1.5]);
+    assert.deepEqual(buildKbRows('qwertz').slice(1, 4).map(charsOf), ['qwertzuiop', 'asdfghjkl', 'yxcvbnm']);
+    assert.deepEqual([q[0], ...q.slice(4)], [KB_ROWS[0], ...KB_ROWS.slice(4)]);
+});
+
+test('buildKbRows — every layout has the 26 letters once; compact: space + ⌫ in the last letter row, 5 rows', () => {
+    for (const id of Object.keys(KB_LAYOUTS)) {
+        assert.equal(KB_LAYOUTS[id].letters.join('').split('').sort().join(''), 'abcdefghijklmnopqrstuvwxyz', id);
+        const c = buildKbRows(id, true);
+        assert.equal(c.length, 5, id);
+        assert.deepEqual(c[3].slice(-2).map((k) => k.t), ['space', 'del'], id);
+        assert.ok(!c.flat().some((k) => k.t === 'shift'), id);
+    }
 });

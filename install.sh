@@ -6,6 +6,7 @@
 #                              (+ optionally the auto-start chain) — each with a confirmation
 #   ./install.sh --yes         yes to every question (hands-free install)
 #   ./install.sh --no-packages installs NO package, only lists the missing ones (the old behavior)
+#   ./install.sh --no-autostart skips the auto-start chain without asking (also with --yes)
 #   ./install.sh --dry-run     prints every state-changing command without running it
 #   ./install.sh --uninstall   removes the systemd user units (config + node_modules stay)
 #   ./install.sh --help
@@ -33,6 +34,7 @@ FLATHUB_URL="https://dl.flathub.org/repo/flathub.flatpakrepo"
 DRY_RUN=0
 ASSUME_YES=0
 NO_PACKAGES=0
+NO_AUTOSTART=0
 MODE=install
 
 # --- output -------------------------------------------------------------------
@@ -68,6 +70,7 @@ for arg in "$@"; do
         --dry-run)     DRY_RUN=1 ;;
         -y|--yes)      ASSUME_YES=1 ;;
         --no-packages) NO_PACKAGES=1 ;;
+        --no-autostart) NO_AUTOSTART=1 ;;
         --uninstall)   MODE=uninstall ;;
         -h|--help)
             cat <<'EOF'
@@ -77,6 +80,7 @@ Launchers Launcher — installer / uninstaller.
                              (+ optionally the auto-start chain) — each with a confirmation
   ./install.sh --yes         yes to every question (hands-free install)
   ./install.sh --no-packages installs NO package, only lists the missing ones
+  ./install.sh --no-autostart skips the auto-start chain without asking (also with --yes)
   ./install.sh --dry-run     prints every state-changing command without running it
   ./install.sh --uninstall   removes the systemd user units (config + node_modules stay)
   ./install.sh --help
@@ -120,6 +124,7 @@ pkg_for() {
         fedora:ncat)             echo "nmap-ncat" ;;
         fedora:flatpak)          echo "flatpak" ;;
         fedora:git)              echo "git" ;;
+        fedora:which)            echo "which" ;;
         fedora:zstd)             echo "zstd" ;;
         fedora:cec-ctl)          echo "v4l-utils" ;;
         fedora:curl)             echo "curl" ;;
@@ -132,6 +137,7 @@ pkg_for() {
         arch:ncat)               echo "nmap" ;;
         arch:flatpak)            echo "flatpak" ;;
         arch:git)                echo "git" ;;
+        arch:which)              echo "which" ;;
         arch:zstd)               echo "zstd" ;;
         arch:cec-ctl)            echo "v4l-utils" ;;
         arch:curl)               echo "curl" ;;
@@ -144,6 +150,7 @@ pkg_for() {
         debian:ncat)             echo "ncat" ;;
         debian:flatpak)          echo "flatpak" ;;
         debian:git)              echo "git" ;;
+        debian:which)            echo "debianutils" ;;
         debian:zstd)             echo "zstd" ;;
         debian:cec-ctl)          echo "v4l-utils" ;;
         debian:curl)             echo "curl" ;;
@@ -256,6 +263,9 @@ collect_prereqs() {
     PKGS_REQ=(); PKGS_OPT=(); UNMAPPED_REQ=(); NODE_LOCAL=0
     check_node
     need git "git (updates)"
+    # the launcher looks commands up with an external `which` (self-test, launcher detection, CEC …);
+    # a minimal Fedora has none — then every command looks missing
+    need which "which (command lookup)"
     if ! is_gnome; then need kscreen-doctor "kscreen-doctor (monitor switching)"; fi
     need pactl "pactl (audio output)"
     need bluetoothctl "bluetoothctl (Bluetooth)"
@@ -328,10 +338,14 @@ ensure_prereqs() {
     else
         warn "not a Wayland session — the launcher was built for KDE Plasma/Wayland"
     fi
-    case "${XDG_CURRENT_DESKTOP:-}" in
-        *KDE*) ok "KDE Plasma" ;;
-        *)     warn "not KDE Plasma (${XDG_CURRENT_DESKTOP:-?}) — the monitor/theme integration is KDE-dependent" ;;
-    esac
+    if is_gnome; then
+        ok "GNOME"
+    else
+        case "${LAUNCHERS_LAUNCHER_DESKTOP:-}:${XDG_CURRENT_DESKTOP:-}" in
+            *[Kk][Dd][Ee]*) ok "KDE Plasma" ;;
+            *) warn "neither KDE Plasma nor GNOME (${XDG_CURRENT_DESKTOP:-?}) — monitor switching and window activation are built for these two" ;;
+        esac
+    fi
 
     local all=("${PKGS_REQ[@]}" "${PKGS_OPT[@]}")
     if [ "${#all[@]}" -gt 0 ]; then
@@ -409,6 +423,17 @@ setup_desktop_entry() {
 }
 
 # --- auto-start chain ---------------------------------------------------------
+# install_unit <name> — copies a systemd/ template into the user unit folder with the templates'
+# default repo path (`%h/launchers-launcher`) rewritten to the actual install folder.
+install_unit() {
+    local src="$REPO_DIR/systemd/$1" dest="$SYSTEMD_USER_DIR/$1"
+    if [ "$DRY_RUN" = 1 ]; then
+        printf '    %s\n' "+ sed 's|%h/launchers-launcher|$REPO_DIR|g' $src > $dest"
+    else
+        sed "s|%h/launchers-launcher|$REPO_DIR|g" "$src" > "$dest"
+    fi
+}
+
 setup_autostart() {
     command -v ncat >/dev/null 2>&1 || [ "$DRY_RUN" = 1 ] || die "auto-start needs 'ncat' ($(pkg_for ncat))"
 
@@ -416,10 +441,10 @@ setup_autostart() {
     run_sudo cp "$REPO_DIR/bin/launchers-launcher-watcher.sh" "$WATCHER_DEST"
     run_sudo chmod +x "$WATCHER_DEST"
 
-    say "systemd --user unitok ($SYSTEMD_USER_DIR)"
+    say "systemd --user units ($SYSTEMD_USER_DIR)"
     run mkdir -p "$SYSTEMD_USER_DIR"
-    run cp "$REPO_DIR/systemd/launchers-launcher-watcher.service" "$SYSTEMD_USER_DIR/"
-    run cp "$REPO_DIR/systemd/launchers-launcher-bt-trigger.service" "$SYSTEMD_USER_DIR/"
+    install_unit launchers-launcher-watcher.service
+    install_unit launchers-launcher-bt-trigger.service
     run systemctl --user daemon-reload
     run systemctl --user enable --now launchers-launcher-watcher.service
     run systemctl --user enable --now launchers-launcher-bt-trigger.service
@@ -430,11 +455,19 @@ setup_autostart() {
 }
 
 # --- install ------------------------------------------------------------------
+# The repo may live anywhere (default: ~/launchers-launcher) — its path is written into the .desktop
+# entry and the systemd units (sed + unquoted ExecStart=), and the self-update writes into it as the user.
+check_repo_dir() {
+    case "$REPO_DIR" in
+        *[[:space:]]*|*[%\|\&\\\"\'\$\`]*)
+            die "the install folder contains a space or a special character ($REPO_DIR) — move the repo to a simpler path (e.g. ~/launchers-launcher), then run this again" ;;
+    esac
+    [ -w "$REPO_DIR" ] || die "the install folder is not writable by you ($REPO_DIR) — the self-update needs to write into it; use a folder you own (e.g. ~/launchers-launcher)"
+    ok "install folder: $REPO_DIR"
+}
+
 do_install() {
-    # Compare resolved paths: a symlinked ~/launchers-launcher is fine too (the units' `%h/launchers-launcher`
-    # path reaches the repo through it; test/contracts/install-sh.test.js runs with an isolated HOME this way).
-    [ "$REPO_DIR" = "$(readlink -f "$HOME/launchers-launcher")" ] \
-        || die "the repo is NOT under ~/launchers-launcher ($REPO_DIR) — the systemd units expect that path; clone it there, or edit the units by hand"
+    check_repo_dir
 
     ensure_prereqs
 
@@ -453,16 +486,18 @@ do_install() {
     setup_desktop_entry
 
     echo
-    if confirm "Enable auto-start (the launcher starts when a controller connects)? [y/N]" n; then
+    if [ "$NO_AUTOSTART" = 1 ]; then
+        say "auto-start skipped (--no-autostart) — start the launcher by hand: cd $REPO_DIR && npm start"
+    elif confirm "Enable auto-start (the launcher starts when a controller connects)? [y/N]" n; then
         setup_autostart
     else
-        say "auto-start skipped — start the launcher by hand: cd ~/launchers-launcher && npm start"
+        say "auto-start skipped — start the launcher by hand: cd $REPO_DIR && npm start"
     fi
 
     echo
     say "Done."
-    echo "  Start:     the 'Launchers Launcher' icon in the application menu — or: cd ~/launchers-launcher && npm start"
-    echo "  Setup:     the first start runs a setup wizard (monitor, audio, controller, theme)"
+    echo "  Start:     the 'Launchers Launcher' icon in the application menu — or: cd $REPO_DIR && npm start"
+    echo "  Setup:     the first start runs a setup wizard (language, launchers, monitor, audio, controller)"
     echo "  Log:       ~/.local/share/launchers-launcher*.log"
 }
 
@@ -488,6 +523,8 @@ do_uninstall() {
     echo "  sudo rm -f /etc/udev/rules.d/99-dualsense-tv-mode.rules /usr/local/bin/dualsense-tv-mode.sh && sudo udevadm control --reload"
     echo
     ok "kept: ~/.config/launchers-launcher/  (settings), node_modules/ and the per-user Node ($NODE_HOME)"
+    # A Steam game whose launch option names the env wrapper would not start without it (docs/dev/proton.md#steam-games).
+    ok "kept: ~/.local/share/launchers-launcher/steam-env.sh — remove it from your Steam games' launch options first, if you used it"
 }
 
 if [ "$DRY_RUN" = 1 ]; then say "DRY-RUN — nothing is executed"; fi

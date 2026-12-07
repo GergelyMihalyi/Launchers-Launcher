@@ -3,11 +3,13 @@
 # repo only takes effect after reinstalling. See docs/dev/install-update.md#bin-scripts-and-where-they-run-from.
 XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 LAUNCHER_LOG="$HOME/.local/share/launchers-launcher-watcher.log"
-LAUNCHER_DIR="$HOME/launchers-launcher"
+# The install folder: the systemd unit passes it (install.sh writes the real path into the unit —
+# the repo may live anywhere the user can write); the default is the historic ~/launchers-launcher.
+LAUNCHER_DIR="${LAUNCHERS_LAUNCHER_DIR:-$HOME/launchers-launcher}"
 RUNNING_LOCK="$HOME/.local/share/launchers-launcher.lock"
 SOCKET_PATH="$XDG_RUNTIME_DIR/launchers-launcher.sock"
 # The Node downloaded by install.sh without sudo (when the distro's is too old) takes
-# precedence — both `npm start` and the self-update `npm install` use it.
+# precedence — both the start (bin/start.sh) and the self-update `npm install` use it.
 NODE_HOME="$HOME/.local/share/launchers-launcher/node"
 if [ -x "$NODE_HOME/bin/node" ]; then PATH="$NODE_HOME/bin:$PATH"; export PATH; fi
 
@@ -28,7 +30,13 @@ start_launcher() {
     export XAUTHORITY
     xhost +local: >> "$LAUNCHER_LOG" 2>&1
     xhost +local: >> "$LAUNCHER_LOG" 2>&1
-    cd "$LAUNCHER_DIR" && npm start >> "$LAUNCHER_LOG" 2>&1 &
+    # bin/start.sh `exec`s Electron, so $! is Electron itself — no npm/node wrapper waits beside it for the whole run
+    # (~75 MB). `npm start` is the fallback for a checkout from before bin/start.sh (e.g. after a self-update rollback).
+    (
+        cd "$LAUNCHER_DIR" || exit 1
+        if [ -f bin/start.sh ]; then exec bash bin/start.sh; fi
+        exec npm start
+    ) >> "$LAUNCHER_LOG" 2>&1 &
     LAUNCHER_PID=$!
     echo "$LAUNCHER_PID" > "$RUNNING_LOCK"
     log "Launchers Launcher started (PID: $LAUNCHER_PID)"
@@ -39,7 +47,7 @@ start_launcher() {
     log "Launchers Launcher exited (exit code: $LAUNCHER_RC)."
 }
 
-log "Launchers Launcher Watcher elindult (socket: $SOCKET_PATH)."
+log "Launchers Launcher Watcher started (socket: $SOCKET_PATH)."
 rm -f "$SOCKET_PATH"
 
 while true; do

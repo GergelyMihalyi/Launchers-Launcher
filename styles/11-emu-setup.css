@@ -1,0 +1,23 @@
+/* styles/11-emu-setup.css — the checklist rows of Settings → Games → Emulator setup (renderer/settings/settings-emu-setup.js): under an
+   emulator's name one line per check, its mark and color by state (✓ ok, ⚠ warn, ○ to do, ℹ info). */
+
+.emu-check {
+    margin-top: 0.3em;
+    color: var(--dim);
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+}
+
+.emu-check-ok {
+    color: var(--text);
+}
+
+.emu-check-warn,
+.emu-check-todo {
+    color: var(--accent2);
+}
+
+.settings-item.focused .emu-check-ok,
+.settings-item.focused .emu-check-info {
+    color: var(--accent);
+}

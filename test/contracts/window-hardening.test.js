@@ -7,7 +7,7 @@
 //   - the navigation lock or the renderer crash guard is not wired to the window;
 //   - the `ozone-platform` switch does not come from the socket-based `pickOzonePlatform()` but from
 //     an env variable (XDG_SESSION_TYPE/WAYLAND_DISPLAY — the SIGSEGV lesson), the `package.json`
-//     `start` does not go through `bin/start.js` (Chromium picks the ozone platform
+//     `start` does not go through `bin/start.sh` + `bin/start-plan.js` (Chromium picks the ozone platform
 //     BEFORE the JS — the decision must be passed as a CLI switch),
 //     or the dead `UseOzonePlatform` flag comes back.
 
@@ -49,16 +49,22 @@ test('createMainWindow — the hardened options, navigation lock and renderer-cr
     assert.match(src, /app\.on\('child-process-gone'/);
 });
 
-test('ozone-platform from the socket-based pickOzonePlatform(); no env-based decision; the CLI switch is given by bin/start.js', () => {
-    assert.match(src, /const ozone = pickOzonePlatform\(\)/);
-    assert.match(src, /appendSwitch\('ozone-platform', ozone\.platform\)/);
-    assert.doesNotMatch(src, /process\.env\.(XDG_SESSION_TYPE|WAYLAND_DISPLAY)/,
-        'main.js must not decide the platform from an env variable (the watcher env may be empty)');
-    assert.doesNotMatch(src, /UseOzonePlatform/);
+test('ozone-platform from the socket-based pickOzonePlatform(); no env-based decision; the CLI switch is given by bin/start.sh', () => {
+    // main.js section 1 → lib/startup/early-switches.js
+    const early = fs.readFileSync(path.join(root, 'lib', 'startup', 'early-switches.js'), 'utf8');
+    assert.match(src, /applyEarlySwitches\(/);
+    assert.match(early, /const ozone = pickOzonePlatform\(\)/);
+    assert.match(early, /appendSwitch\('ozone-platform', ozone\.platform\)/);
+    for (const s of [src, early]) {
+        assert.doesNotMatch(s, /process\.env\.(XDG_SESSION_TYPE|WAYLAND_DISPLAY)/,
+            'the platform must not be decided from an env variable (the watcher env may be empty)');
+        assert.doesNotMatch(s, /UseOzonePlatform/);
+    }
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
     assert.doesNotMatch(pkg.scripts.start, /ozone-platform/, 'the decision is in pickOzonePlatform(), in one place');
-    assert.equal(pkg.scripts.start, 'node bin/start.js');
-    const starter = fs.readFileSync(path.join(root, 'bin', 'start.js'), 'utf8');
-    assert.match(starter, /pickOzonePlatform\(\)/);
-    assert.match(starter, /`--ozone-platform=\$\{ozone\.platform\}`/);
+    assert.equal(pkg.scripts.start, 'bash bin/start.sh');
+    const plan = fs.readFileSync(path.join(root, 'bin', 'start-plan.js'), 'utf8');
+    assert.match(plan, /pickOzonePlatform\(\)/);
+    const starter = fs.readFileSync(path.join(root, 'bin', 'start.sh'), 'utf8');
+    assert.match(starter, /exec "\$electron" "--ozone-platform=\$ozone"/);
 });

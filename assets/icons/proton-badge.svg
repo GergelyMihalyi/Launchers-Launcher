@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- Our own fallback badge of the Proton switches (a wine glass — Proton is built on Wine) — used when the Steam cache has no
+       Proton logo. Not Valve's logo. -->
+  <rect x="2" y="2" width="44" height="44" rx="10" fill="#0E1120" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>
+  <path d="M15 9h18c0 9-3 15-9 15s-9-6-9-15z" fill="none" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M16.5 15h15c-.8 4.6-3.3 7-7.5 7s-6.7-2.4-7.5-7z" fill="#B0305A"/>
+  <path d="M24 24v11M17 39h14" stroke="#ffffff" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

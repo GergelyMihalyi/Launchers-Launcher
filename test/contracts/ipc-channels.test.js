@@ -29,64 +29,49 @@ const uniq = (xs) => [...new Set(xs)];
 
 // Main-side registration: every `lib/**/*.js` that registers by itself — the `register*Ipc({ ipcMain, … })`
 // functions of `lib/ipc/<domain>-ipc.js` (main.js only calls them). The channel name is a
-// verbatim literal at the call site, so the regex sees it.
-//
-// `registerPrefChannel(getChan, setChan, changedEvent, {...})` (lib/ipc/prefs-ipc.js — the shared
-// factory of trivial get/set prefs IPC pairs) gets the 3 channel names AS ARGUMENTS — a separate
-// regex extracts them. Recursive discovery, not a manual list.
+// verbatim literal at the call site, so the regex sees it. Recursive discovery, not a manual list.
 const registrarSrcs = listJsFiles(libDir)
     .map((rel) => fs.readFileSync(path.join(libDir, rel), 'utf8'))
-    .filter((src) => src.includes('ipcMain.') || src.includes('registerPrefChannel('));
+    .filter((src) => src.includes('ipcMain.'));
 const registerSideSrc = [mainSrc, ...registrarSrcs].join('\n');
-const prefChannelCalls = [...registerSideSrc.matchAll(
-    /registerPrefChannel\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]/g,
-)];
-const mainHandlers = uniq([
-    ...matchAll(registerSideSrc, /ipcMain\.(?:on|handle)\(\s*['"]([^'"]+)['"]/g),
-    ...prefChannelCalls.flatMap((m) => [m[1], m[2]]),
-]);
-const mainSends = uniq([
-    ...matchAll(mainSideSrc, /sendToRenderer\(\s*['"]([^'"]+)['"]/g),
-    ...prefChannelCalls.map((m) => m[3]),
-]);
+const mainHandlers = uniq(matchAll(registerSideSrc, /ipcMain\.(?:on|handle)\(\s*['"]([^'"]+)['"]/g));
+const mainSends = uniq(matchAll(mainSideSrc, /sendToRenderer\(\s*['"]([^'"]+)['"]/g));
 
-// preload.js
-const preloadInvokeSend = uniq(matchAll(preloadSrc, /ipcRenderer\.(?:invoke|send)\(\s*CH\.([A-Za-z0-9_]+)/g));
-const preloadOn = uniq(matchAll(preloadSrc, /ipcRenderer\.on\(\s*CH\.([A-Za-z0-9_]+)/g));
+// preload.js — the channel is a literal in the method (`ipcRenderer.invoke('get-launchers')`); there is no separate name map.
+const preloadCalls = [...preloadSrc.matchAll(/ipcRenderer\.(invoke|sendSync|send|on)\(\s*([^,)\s]+)/g)]
+    .map((m) => ({ kind: m[1], arg: m[2] }));
+const literal = (arg) => (/^'[^']+'$/.test(arg) ? arg.slice(1, -1) : null);
+const preloadInvokeSend = uniq(preloadCalls.filter((c) => c.kind !== 'on').map((c) => literal(c.arg)));
+const preloadOn = uniq(preloadCalls.filter((c) => c.kind === 'on').map((c) => literal(c.arg)));
 
-// Extract the CH map key -> channel name from the source
-const CH = Object.fromEntries(
-    [...preloadSrc.matchAll(/^\s*([A-Za-z0-9_]+):\s*'([^']+)',/gm)].map((m) => [m[1], m[2]]),
-);
+test('the preload passes every channel as a single-quoted literal (the regexes below and the main side rely on it)', () => {
+    assert.ok(preloadCalls.length > 100, 'the ipcRenderer calls of the preload were not found');
+    const bad = preloadCalls.filter((c) => !literal(c.arg)).map((c) => `${c.kind}(${c.arg}`);
+    assert.deepEqual(bad, [], 'write the channel name literally into the call');
+});
 
-test('every CH.<key> reference in the preload is an existing key in the CH map', () => {
-    for (const key of [...preloadInvokeSend, ...preloadOn]) {
-        assert.ok(CH[key], `preload CH.${key} is not in the CH map`);
-    }
+test('every channel appears in exactly one preload call', () => {
+    const all = preloadCalls.map((c) => literal(c.arg));
+    const dup = uniq(all.filter((ch, i) => all.indexOf(ch) !== i));
+    assert.deepEqual(dup, [], `channels used by more than one preload method: ${dup.join(', ')}`);
 });
 
 test('main handles every preload invoke/send channel (ipcMain.on/handle)', () => {
-    for (const key of preloadInvokeSend) {
-        assert.ok(
-            mainHandlers.includes(CH[key]),
-            `preload sends/invokes '${CH[key]}' (CH.${key}), but main.js registers no ipcMain.on/handle for it`,
-        );
+    for (const ch of preloadInvokeSend) {
+        assert.ok(mainHandlers.includes(ch), `preload sends/invokes '${ch}', but no lib/ipc module registers an ipcMain.on/handle for it`);
     }
 });
 
 test('every preload on() feedback is sent by main (sendToRenderer)', () => {
-    for (const key of preloadOn) {
-        assert.ok(
-            mainSends.includes(CH[key]),
-            `preload listens to '${CH[key]}' (CH.${key}), but main.js never sends it with sendToRenderer`,
-        );
+    for (const ch of preloadOn) {
+        assert.ok(mainSends.includes(ch), `preload listens to '${ch}', but main never sends it with sendToRenderer`);
     }
 });
 
 test('the preload listens to every sendToRenderer channel of main', () => {
-    const listened = new Set(preloadOn.map((k) => CH[k]));
+    const listened = new Set(preloadOn);
     for (const ch of mainSends) {
-        assert.ok(listened.has(ch), `main.js sendToRenderer('${ch}'), but the preload exposes no on() for it`);
+        assert.ok(listened.has(ch), `main sendToRenderer('${ch}'), but the preload exposes no on() for it`);
     }
 });
 
@@ -94,10 +79,7 @@ test('the preload listens to every sendToRenderer channel of main', () => {
 test('main.js does not register IPC channels directly; every channel is registered exactly once', () => {
     const code = mainSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
     assert.doesNotMatch(code, /ipcMain\.(on|handle)\(/, 'a new channel goes into the register*Ipc of lib/ipc/<domain>-ipc.js');
-    const all = [
-        ...matchAll(registerSideSrc, /ipcMain\.(?:on|handle)\(\s*['"]([^'"]+)['"]/g),
-        ...prefChannelCalls.flatMap((m) => [m[1], m[2]]),
-    ];
+    const all = matchAll(registerSideSrc, /ipcMain\.(?:on|handle)\(\s*['"]([^'"]+)['"]/g);
     const dup = all.filter((ch, i) => all.indexOf(ch) !== i);
     assert.deepEqual(dup, [], `channels registered more than once: ${dup.join(', ')}`);
 });

@@ -10,7 +10,7 @@ const fs = require('fs');
 const { useTempConfigHome } = require('../helpers/fs.js');
 
 const { reset } = useTempConfigHome('gl-tvmode-exit-');
-const config = require('../../lib/config.js');
+const config = require('../../lib/config/config.js');
 const { resolveDesktopSink, restoreDesktopAudio } = require('../../lib/output/tv-mode.js');
 
 const SINKS = `Sink #40

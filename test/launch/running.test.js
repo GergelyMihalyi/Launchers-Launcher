@@ -10,7 +10,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { tmpDir } = require('../helpers/fs.js');
-const { parseProcessList, createProbe, isLauncherRunning, detectRunningLaunchers } = require('../../lib/launch/running.js');
+const {
+    parseProcessList, createProbe, isLauncherRunning, detectRunningLaunchers, runningProcessNames,
+} = require('../../lib/launch/running.js');
 
 function tmpHomeWithSteamPid(pid) {
     const home = tmpDir('gl-running-');
@@ -94,4 +96,32 @@ test('isLauncherRunning — flatpak Steam: flatpak ps decides, not steam.pid', a
     assert.deepEqual(await isLauncherRunning(FLATPAK_STEAM, home, probe), { running: true, pid: 4242 });
     const none = { flatpakPs: async () => 'org.libretro.RetroArch\t77\n', processList: async () => '' };
     assert.deepEqual(await isLauncherRunning(FLATPAK_STEAM, home, none), { running: false, pid: null });
+});
+
+test('processEnvHas — every entry present in /proc/<pid>/environ; unreadable / no pid / empty env → false', () => {
+    const { processEnvHas } = require('../../lib/launch/running.js');
+    const environ = 'HOME=/h\0MANGOHUD=1\0MANGOHUD_CONFIG=fps,cpu_stats\0';
+    const read = () => environ;
+    assert.equal(processEnvHas(5, { MANGOHUD: '1', MANGOHUD_CONFIG: 'fps,cpu_stats' }, read), true);
+    assert.equal(processEnvHas(5, { MANGOHUD: '1', MANGOHUD_CONFIG: 'fps' }, read), false);
+    assert.equal(processEnvHas(null, { MANGOHUD: '1' }, read), false);
+    assert.equal(processEnvHas(5, {}, read), false);
+    assert.equal(processEnvHas(5, { MANGOHUD: '1' }, () => { throw new Error('ENOENT'); }), false);
+});
+
+test('processEnvOf — /proc/<pid>/environ as a map (a value may hold `=`); unreadable / no pid → null', () => {
+    const { processEnvOf } = require('../../lib/launch/running.js');
+    const read = () => 'HOME=/h\0LSFGVK_ENV=1\0X=a=b\0\0broken\0';
+    assert.deepEqual(processEnvOf(5, read), { HOME: '/h', LSFGVK_ENV: '1', X: 'a=b' });
+    assert.equal(processEnvOf(null, read), null);
+    assert.equal(processEnvOf(5, () => { throw new Error('ENOENT'); }), null);
+});
+
+test('runningProcessNames — the given names running as this user (this test process itself); empty list → no `ps` at all', async () => {
+    // Our own `comm`, not the executable's name: Node 24 names its main thread "MainThread" (Electron's Node keeps "electron").
+    const self = fs.readFileSync('/proc/self/comm', 'utf8').trim();
+    assert.deepEqual(await runningProcessNames([self, 'gl-no-such-proc'], process.getuid()), [self]);
+    // Another user's view (an unused uid) does not see our own process.
+    assert.deepEqual(await runningProcessNames([self], 2147483000), []);
+    assert.deepEqual(await runningProcessNames([]), []);
 });

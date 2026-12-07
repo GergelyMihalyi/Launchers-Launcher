@@ -1,17 +1,19 @@
 // Home-screen controller badge: EVERY connected controller separately, with a type-specific icon (CONTROLLER_ICONS) + (where available) its
-// battery %, below the header clock. Data: (1) BT controllers — the `list-bt-devices` 'controller' IPC poll (`type` + `battery` per device);
-// (2) USB/wired — the Gamepad API surplus (padCount − BT-connected), type from `pad.id`, no battery. `controllerChips()` is pure. Load order:
-// AFTER util.js + controller-icons.js, BEFORE settings-bt.js. Background: docs/dev/devices.md#controller-identification-and-battery
+// battery %, below the header clock. Data: (1) BT controllers — the `list-bt-devices` 'controller' IPC poll (`type` + `battery` per
+// device); (2) USB/wired — the Gamepad API surplus (padCount − BT-connected), type from `pad.id`, no battery. `controllerChips()` is pure.
+// Background: docs/dev/devices.md#controller-identification-and-battery
 
-// Node/test: classifyController from controller-id.js (a global <script> in the browser).
-if (typeof classifyController === 'undefined' && typeof module !== 'undefined') {
-    // eslint-disable-next-line no-undef
-    Object.assign(globalThis, { classifyController: module.require('../../controller-id.js').classifyController });
-}
+import { tr } from '../i18n/i18n.js';
+import { openSettingsView } from '../settings/settings.js';
+import { showStatus } from '../toast.js';
+import { $ } from '../util.js';
+import { CONTROLLER_ICONS } from './controller-icons.js';
 
 const CTRL_STATUS_POLL_MS = 30000; // the battery changes slowly
 let ctrlStatusPollTimer = null;
-let ctrlBtItems = []; // the items of the last list-bt-devices 'controller' response
+export let ctrlBtItems = []; // the items of the last list-bt-devices 'controller' response
+/** @param {typeof ctrlBtItems} v */
+export function setCtrlBtItems(v) { ctrlBtItems = v; }
 
 // "No controller" hint: appears after this long without a pad.
 const NO_PAD_HINT_DELAY_MS = 3000;
@@ -20,7 +22,7 @@ let noPadReady = false; // the delay elapsed and there has been no pad since
 let noPadDismissed = false; // closed by the user (for this run)
 
 /** Is the hint visible: no pad, the delay elapsed, not closed, the window is visible. */
-function noPadHintVisible(chipCount, ready, dismissed, hidden) {
+export function noPadHintVisible(chipCount, ready, dismissed, hidden) {
     return chipCount === 0 && !!ready && !dismissed && !hidden;
 }
 
@@ -59,12 +61,12 @@ function initNoPadHint() {
 }
 
 // Controller battery warning: below LOW we toast once per device, and it only "re-arms" when the `%` climbs back above CLEAR (hysteresis —
-// no spamming at the threshold). The `warned` mac->true map lives at the caller; the helper is pure (module.exports).
+// no spamming at the threshold). The `warned` mac->true map lives at the caller; the helper is pure (tested on its own).
 const CTRL_BAT_LOW = 15;
 const CTRL_BAT_CLEAR = 25;
 let ctrlBatWarned = {};
 
-function pickBatteryWarnings(items, warned, low = CTRL_BAT_LOW, clear = CTRL_BAT_CLEAR) {
+export function pickBatteryWarnings(items, warned, low = CTRL_BAT_LOW, clear = CTRL_BAT_CLEAR) {
     const nextWarned = { ...warned };
     const warn = [];
     for (const d of items || []) {
@@ -81,7 +83,7 @@ function pickBatteryWarnings(items, warned, low = CTRL_BAT_LOW, clear = CTRL_BAT
 
 // btItems: the items of the list-bt-devices 'controller' response; pads: getGamepads()-like (Boolean-filtered, with an { id } string).
 // -> the controllers to show on the home screen.
-function controllerChips(btItems, pads) {
+export function controllerChips(btItems, pads) {
     const btConnected = (btItems || []).filter((d) => d.connected);
     const chips = btConnected.map((d) => ({
         type: d.type || 'generic',
@@ -104,17 +106,17 @@ const CTRL_FLASH_MS = 1500;
 let ctrlFlashChipIndex = -1;
 let ctrlFlashTimer = null;
 
-function chipIndexForPad(padIndex, pads) {
+export function chipIndexForPad(padIndex, pads) {
     return (pads || []).findIndex((p) => p && p.index === padIndex);
 }
 
-function chipIndexForMac(mac, chips) {
+export function chipIndexForMac(mac, chips) {
     if (!mac) return -1;
     const m = String(mac).toUpperCase();
     return (chips || []).findIndex((c) => c && c.mac === m);
 }
 
-function flashControllerChip(padIndex, mac) {
+export function flashControllerChip(padIndex, mac) {
     const pads = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean);
     let idx = chipIndexForMac(mac, controllerChips(ctrlBtItems, pads));
     if (idx === -1) idx = chipIndexForPad(padIndex, pads);
@@ -128,7 +130,7 @@ function flashControllerChip(padIndex, mac) {
     }, CTRL_FLASH_MS);
 }
 
-function renderControllerStatus() {
+export function renderControllerStatus() {
     const el = $('controllerStatus');
     if (!el) return;
     const pads = Array.from(navigator.getGamepads ? navigator.getGamepads() : []).filter(Boolean);
@@ -152,7 +154,7 @@ function renderControllerStatus() {
 
 // BT poll (only with a visible window - the launcher is hidden while playing, do not poll bluetoothctl needlessly). Best effort: on error
 // the old list stays.
-async function pollControllerStatus() {
+export async function pollControllerStatus() {
     if (document.hidden) return;
     try {
         const res = await window.launcher.listBtDevices('controller');
@@ -168,15 +170,11 @@ async function pollControllerStatus() {
     renderControllerStatus();
 }
 
-function startControllerStatus() {
+export function startControllerStatus() {
     initNoPadHint();
     renderControllerStatus();
     pollControllerStatus();
     if (!ctrlStatusPollTimer) {
         ctrlStatusPollTimer = setInterval(pollControllerStatus, CTRL_STATUS_POLL_MS);
     }
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { noPadHintVisible, controllerChips, pickBatteryWarnings, chipIndexForPad, chipIndexForMac });
 }

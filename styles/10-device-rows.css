@@ -1,0 +1,83 @@
+/* styles/10-device-rows.css — the device rows of the Settings subviews: Bluetooth headphones / controllers
+   (renderer/settings/settings-bt.js), the pairing question block (settings-bt-pair.js) and the Wi-Fi networks (settings-wifi.js).
+   Split from 04-panels.css (2026-12-05); `.bt-name` / `.bt-disamb` are also the name / dim-suffix spans of other settings rows. */
+
+/* BT device rows (headphones / controller subview) */
+.bt-icon {
+    display: inline-flex;
+    width: 1.5em;
+    height: 1.5em;
+    margin-right: 0.7em;
+    vertical-align: middle;
+    color: var(--dim);
+}
+
+.bt-icon svg {
+    width: 100%;
+    height: 100%;
+}
+
+.settings-item.focused .bt-icon {
+    color: var(--accent);
+}
+
+.bt-name {
+    vertical-align: middle;
+}
+
+/* Wi-Fi subview (renderer/settings/settings-wifi.js): a 4-step signal-strength bar before the SSID. */
+.wifi-bars {
+    display: inline-block;
+    margin-right: 0.7em;
+    vertical-align: middle;
+    letter-spacing: 0;
+    color: var(--dim);
+}
+
+.settings-item.focused .wifi-bars {
+    color: var(--accent);
+}
+
+.wifi-bars-dim {
+    opacity: 0.25;
+}
+
+/* The last failed connect's reason on the network's row (renderer/settings/settings-wifi.js rowError) — the toast alone was easy to miss. */
+.wifi-error-tag {
+    color: var(--accent2);
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+
+.bt-disamb {
+    color: var(--dim);
+    font-size: 0.7rem;
+}
+
+.settings-item.focused .bt-disamb {
+    color: var(--accent);
+}
+
+/* A pairing question / a code to type on the device (settings-bt-pair.js): under the list with the focused row's look (it holds the
+   input), the code big and spaced like on a device display — readable from the couch —, the answer buttons under it. */
+.bt-pair-prompt {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.5rem;
+}
+
+.bt-pair-code {
+    font-family: var(--font-display);
+    font-size: 2.25rem;
+    letter-spacing: 0.3em;
+    color: var(--accent);
+}
+
+.bt-pair-keys {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 1.0625rem;
+}

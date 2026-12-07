@@ -1,0 +1,221 @@
+/* styles/sidebar/05-sidebar-settings.css — the DOCKED Settings of the sidebar layout (renderer/settings/settings.js):
+   the shared #settingsOverlay fills the content area next to the menu rail (the rail stays visible, its Settings row marked), the title sits
+   in the header line, the categories (icon + label + item count) on the left, the item list / subview on a card on the right, and the
+   hint row bottom right with the filled pad circles. Only re-styles the shared markup — every subview renders unchanged. Sizes: the
+   design's 1080p px / 16 = rem (the root size: styles/01-base.css). */
+
+#settingsOverlay {
+    left: 6.5rem;
+    align-items: stretch;
+    justify-content: stretch;
+    background: radial-gradient(75rem 50rem at 20% -25%, color-mix(in srgb, var(--sb-glow-games) 55%, transparent), transparent 70%), var(--bg);
+}
+
+/* No popup "grow" here: the panel IS the screen — only the overlay's fade stays. */
+#settingsOverlay .settings-panel,
+#settingsOverlay.visible .settings-panel {
+    transform: none;
+}
+
+#settingsOverlay .settings-panel {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    padding: 3rem 5rem 2.25rem;
+    gap: 2.25rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+#settingsOverlay .settings-panel-title {
+    height: 3rem;
+    display: flex;
+    align-items: center;
+    text-align: left;
+    font-size: 1.875rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    text-transform: none;
+    color: var(--text);
+}
+
+/* The clock + controller badge stay visible in the header line above the docked panel. */
+body:has(#settingsOverlay.visible) .clock,
+body:has(#settingsOverlay.visible) .controller-status {
+    z-index: 215;
+}
+
+/* The rail: Settings is the active row while the panel is open. */
+body:has(#settingsOverlay.visible) .sb-item.active {
+    background: transparent;
+    color: var(--dim);
+}
+
+body:has(#settingsOverlay.visible) .sb-item-bottom {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+}
+
+/* --- The two columns --- */
+#settingsOverlay .settings-body {
+    gap: 2.5rem;
+}
+
+#settingsOverlay .settings-list {
+    gap: 0.5rem;
+    /* room for the 5 px focus ring inside the scrolling column */
+    padding: 0.5rem;
+}
+
+#settingsOverlay .settings-body > #settingsMenuList {
+    flex: 0 0 24rem;
+    border-right: 0;
+    padding-right: 0.5rem;
+}
+
+#settingsOverlay .settings-body > #settingsContent {
+    padding: 1.25rem;
+    border: 1px solid var(--sb-line);
+    border-radius: 1.5rem;
+    background: var(--sb-card);
+}
+
+/* --- Rows (the categories, the item list AND every subview's rows) --- */
+#settingsOverlay .settings-item {
+    flex: none;
+    min-height: 4rem;
+    padding: 1rem 1.375rem;
+    border: 0;
+    border-radius: 1rem;
+    font-size: 1.375rem;
+    letter-spacing: 0;
+    color: var(--sb-text-3);
+}
+
+#settingsOverlay .settings-item.focused {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--text);
+    box-shadow: var(--focus-shadow);
+}
+
+#settingsOverlay .settings-item.armed {
+    background: color-mix(in srgb, var(--accent2) 12%, transparent);
+    color: var(--accent2);
+    box-shadow: var(--focus-shadow-danger);
+}
+
+#settingsOverlay .settings-item-desc {
+    margin-top: 0.5rem;
+    font-size: 1.0625rem;
+    color: var(--sb-text-2);
+    opacity: 1;
+}
+
+#settingsOverlay .settings-subhead {
+    padding: 0.75rem 0.25rem 0.25rem;
+    font-size: 1rem;
+    letter-spacing: 0.12em;
+    color: var(--sb-text-2);
+}
+
+#settingsOverlay .audio-current-tag {
+    font-size: 1rem;
+}
+
+/* Category rows: icon + label + item count; `.active` = the category on the right (the left column's own "you are here"). */
+.settings-cat {
+    display: flex;
+    align-items: center;
+    gap: 1.125rem;
+}
+
+.settings-cat svg {
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    color: var(--dim);
+}
+
+.settings-cat-label {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.settings-cat-count {
+    font-size: 1.125rem;
+    color: var(--dim);
+}
+
+#settingsOverlay .settings-cat.active:not(.focused) {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+}
+
+.settings-cat.active svg,
+.settings-cat.focused svg {
+    color: var(--accent);
+}
+
+/* Item rows: label · current value · affordance (◀ ▶ = steppable, ▸ = a subview) — or label · switch (the yes/no rows; the row + switch base
+   rules are shared with the classic popup, styles/04-panels.css). */
+.settings-row-value {
+    font-weight: 600;
+    color: var(--accent);
+    white-space: nowrap;
+}
+
+.settings-row-mark {
+    min-width: 2.5rem;
+    text-align: right;
+    font-size: 1rem;
+    color: var(--dim);
+    white-space: nowrap;
+}
+
+.settings-item.focused .settings-row-mark {
+    color: var(--accent);
+}
+
+/* --- Hint row (bottom right, like the home screen's) --- */
+#settingsOverlay .settings-panel-hint {
+    justify-content: flex-end;
+    gap: 1rem 2.25rem;
+    font-family: var(--font-body);
+    font-size: 1.25rem;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--sb-text-3);
+}
+
+#settingsOverlay .settings-panel-hint > span {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+}
+
+.settings-hint-text {
+    color: var(--sb-text-2);
+    font-weight: 600;
+}
+
+#settingsPanelHint .btn-icon {
+    width: 2.125rem;
+    height: 2.125rem;
+    font-size: 1.0625rem;
+    font-family: var(--font-body);
+    border: 0;
+    color: #fff;
+}
+
+#settingsPanelHint .btn-x { background: #4f7fe0; }
+#settingsPanelHint .btn-ps { background: #d0463e; }
+#settingsPanelHint .btn-square { background: #c065b4; }
+#settingsPanelHint .btn-triangle { background: #2fa684; }
+#settingsPanelHint[data-pad="xbox"] .btn-x { background: #3ba55d; }
+#settingsPanelHint[data-pad="xbox"] .btn-ps { background: #d0463e; }
+#settingsPanelHint[data-pad="xbox"] .btn-square { background: #2f7fd6; }
+#settingsPanelHint[data-pad="xbox"] .btn-triangle { background: #c9a227; color: #1a1400; }

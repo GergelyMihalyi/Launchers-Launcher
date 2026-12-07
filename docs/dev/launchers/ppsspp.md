@@ -19,15 +19,21 @@ ini section. Covers: **local extraction** of the embedded `ICON0.PNG`. Scanned i
   embedded via the 40-byte header's offset table, `extractPbpMeta`, magic `\0PBP`); **`.iso`** (plain ISO9660,
   `PSP_GAME/PARAM.SFO` + `PSP_GAME/ICON0.PNG` — `findIsoSfoAndIcon`: root → `PSP_GAME` subdir → entry; the shared
   `findDirEntry` works on any directory extent); **`.cso`** (compressed ISO — **most real PSP collections use it**, not
-  raw `.iso`): `readCsoHeader`/`readCsoBlock`/`csoByteReader` — a 24-byte header (`CISO`, `header_size`, `total_bytes`
-  u64, `block_size` (~2048), `version`, `align`), then an index of `(blocks+1)×u32` (bit 31 = "raw/uncompressed", the
-  rest `<< align` = file offset), contents in **raw deflate** (`zlib.inflateRawSync`, no zlib header). The `.iso` and
-  `.cso` paths both sit behind the shared `reader(offset, length)` abstraction.
+  raw `.iso`; the user's 38 are all CISO v1, 2 KiB blocks, `header_size` 0): the shared `shared/cso-reader.js` (moved
+  out 2026-12-05 for PCSX2's `.cso`/`.zso`; it also reads maxcso's CSO v2 — [README](README.md#compressed-iso-cso--zso)).
+  Both open through the shared `withDiscImageReader`, which tells them apart by the magic.
+- **A homebrew `.pbp` has a title and an icon but no id:** its PARAM.SFO carries `TITLE` + the embedded `ICON0.PNG`
+  (shown), but no `DISC_ID` (or a non-unique one), so its id is the path hash. PPSSPP's own id for it
+  (`GenerateFakeID`) depends on whether the folder or the `EBOOT.PBP` was opened, and changed between 1.20 and master —
+  not worth copying.
 - **Recent:** `parsePlayTime` — `<DISC_ID> = <total seconds>,<last played unix s>` (live line:
   `ULES00789 = 274,1789401775`). A `.pbp` homebrew has no `DISC_ID`, so it never shows in the recent strips.
 - **Cover:** `ICON0.PNG` is a ready PNG but **embedded** (PBP offset / ISO-CSO filesystem), not addressable by
   `file://`, so `ensurePpssppCover` writes it into `covers/ppsspp/<id>.png` (synchronous per scanned entry, like Cemu).
 - **Id:** `ppssppGameId(discId, filePath)` — the `DISC_ID`, else a `p:` path hash (always the case for `.pbp`).
+- **Details / filter data:** RetroArch's `Sony - PlayStation Portable.rdb` by the disc id (`ULUS10041` → `ULUS-10041`), when
+  RetroArch's databases are on the machine (`lib/games/metadata/rdb-serial-metadata.js`; [../games-panel.md](../games-panel.md#details-view));
+  genre for most games, a player count almost never.
 - **Launch:** `flatpak run org.ppsspp.PPSSPP --fullscreen <discPath>` (the SDL frontend accepts a positional
   ISO/CSO/PBP and `--fullscreen`); no `meta`.
 - **Type-check gotcha:** see [README.md](README.md#cross-cutting-lessons) (an evolving `let x = {}` and an explicit

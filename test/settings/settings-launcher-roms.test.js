@@ -5,7 +5,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { ROM_EXT_PRESETS, parseRomExts } = require('../../renderer/settings/settings-launcher-roms.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { ROM_EXT_PRESETS, parseRomExts } = requireRenderer('settings/settings-launcher-roms.js');
 
 test('parseRomExts — without a dot too, lowercase, comma/space separated, dedup, the bad one dropped', () => {
     assert.deepEqual(parseRomExts('iso, .CHD  cso;iso bad.ext x'), ['.iso', '.chd', '.cso', '.x']);

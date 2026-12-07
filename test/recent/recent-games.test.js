@@ -1,7 +1,7 @@
 'use strict';
 
-// lib/recent/recent-games.js — pure helper of the per-launcher "recently launched games" MRU list.
-// The carousel shows at most 3 items of it under the focused launcher card.
+// lib/recent/recent-games.js — pure helper of the per-launcher "recently launched games" MRU list (merged into the home screen's
+// recently played strips).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

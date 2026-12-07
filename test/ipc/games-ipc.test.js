@@ -1,48 +1,16 @@
 'use strict';
 
-// lib/ipc/games-ipc.js — the mapping of the targeted cache warmup on return (appId → source).
-// The rest of the handler factory is covered by the launcher library modules' own tests.
+// lib/ipc/games-ipc.js — the manual cover override at the handler boundary. The targeted warmup on return is
+// test/games/games-warmup.test.js; the rest of the handler factory is covered by the launcher library modules' own tests.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { warmupSourcesForAppId, WARMUP_CLIENT_SOURCES } = require('../../lib/ipc/games-ipc.js');
-
-const LOADERS = [
-    'steam', 'heroic', 'lutris', 'retroSystems', 'retroAll', 'ryujinx', 'pcsx2', 'cemu',
-    'rpcs3', 'ppsspp', 'dolphin', 'melonds', 'duckstation',
-];
-const sorted = (a) => [...a].sort();
-
-test('warmupSourcesForAppId — the Steam/Heroic/Lutris client is ALWAYS included', () => {
-    assert.deepEqual(sorted(warmupSourcesForAppId(null, LOADERS)), sorted(WARMUP_CLIENT_SOURCES));
-    assert.deepEqual(sorted(warmupSourcesForAppId('egyeni-launcher', LOADERS)), sorted(WARMUP_CLIENT_SOURCES));
-});
-
-test('warmupSourcesForAppId — both game and card launch give the launcher source', () => {
-    assert.ok(warmupSourcesForAppId('melonds-game-p:0123456789abcdef', LOADERS).includes('melonds'));
-    assert.ok(warmupSourcesForAppId('pcsx2', LOADERS).includes('pcsx2'));
-    assert.ok(!warmupSourcesForAppId('pcsx2', LOADERS).includes('melonds'));
-    assert.deepEqual(sorted(warmupSourcesForAppId('steam-game-620', LOADERS)), sorted(WARMUP_CLIENT_SOURCES));
-});
-
-test('warmupSourcesForAppId — RetroArch: the system summary AND the full ROM set', () => {
-    for (const appId of ['retroarch-game', 'retroarch']) {
-        const out = warmupSourcesForAppId(appId, LOADERS);
-        assert.ok(out.includes('retroSystems') && out.includes('retroAll'), appId);
-    }
-});
-
-test('warmupSourcesForAppId — returns only an existing loader key', () => {
-    assert.deepEqual(warmupSourcesForAppId('cemu-game-1', ['cemu']), ['cemu']);
-});
-
-// --- Manual cover override at the handler boundary ---
 const path = require('node:path');
 const { withTempHome, writeFile } = require('../helpers/fs.js');
 const { createGamesHandlers, registerGamesIpc } = require('../../lib/ipc/games-ipc.js');
 const { fakeIpcMain } = require('../helpers/ipc.js');
 const { createGameSourcesHandlers } = require('../../lib/ipc/game-sources-ipc.js');
-const { createEmulatorSources } = require('../../lib/launchers/emulator-sources.js');
+const { createEmulatorSources } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
 
 function cached(fn) {
     const f = (...args) => fn(...args);
@@ -67,7 +35,7 @@ function fakeHandlers({ recent = [], extra = {}, config = { get: (k, d) => d }, 
         config,
         log: () => {},
         sendToRenderer: () => {},
-        prefs: { getCoverDownload: () => true },
+        prefs: { getCoverDownload: () => true, getRetroOneVariant: () => true },
         downloadFile: async () => false,
         safeList: async (label, fn) => ({ ok: true, items: await fn() }),
         findInstalledSteamGames: cached(() => [{ appid: '620', name: 'Portal 2', cover: '/steam/620.jpg' }]),
@@ -216,7 +184,7 @@ test('registerGamesIpc — returns the handlers, and registers the "Games" chann
     for (const ch of ['list-games', 'list-emulator-games', 'ensure-emulator-covers', 'refresh-games', 'list-custom-games']) {
         assert.ok(ipcMain.channels().includes(ch), ch);
     }
-    // the channels of the extracted domains are NOT here (recent-ipc, game-sources-ipc)
+    // the channels of the extracted domains are NOT here (recent-ipc, game-details-ipc, game-sources-ipc)
     for (const ch of ['get-favorite-games', 'get-usage-stats', 'browse-dir', 'set-melonds-rom-dirs']) {
         assert.ok(!ipcMain.channels().includes(ch), ch);
     }
@@ -228,11 +196,21 @@ test('registerGamesIpc — refresh-games: rescans, clears the derived recent, pu
     assert.deepEqual(calls, ['invalidate', 'push']);
 });
 
-test('loadGames — gives the source of GAME_LOADERS (the native playtime of recent-ipc goes through this)', () => {
-    assert.equal(fakeHandlers().loadGames('steam')[0].appid, '620');
+test('loadGames — gives the source of GAME_LOADERS (the native playtime of game-details-ipc goes through this)', async () => {
+    assert.equal((await fakeHandlers().loadGames('steam'))[0].appid, '620');
 });
 
-// The three "Games" IPC domains in one call (lib/ipc/ipc-groups.js) — recent-ipc gets the games
+// A synchronous loader (the modules' own TTL-cached `findInstalledGamesCached` — RPCS3, RecompLauncher) still gives a Promise: the
+// metadata refresh chains `.catch` on it (`loadRows(...).catch is not a function` kept the RPCS3 GameTDB index from ever being built).
+test('loadGames — always a Promise, also for a synchronous loader; its sync throw becomes a rejection', async () => {
+    const h = fakeHandlers();
+    const p = h.loadGames('steam');
+    assert.equal(typeof p.then, 'function');
+    assert.equal(typeof p.catch, 'function');
+    await assert.rejects(h.loadGames('no-such-source'));
+});
+
+// The "Games" IPC domains in one call (lib/ipc/ipc-groups.js) — game-details-ipc gets the games
 // `loadGames`, game-sources gets `invalidateGameSource`.
 test('registerGamesDomainIpc — games + recent + game-sources channels, with the wiring between them', async () => {
     const { registerGamesDomainIpc } = require('../../lib/ipc/ipc-groups.js');
@@ -240,16 +218,20 @@ test('registerGamesDomainIpc — games + recent + game-sources channels, with th
     const out = fakeHandlers({
         factory: registerGamesDomainIpc,
         extra: {
-            ipcMain, pushLauncherState: () => {}, getActiveLaunchers: () => [], getLaunchers: () => [],
+            ipcMain, pushLauncherState: () => {}, getActiveLaunchers: () => [], getLaunchers: () => [], spawnGame: () => {},
+            repoRoot: '/repo', clipboard: { writeText: () => {} },
             usage: { invalidateDerivedRecent: () => {}, getFavoriteGames: () => [], toggleFavoriteGame: () => ({ list: [] }) },
             recentCovers: { withResolvedAllCovers: (l) => l, ensureAllFavoriteCovers: () => {} },
+            thumbIndex: { lookup: async () => null },
         },
     });
-    for (const ch of ['list-games', 'get-favorite-games', 'get-game-details', 'browse-dir', 'set-custom-game-source']) {
+    for (const ch of ['list-games', 'get-favorite-games', 'get-game-details', 'browse-dir', 'set-custom-game-source', 'get-frame-gen-status', 'install-lsfg-vk', 'get-steam-env-game', 'get-retroarch-cover-plan']) {
         assert.ok(ipcMain.channels().includes(ch), ch);
     }
     assert.equal(typeof out.games.scheduleGamesWarmup, 'function');
     assert.equal(typeof out.gameSources.getCustomGameSources, 'function');
+    assert.equal(typeof out.steamEnv.prepareGame, 'function');
+    assert.equal(out.launchEnvs.length, 3);
     const details = await ipcMain.invoke('get-game-details', { kind: 'steam', key: 'steam-game-620', params: { appid: '620' } });
     assert.equal(details.ok, true);
 });

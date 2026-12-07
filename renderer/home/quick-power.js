@@ -1,12 +1,20 @@
 // Quick system menu — the Start/Options button (buttons[9]) opens it from ANYWHERE on the home screen: Power off / Reboot / Sleep (2-step
-// confirmation, with the shared `createArmedActionList` factory, like Settings → Power management) + "Close program" (immediate).
-// A standalone overlay (`#quickPowerOverlay`), NOT a Settings subview (the card-menu.js pattern). Load order: AFTER card-menu.js, BEFORE
-// gamepad.js. Background: docs/dev/renderer/home.md#quick-power-menu
+// confirmation, with the shared `createArmedActionList` factory, like Settings → Power management) + "Close program" (immediate). A
+// standalone overlay (`#quickPowerOverlay`), NOT a Settings subview (the card-menu.js pattern). Background:
+// docs/dev/renderer/home.md#quick-power-menu
 
+import { BTN, edge, edgeRepeat } from '../controller/controller-edge.js';
+import { feedback } from '../feedback.js';
+import { tr } from '../i18n/i18n.js';
+import { setSleepTimerMinutes, sleepTimerMinutes } from '../settings/settings-sleep-timer.js';
+import { subviewHint } from '../settings/settings-subview-kit.js';
+import { HOME_EDGE_KEYS, buttonStates } from '../state.js';
+import { showStatus } from '../toast.js';
+import { $, createArmedActionList, createOverlay, ignoreError } from '../util.js';
 
 // `armed: true` = needs a 2-step confirmation (irreversibly changes the machine state); `armed: false` = immediate ("Close program" is no
 // more dangerous than the existing PS-button quit).
-const QP_ROWS = [
+export const QP_ROWS = [
     { id: 'poweroff', labelKey: 'sv.powerOff', icon: '⏻', armed: true, sectionKey: 'sv.powerHint' },
     { id: 'reboot', labelKey: 'sv.powerReboot', icon: '↻', armed: true },
     { id: 'suspend', labelKey: 'sv.powerSuspend', icon: '☾', armed: true },
@@ -16,7 +24,7 @@ const QP_ROWS = [
 // Quick settings: the most common couch adjustments at the top of the menu, ✕ = the next value (cycling), live immediately — all existing
 // IPC. The audio output row only shows with ≥ 2 sinks. The values load when the menu opens (`loadQuickState`), the row label always shows
 // the current state.
-const QP_SLEEP_STEPS = [0, 30, 60, 90];
+export const QP_SLEEP_STEPS = [0, 30, 60, 90];
 let qpSinks = [];
 let qpNight = 0;
 let qpDnd = true;
@@ -25,7 +33,7 @@ const qpSleepLabel = (m) => (m ? tr(`sv.sleep${m}`) : tr('sv.sleepOff'));
 const qpNightLabel = (l) => tr(['sv.optOff', 'sv.nightMild', 'sv.nightStrong'][l] || 'sv.optOff');
 
 /** The next value in a cycled list (unknown current → the first). */
-function qpNext(list, current) {
+export function qpNext(list, current) {
     const i = list.indexOf(current);
     return list[(i + 1) % list.length];
 }
@@ -48,14 +56,14 @@ function qpQuickAction(row) {
         qpSinks = qpSinks.map((x) => ({ ...x, isDefault: x === next }));
         window.launcher.setAudioSink(next.name);
     } else if (row.id === 'q-sleep') {
-        sleepTimerMinutes = qpNext(QP_SLEEP_STEPS, sleepTimerMinutes);
+        setSleepTimerMinutes(qpNext(QP_SLEEP_STEPS, sleepTimerMinutes));
         window.launcher.setSleepTimer(sleepTimerMinutes);
     } else if (row.id === 'q-night') {
         qpNight = qpNext([0, 1, 2], qpNight);
-        window.launcher.setNightMode(qpNight);
+        window.launcher.setPref('nightMode', qpNight);
     } else if (row.id === 'q-dnd') {
         qpDnd = !qpDnd;
-        window.launcher.setDoNotDisturb(qpDnd);
+        window.launcher.setPref('doNotDisturb', qpDnd);
     }
     feedback('nav');
     renderQuickPowerMenu();
@@ -65,15 +73,15 @@ function loadQuickState() {
     window.launcher.listAudioSinks()
         .then((res) => { if (res && res.ok) { qpSinks = res.items || []; if (quickPower.isOpen()) renderQuickPowerMenu(); } })
         .catch(ignoreError);
-    window.launcher.getNightMode()
+    window.launcher.getPref('nightMode')
         .then((v) => { qpNight = Number(v) || 0; if (quickPower.isOpen()) renderQuickPowerMenu(); })
         .catch(ignoreError);
-    window.launcher.getDoNotDisturb()
+    window.launcher.getPref('doNotDisturb')
         .then((v) => { qpDnd = v !== false; if (quickPower.isOpen()) renderQuickPowerMenu(); })
         .catch(ignoreError);
 }
 
-const qpList = createArmedActionList({
+export const qpList = createArmedActionList({
     rows: qpRows,
     onImmediate: (row) => {
         if (row.id.startsWith('q-')) { qpQuickAction(row); return; }
@@ -91,27 +99,27 @@ const qpList = createArmedActionList({
 });
 
 // Lifecycle on the shared `createOverlay` (renderer/util.js).
-const quickPower = createOverlay({
+export const quickPower = createOverlay({
     elementId: 'quickPowerOverlay',
     // The opening Start button may still be held — the menu must not take it as an immediate selection.
     enterStates: { cross: true },
     // The main branch must not take the still held Start as a new press on the next frame.
-    syncOnClose: () => ({ states: buttonStates, keys: ['cross', 'ps', 'start'] }),
+    syncOnClose: () => ({ states: buttonStates, keys: HOME_EDGE_KEYS }),
     onOpen: () => { qpList.reset(); renderQuickPowerMenu(); loadQuickState(); },
     onClose: () => qpList.clearArm(),
 });
 
-function openQuickPowerMenu() { quickPower.open(); }
+export function openQuickPowerMenu() { quickPower.open(); }
 
 function closeQuickPowerMenu(gp) { quickPower.close(gp); }
 
-function renderQuickPowerMenu() {
+export function renderQuickPowerMenu() {
     $('quickPowerTitle').textContent = tr('qp.title');
     $('quickPowerHint').innerHTML = subviewHint('hint.select');
     $('quickPowerContent').innerHTML = qpList.rowsHtml();
 }
 
-function handleQuickPowerInput(gp) {
+export function handleQuickPowerInput(gp) {
     const bs = quickPower.states;
     edgeRepeat(bs, 'up', gp.buttons[BTN.up]?.pressed, (rep) => qpList.moveFocus(-1, rep));
     edgeRepeat(bs, 'down', gp.buttons[BTN.down]?.pressed, (rep) => qpList.moveFocus(1, rep));
@@ -120,8 +128,4 @@ function handleQuickPowerInput(gp) {
         feedback('back');
         closeQuickPowerMenu(gp);
     });
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { QP_ROWS, QP_SLEEP_STEPS, qpNext });
 }

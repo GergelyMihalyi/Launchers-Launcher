@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createGamesWarmup } = require('../../lib/games/games-warmup.js');
+const { createGamesWarmup, warmupSourcesForAppId, WARMUP_CLIENT_SOURCES } = require('../../lib/games/games-warmup.js');
 
 // Instant "sleep", so the tests do not wait real time; the requested pauses are recorded.
 function fastSleep(record) {
@@ -252,4 +252,35 @@ test('createGamesWarmup — a stuck (never fulfilling) step is closed with a tim
     assert.deepEqual(ran, ['b']);
     assert.match(logs.join('\n'), /stuck error: \[warmup\] stuck timeout/);
     assert.equal(w.getState().running, false);
+});
+
+// --- Which sources a return from a game rereads (appId → source) ---
+
+const LOADERS = [
+    'steam', 'heroic', 'lutris', 'retroSystems', 'retroAll', 'ryujinx', 'pcsx2', 'cemu',
+    'rpcs3', 'ppsspp', 'dolphin', 'melonds', 'duckstation',
+];
+const sorted = (a) => [...a].sort();
+
+test('warmupSourcesForAppId — the Steam/Heroic/Lutris client is ALWAYS included', () => {
+    assert.deepEqual(sorted(warmupSourcesForAppId(null, LOADERS)), sorted(WARMUP_CLIENT_SOURCES));
+    assert.deepEqual(sorted(warmupSourcesForAppId('egyeni-launcher', LOADERS)), sorted(WARMUP_CLIENT_SOURCES));
+});
+
+test('warmupSourcesForAppId — both game and card launch give the launcher source', () => {
+    assert.ok(warmupSourcesForAppId('melonds-game-p:0123456789abcdef', LOADERS).includes('melonds'));
+    assert.ok(warmupSourcesForAppId('pcsx2', LOADERS).includes('pcsx2'));
+    assert.ok(!warmupSourcesForAppId('pcsx2', LOADERS).includes('melonds'));
+    assert.deepEqual(sorted(warmupSourcesForAppId('steam-game-620', LOADERS)), sorted(WARMUP_CLIENT_SOURCES));
+});
+
+test('warmupSourcesForAppId — RetroArch: the system summary AND the full ROM set', () => {
+    for (const appId of ['retroarch-game', 'retroarch']) {
+        const out = warmupSourcesForAppId(appId, LOADERS);
+        assert.ok(out.includes('retroSystems') && out.includes('retroAll'), appId);
+    }
+});
+
+test('warmupSourcesForAppId — returns only an existing loader key', () => {
+    assert.deepEqual(warmupSourcesForAppId('cemu-game-1', ['cemu']), ['cemu']);
 });

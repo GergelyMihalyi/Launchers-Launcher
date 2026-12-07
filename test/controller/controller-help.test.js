@@ -5,7 +5,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CONTROLS_HELP } = require('../../renderer/controller/controller-help.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { CONTROLS_HELP } = requireRenderer('controller/controller-help.js');
 
 // The known actions of `btnIcon()` (renderer/controller/controller-labels.js).
 const ACTIONS = ['confirm', 'back', 'menu', 'alt', 'home', 'view', 'start'];

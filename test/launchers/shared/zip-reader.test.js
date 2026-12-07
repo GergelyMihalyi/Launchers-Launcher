@@ -27,6 +27,7 @@ test('findEndOfCentralDirectory / parseCentralDirectory — one stored + one def
     assert.equal(eocd.cdEntries, 2);
     const entries = parseCentralDirectory(zip, eocd);
     assert.deepEqual(entries.map((e) => [e.name, e.method, e.uncompressedSize]), [['a.nds', 0, romA.length], ['b.nds', 8, 2000]]);
+    assert.deepEqual(entries.map((e) => e.crc32), [require('node:zlib').crc32(romA), require('node:zlib').crc32(romB)], 'the stored CRC-32');
 });
 
 test('findEndOfCentralDirectory — non-zip / too short buffer -> null', () => {

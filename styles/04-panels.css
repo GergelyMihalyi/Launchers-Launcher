@@ -1,46 +1,12 @@
 /* styles/04-panels.css — Panels: Settings (and the shared .settings-overlay/.settings-panel based popups), subview items, installer,
-   "What's new", empty state, launcher icon loader. The styles/NN-*.css files load in NUMERIC ORDER in index.html
-   (test/contracts/css-links.test.js). */
-/* Settings icon + the active audio device's name. TOP LEFT corner - the top-right area is taken by the header clock + the controller badge
-   (renderer/controller/controller-status.js). */
-.settings-icon-btn {
-    position: fixed;
-    top: clamp(16px, 2.2vh, 46px);
-    left: clamp(16px, 2.2vh, 46px);
-    z-index: 20;
-    display: flex;
-    align-items: center;
-    gap: 0.5em;
-    padding: 0.5em 0.75em;
-    border: 1px solid rgba(0, 229, 255, 0.2);
-    border-radius: 4px;
-    background: rgba(13, 13, 26, 0.6);
-    cursor: none;
-}
-
-.settings-icon-btn svg {
-    width: 1.3em;
-    height: 1.3em;
-    fill: var(--dim);
-}
-
-.settings-icon-btn .audio-current-name {
-    font-size: 0.7rem;
-    letter-spacing: 0.1em;
-    color: var(--dim);
-    text-transform: uppercase;
-    max-width: 12em;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
+   "What's new" (the empty state + the icon loader: styles/12-loading-states.css). The styles/NN-*.css files load in NUMERIC ORDER in
+   index.html (test/contracts/css-links.test.js). */
 /* Settings panel - menu + subviews (e.g. audio output) */
 .settings-overlay {
     position: fixed;
     inset: 0;
     z-index: 210;
-    background: rgba(4, 4, 10, 0.85);
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -68,28 +34,18 @@
 
 /* Base size — for the smaller popup menus (card quick menu, quick system menu, "What's new" etc., see index.html: they all reuse the same
    `.settings-panel` class) it stays content-driven (`max-height`, not a fixed `height`) — the big panels with many subviews/views
-   (Settings, Games) have a fixed size, see `#settingsOverlay` / `#gamesOverlay` below. */
+   (Settings, Games) have a fixed size, see `#gamesOverlay` below and styles/sidebar/05-sidebar-settings.css (`#settingsOverlay`). */
 .settings-panel {
-    /* @1080 = 480px, @2160 ~960px */
-    width: min(92vw, clamp(480px, 44.4vh, 960px));
+    width: min(92vw, 30rem);
     max-height: 82vh;
     background: var(--surface);
-    border: 1px solid rgba(0, 229, 255, 0.2);
-    border-radius: 4px;
-    box-shadow: var(--focus-shadow);
+    border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+    border-radius: 1.5rem;
+    box-shadow: 0 1.875rem 5rem color-mix(in srgb, var(--shadow) 60%, transparent);
     padding: 1.5em;
     display: flex;
     flex-direction: column;
     gap: 1em;
-}
-
-/* The Settings panel (many subviews, always two columns, see .settings-body below) has a fixed size — when switching between subviews the
-   box must not "jump" with the content length; the inner lists (#settingsMenuList / #settingsContent) scroll within the fixed height. The
-   width is enough for the left (menu) + right (subview) columns at 1080p too. @1080 = 760px, @2160 ~1180px / 76vh high. */
-#settingsOverlay .settings-panel {
-    width: min(92vw, clamp(760px, 70.4vh, 1180px));
-    height: clamp(560px, 76vh, 960px);
-    max-height: none;
 }
 
 .settings-panel-title {
@@ -126,7 +82,7 @@
 
 .settings-body > #settingsMenuList {
     flex: 0 0 32%;
-    border-right: 1px solid rgba(255, 255, 255, 0.12);
+    border-right: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
     padding-right: 1em;
 }
 
@@ -136,8 +92,8 @@
 
 .settings-item {
     padding: 0.7em 1em;
-    border: 1px solid rgba(0, 229, 255, 0.1);
-    border-radius: 4px;
+    border: 1px solid var(--sb-line);
+    border-radius: 0.75rem;
     font-size: 0.9rem;
     color: var(--text);
     letter-spacing: 0.05em;
@@ -145,7 +101,7 @@
 
 .settings-item.focused {
     border-color: var(--accent);
-    background: rgba(0, 229, 255, 0.08);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--accent);
 }
 
@@ -163,7 +119,7 @@
 .settings-item.grabbed {
     border-color: var(--accent);
     border-style: dashed;
-    background: rgba(0, 229, 255, 0.14);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
     color: var(--accent);
     transform: scale(1.02);
 }
@@ -171,7 +127,7 @@
 /* Power management subview: the row waiting for the 2nd ✕ ("✕ AGAIN") — a warning color. */
 .settings-item.armed {
     border-color: var(--accent2);
-    background: rgba(255, 61, 110, 0.12);
+    background: color-mix(in srgb, var(--accent2) 12%, transparent);
     color: var(--accent2);
 }
 
@@ -184,8 +140,67 @@
     color: var(--accent);
 }
 
-/* Theme subview: a preview strip (bg / surface / accent) before the theme row. renderThemeList() gives the colors as inline style from the
-   manifest's swatch. */
+/* A yes/no item row: label + an on/off switch at the end (settings.js `settingsSwitchRow`, the multi-toggle subviews). The switch is built from the
+   tokens only — `--accent` fill when on, `--dim` outline when off, its corners follow `--card-radius`. In a focused row the outline takes the
+   row's text color (a focused row filled with the accent keeps the switch visible). */
+.settings-row-main {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+}
+
+.settings-row-label {
+    flex: 1;
+}
+
+.settings-switch {
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
+    width: 2.6em;
+    height: 1.4em;
+    border: 2px solid var(--dim);
+    border-radius: calc(var(--card-radius, 4px) * 99);
+    background: transparent;
+    transition: background-color 0.18s, border-color 0.18s, opacity 0.18s;
+}
+
+.settings-switch-knob {
+    position: absolute;
+    top: 50%;
+    left: 0.2em;
+    width: 0.9em;
+    height: 0.9em;
+    border-radius: inherit;
+    background: var(--dim);
+    transform: translateY(-50%);
+    transition: left 0.18s, background-color 0.18s;
+}
+
+.settings-switch.on {
+    border-color: var(--accent);
+    background: var(--accent);
+}
+
+.settings-switch.on .settings-switch-knob {
+    left: calc(100% - 1.1em);
+    background: var(--bg);
+}
+
+/* The value is still loading (a lazily read switch): a faint, neutral placeholder. */
+.settings-switch.pending {
+    opacity: 0.35;
+}
+
+.settings-item.focused .settings-switch {
+    border-color: currentColor;
+}
+
+.settings-item.focused .settings-switch:not(.on) .settings-switch-knob {
+    background: currentColor;
+}
+
+/* A color swatch before a row (the launcher accent palette of renderer/home/card-menu.js; the color comes as an inline style). */
 .theme-swatch {
     display: inline-flex;
     vertical-align: middle;
@@ -240,7 +255,7 @@
     height: 1em;
     border-radius: 50%;
     vertical-align: middle;
-    border: 1px solid rgba(255, 255, 255, 0.5);
+    border: 1px solid color-mix(in srgb, var(--ink) 50%, transparent);
 }
 
 /* "NOT INSTALLED" marker in the Launchers subview (catalog) */
@@ -251,69 +266,13 @@
 }
 
 .settings-item.log-warn {
-    color: #ffb454;
+    color: var(--warn);
 }
 
 .tag-warn {
-    color: #ffb454;
+    color: var(--warn);
     font-size: 0.7rem;
     letter-spacing: 0.05em;
-}
-
-/* BT device rows (headphones / controller subview) */
-.bt-icon {
-    display: inline-flex;
-    width: 1.5em;
-    height: 1.5em;
-    margin-right: 0.7em;
-    vertical-align: middle;
-    color: var(--dim);
-}
-
-.bt-icon svg {
-    width: 100%;
-    height: 100%;
-}
-
-.settings-item.focused .bt-icon {
-    color: var(--accent);
-}
-
-.bt-name {
-    vertical-align: middle;
-}
-
-/* Wi-Fi subview (renderer/settings/settings-wifi.js): a 4-step signal-strength bar before the SSID. */
-.wifi-bars {
-    display: inline-block;
-    margin-right: 0.7em;
-    vertical-align: middle;
-    letter-spacing: 0;
-    color: var(--dim);
-}
-
-.settings-item.focused .wifi-bars {
-    color: var(--accent);
-}
-
-.wifi-bars-dim {
-    opacity: 0.25;
-}
-
-/* The last failed connect's reason on the network's row (renderer/settings/settings-wifi.js rowError) — the toast alone was easy to miss. */
-.wifi-error-tag {
-    color: var(--accent2);
-    font-size: 0.7rem;
-    font-weight: 700;
-}
-
-.bt-disamb {
-    color: var(--dim);
-    font-size: 0.7rem;
-}
-
-.settings-item.focused .bt-disamb {
-    color: var(--accent);
 }
 
 .settings-subhead {
@@ -330,7 +289,7 @@
    base rule of `.settings-item`) only goes with the 'categories' zone. */
 .settings-item.active:not(.focused) {
     color: var(--accent);
-    border-color: rgba(0, 229, 255, 0.35);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
 .settings-item-readonly {
@@ -413,128 +372,6 @@
     padding: 0.3em 0;
 }
 
-/* Uniform empty state (renderer/util.js emptyState): title + an optional explanation/"○ BACK" line, centered. */
-.empty-state {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.5em;
-    padding: clamp(16px, 4vh, 48px) 0;
-}
-
-.empty-state-title {
-    font-size: 0.9rem;
-    letter-spacing: 0.06em;
-}
-
-.empty-state-hint {
-    font-size: 0.78rem;
-    opacity: 0.72;
-}
-
-/* Launcher icon loader (renderer/util.js launcherLoaderHtml / loadingBlock): the icons of the active launchers in a row, lighting up one
-   after another in a WAVE (`--i` = the icon's index → a staggered animation-delay). Only transform / opacity (the drop-shadow only at the
-   peak) → cheap. Color only from a token (--accent) → works on all 15 themes without theme CSS. The sizes are vh-clamp()s (the carousel
-   convention). FLICKER GUARD: the component fades in from opacity:0 with a 150 ms delay (pure CSS, no JS timer), so for panel loads of a
-   few ms the content replaces it before anything shows. `.launcher-loader-now` = no delay/fade (launch overlay, refresh, installer, BT
-   search: long and/or often redrawn places). */
-.launcher-loader {
-    --loader-size: clamp(36px, 5vh, 90px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: calc(var(--loader-size) * 0.35);
-    margin: 1em auto;
-    max-width: 100%;
-    opacity: 0;
-    animation: launcher-loader-in 0.2s ease 0.15s forwards;
-    pointer-events: none;
-}
-
-.launcher-loader:only-child {
-    margin: auto;
-}
-
-.launcher-loader-sm {
-    --loader-size: clamp(20px, 2.6vh, 48px);
-}
-
-.launcher-loader-lg {
-    --loader-size: clamp(56px, 8vh, 140px);
-}
-
-.launcher-loader-now {
-    opacity: 1;
-    animation: none;
-}
-
-.loader-icon {
-    /* In a narrow container (the Settings right column) the icons move proportionally closer, they do not overflow / create a scrollbar. */
-    flex: 0 1 var(--loader-size);
-    min-width: 0;
-    aspect-ratio: 1 / 1;
-    object-fit: contain;
-    /* Base state (data-motion="off": the animation does not run) - static but readable. */
-    opacity: 0.8;
-    animation: launcher-loader-wave 1.3s ease-in-out infinite;
-    animation-delay: calc(var(--i, 0) * 0.12s);
-}
-
-/* The launched launcher's icon: highlighted, not pulsing (the launch overlay's "what is starting" signal). */
-.loader-icon-active {
-    animation: none;
-    opacity: 1;
-    transform: scale(1.3);
-    filter: drop-shadow(0 0 0.7em var(--accent));
-}
-
-@keyframes launcher-loader-in {
-    to {
-        opacity: 1;
-    }
-}
-
-@keyframes launcher-loader-wave {
-
-    0%,
-    100% {
-        opacity: 0.35;
-        transform: scale(0.86);
-    }
-
-    50% {
-        opacity: 1;
-        transform: scale(1.12);
-        filter: drop-shadow(0 0 0.6em var(--accent));
-    }
-}
-
-/* data-motion="off": the global `animation: none !important` stops the fade-in too, and the component would get stuck at opacity:0 - so it
-   is forced visible here. */
-:root[data-motion="off"] .launcher-loader {
-    opacity: 1;
-}
-
-/* Startup skeleton (index.html #cards): the icons of the preload's `initialLauncherIcons` go into the circle placeholders
-   (renderer/boot/boot-cards.js), waving faintly. */
-.skeleton-icon .loader-icon {
-    flex: none;
-    width: 58%;
-    height: 58%;
-    aspect-ratio: auto;
-}
-
-/* The shimmer keyframes are needed for the .card-skeleton circle/bar placeholders (above). skeletonList() returns the launcher icon loader. */
-@keyframes skeleton-shimmer {
-    0% {
-        background-position: 150% 0;
-    }
-
-    100% {
-        background-position: -150% 0;
-    }
-}
-
 .settings-panel-hint {
     display: flex;
     flex-wrap: wrap;
@@ -557,7 +394,7 @@
 /* Button layout help (renderer/controller/controller-help.js) — the grid of the wizard's "Button layout" step (one column per section) AND
    the rows of the Settings subview. The wizard panel is only wider for this step (`:has`), the other steps keep their size. */
 #setupOverlay .settings-panel:has(.controls-help) {
-    width: min(92vw, clamp(760px, 70.4vh, 1180px));
+    width: min(92vw, 47.5rem);
 }
 
 .controls-help {

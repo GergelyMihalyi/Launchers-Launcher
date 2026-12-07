@@ -1,0 +1,4 @@
+{
+    "//": "renderer/ is ES modules (index.html loads each as <script type=\"module\">) — tells Node so for the unit tests (require(esm)). renderer/boot/ stays classic (its own package.json).",
+    "type": "module"
+}

@@ -1,8 +1,10 @@
 // Button labels matching the active controller type + the shared helper of the hint builders. Which pad's type drives the labels: (1)
 // `mainController.type` if set; (2) the type of the last pad showing activity (gamepad.js `noteActivePadType`); (3) 'playstation'. The
-// SYMBOL is type-dependent (`controllerSymbols`, controller-id.js); the WORD belongs to the caller (hint context) or `tr()`. Load order:
-// AFTER controller-id.js, BEFORE every hint builder. Exported (test/controller/controller-labels.test.js).
-// Background: docs/dev/renderer/input.md#button-labels-per-controller-type
+// SYMBOL is type-dependent (`controllerSymbols`, controller-id.js); the WORD belongs to the caller (hint context) or `tr()`. Exported
+// (test/controller/controller-labels.test.js). Background: docs/dev/renderer/input.md#button-labels-per-controller-type
+
+import { tr } from '../i18n/i18n.js';
+import { esc } from '../util.js';
 
 let lclMainControllerType = null;   // the type of the configured main controller (written by ipc.js / main.js)
 let lclLastActivePadType = null;    // the type of the last active pad (written by gamepad.js)
@@ -10,11 +12,11 @@ let lclResolvedControllerType = 'playstation'; // the type LAST RENDERED (for th
 let lclTypeChangeHandler = null; // wired to the actual UI redraw by the renderer/main.js init
 
 // Wiring of the UI redraw (renderer/main.js): runs on a controller type change.
-function setControllerTypeChangeHandler(fn) {
+export function setControllerTypeChangeHandler(fn) {
     lclTypeChangeHandler = typeof fn === 'function' ? fn : null;
 }
 
-function activeControllerType() {
+export function activeControllerType() {
     return lclMainControllerType || lclLastActivePadType || 'playstation';
 }
 
@@ -33,13 +35,13 @@ const BTN_ICON_ACTION_CLASS = {
 
 // The `<span class="btn-icon …">SYM</span>` markup — every .settings-panel-hint / #setupPanelHint / #gamesPanelHint row calls this instead
 // of a hard-coded `<span …>✕</span>`.
-function btnIcon(action) {
+export function btnIcon(action) {
     const sym = controllerHintSymbols()[action] || '?';
     return `<span class="btn-icon ${BTN_ICON_ACTION_CLASS[action] || ''}">${sym}</span>`;
 }
 
-// The raw glyph only (for plain-text hint places: the carousel press hint "[ ✕ ]", settings-empty "○ BACK").
-function btnGlyph(action) {
+// The raw glyph only (for plain-text hint places: settings-empty "○ BACK").
+export function btnGlyph(action) {
     return controllerHintSymbols()[action] || '?';
 }
 
@@ -52,17 +54,24 @@ function maybeNotifyControllerType() {
     if (lclTypeChangeHandler) lclTypeChangeHandler();
 }
 
-function setMainControllerType(type) {
+export function setMainControllerType(type) {
     lclMainControllerType = type || null;
     maybeNotifyControllerType();
 }
 
-function noteActivePadType(type) {
+export function noteActivePadType(type) {
     if (!type || type === lclLastActivePadType) return;
     lclLastActivePadType = type;
     maybeNotifyControllerType();
 }
 
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { activeControllerType, controllerHintSymbols, btnIcon, btnGlyph, setMainControllerType, noteActivePadType, setControllerTypeChangeHandler });
+// A hint row of button chips — `rows`: `[action | null, tr key, text?]`: a pad glyph (`btnIcon(action)`) or a text chip (`text`, e.g.
+// '▲▼' / 'L2/R2'), then the translated label; each chip is `<span class="<cls>">`, the text chip `<span class="<cls>-text">` (the sidebar's
+// `sb-hint`, the docked Settings' `settings-hint`). Every hint row of the sidebar layout goes through this.
+/** @param {Array<Array<any>>} rows `[action | null, tr key, text?]` @param {string} cls */
+export function hintChipsHtml(rows, cls) {
+    return rows.map(([action, key, text]) => {
+        const icon = action ? btnIcon(action) : `<span class="${cls}-text">${esc(text || '')}</span>`;
+        return `<span class="${cls}">${icon}${esc(tr(key))}</span>`;
+    }).join('');
 }

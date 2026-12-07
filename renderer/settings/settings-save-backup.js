@@ -1,13 +1,21 @@
-// Settings → Games → "Archive game saves": the saves (lib/saves/save-sources.js) into ONE compressed archive in a chosen folder (default
-// `~/launchers-launcher-saves`). Rows: "Back up now" (main tars in the background, `save-backup-done` push + toast) / "Target folder" (the shared
-// folder browser) / the sources to back up / the earlier backups — ✕ on one = RESTORE (its content is listed, per source or all, with a
-// 2-step confirmation; main makes a safety backup first) — / "Automatic backup": Off / after a game / daily.
-// Load order: AFTER settings-dir-browse.js, BEFORE ipc.js (`onSaveBackupDone`/`onSaveRestoreDone` live here).
+// Settings → System → "Back up game saves": the saves (lib/saves/save-sources.js) into ONE compressed archive in a chosen folder (default
+// `~/launchers-launcher-saves`). Rows: "Back up now" (main tars in the background, `save-backup-done` push + toast) / "Target folder" (the
+// shared folder browser) / the sources to back up / the earlier backups — ✕ on one = RESTORE (its content is listed, per source or all,
+// with a 2-step confirmation; main makes a safety backup first) — / "Automatic backup": Off / after a game / daily.
 
-let saveBackupState = null; // the response of `get-save-backup-state`
-let saveBackupFocus = 0;
+import { BTN, edge, edgeRepeat, navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
+import { feedback } from '../feedback.js';
+import { currentTag, tr } from '../i18n/i18n.js';
+import { showStatus } from '../toast.js';
+import { $, createArmedActionList, emptyState, esc, formatBytes, formatClock, formatDate, ignoreError, loadingBlock, skeletonList } from '../util.js';
+import { createDirBrowser } from './settings-dir-browse.js';
+import { scrollSettingsFocusIntoView, setSubviewFrame } from './settings-subview-kit.js';
+import { SETTINGS_VIEWS, backToSettingsMenu, settingsView } from './settings.js';
+
+export let saveBackupState = null; // the response of `get-save-backup-state`
+export let saveBackupFocus = 0;
 let saveBackupButtonStates = {};
-let saveBackupRunning = false; // a backup started by the renderer is running (released by `save-backup-done`)
+export let saveBackupRunning = false; // a backup started by the renderer is running (released by `save-backup-done`)
 // Restore picker (✕ on an earlier backup row): `null` = the main list; otherwise { backup, contents, busy }.
 let saveRestore = null;
 const SAVE_AUTO_STEPS = ['off', 'afterGame', 'daily'];
@@ -104,7 +112,7 @@ function renderSaveRestoreView() {
     scrollSettingsFocusIntoView();
 }
 
-function renderSaveBackupView() {
+export function renderSaveBackupView() {
     if (saveBackupDirBrowser.isOpen()) { saveBackupDirBrowser.render(); return; }
     if (saveRestore) { renderSaveRestoreView(); return; }
     $('settingsPanelTitle').textContent = tr('menu.save-backup');
@@ -186,16 +194,16 @@ function handleSaveBackupInput(gp) {
 }
 
 // main's `save-backup-done` push (wired by renderer/ipc.js): toast + refresh of the open view.
-function onSaveBackupDone(res) {
+export function onSaveBackupDone(res) {
     saveBackupRunning = false;
     // The automatic backup is silent if it succeeded (no toast on return from a game); it reports errors.
     if (res && res.ok) { if (!res.auto) showStatus(tr('toast.saveBackupDone', { size: formatBytes(res.bytes) })); }
     else showStatus(tr('toast.saveBackupFailed'), true);
-    if (typeof settingsView !== 'undefined' && settingsView === 'save-backup' && !saveRestore) openSaveBackupView(false);
+    if (settingsView === 'save-backup' && !saveRestore) openSaveBackupView(false);
 }
 
 // main's `save-restore-done` push: toast + back to the main list (with fresh state).
-function onSaveRestoreDone(res) {
+export function onSaveRestoreDone(res) {
     saveRestore = null;
     saveRestoreList.clearArm();
     if (res && res.ok) showStatus(tr('toast.saveRestoreDone'));
@@ -203,7 +211,7 @@ function onSaveRestoreDone(res) {
         const err = res && res.error;
         showStatus(tr(err === 'busy' ? 'toast.saveRestoreBusy' : (err === 'game-running' ? 'toast.saveRestoreGame' : 'toast.saveRestoreFailed')), true);
     }
-    if (typeof settingsView !== 'undefined' && settingsView === 'save-backup') openSaveBackupView(false);
+    if (settingsView === 'save-backup') openSaveBackupView(false);
 }
 
 SETTINGS_VIEWS['save-backup'] = { open: openSaveBackupView, handle: handleSaveBackupInput };

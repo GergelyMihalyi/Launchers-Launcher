@@ -7,7 +7,7 @@
     position: fixed;
     inset: 0;
     z-index: 250;
-    background: rgba(4, 4, 10, 0.9);
+    background: color-mix(in srgb, var(--bg) 90%, transparent);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -21,12 +21,14 @@
     pointer-events: all;
 }
 
+/* The frame of the other popup panels (.settings-panel): a thin line + a drop shadow, NOT the focus ring (--focus-shadow is a solid ring
+   in the sidebar UI — the panel is not a focused item, its keys are). */
 .keyboard-panel {
-    width: min(94vw, clamp(560px, 60vh, 1200px));
+    width: min(94vw, 40.5rem);
     background: var(--surface);
-    border: 1px solid var(--accent);
-    border-radius: 4px;
-    box-shadow: var(--focus-shadow);
+    border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+    border-radius: 1.5rem;
+    box-shadow: 0 1.875rem 5rem color-mix(in srgb, var(--shadow) 60%, transparent);
     padding: 1.4em;
     display: flex;
     flex-direction: column;
@@ -46,14 +48,14 @@
 .keyboard-input {
     min-height: 1.6em;
     padding: 0.5em 0.7em;
-    border: 1px solid rgba(0, 229, 255, 0.25);
+    border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
     border-radius: 4px;
     font-family: var(--font-body);
     font-size: 1.1rem;
     letter-spacing: 0.08em;
     color: var(--text);
     word-break: break-all;
-    background: rgba(0, 0, 0, 0.25);
+    background: color-mix(in srgb, var(--bg) 60%, transparent);
 }
 
 .keyboard-grid {
@@ -71,7 +73,7 @@
     flex: 1;
     text-align: center;
     padding: 0.55em 0;
-    border: 1px solid rgba(0, 229, 255, 0.12);
+    border: 1px solid color-mix(in srgb, var(--accent) 12%, transparent);
     border-radius: 4px;
     font-size: 1rem;
     color: var(--text);
@@ -92,7 +94,7 @@
 
 .keyboard-key.focused {
     border-color: var(--accent);
-    background: rgba(0, 229, 255, 0.12);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--accent);
 }
 
@@ -107,7 +109,7 @@
 
 .keyboard-overlay.docked .keyboard-panel {
     pointer-events: all;
-    width: min(96vw, clamp(640px, 70vh, 1300px));
+    width: min(96vw, 47.25rem);
     padding: 0.9em 1.2em;
     gap: 0.5em;
     border-bottom-width: 0;
@@ -131,4 +133,49 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* Typewriter layouts (QWERTY / QWERTZ — renderer/keyboard.js `KB_LAYOUTS` with `indents`): every letter key (`keyboard-row-letters`; the
+   digit / punctuation rows stay flexible — one has 12 keys) one tenth of the row, the letter rows shifted by a leading spacer of
+   `--kb-indent` key widths, like a real keyboard. The % inside `--kb-kw` resolves on the element that uses
+   it — a key or the spacer, both flex items of the full-width row. The special keys keep their `flex: w`. */
+.keyboard-grid-stagger {
+    --kb-kw: calc((100% - 3.6rem) / 10);
+}
+
+.keyboard-grid-stagger .keyboard-row {
+    gap: 0.4rem;
+}
+
+.keyboard-grid-stagger .keyboard-row-letters .keyboard-key:not(.keyboard-key-special) {
+    flex: 0 0 var(--kb-kw);
+}
+
+.keyboard-spacer {
+    display: none;
+}
+
+.keyboard-grid-stagger .keyboard-spacer {
+    display: block;
+    flex: 0 0 calc(var(--kb-indent) * (var(--kb-kw) + 0.4rem) - 0.4rem);
+}
+
+/* The layout picker's preview (Settings → Keyboard layout, the setup wizard's Keyboard step): the real grid, drawn smaller and inert —
+   at most as wide as the real keyboard (its proportions stay; `max-width` is in the zoomed units). The docked Settings panel has room for
+   a larger one. */
+.keyboard-preview {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: clamp(560px, 60vh, 1200px);
+    margin: 1em auto 0;
+    padding: 1em;
+    border: 1px solid var(--sb-line, color-mix(in srgb, var(--ink) 8%, transparent));
+    border-radius: 0.75rem;
+    background: var(--bg);
+    zoom: 0.62;
+    pointer-events: none;
+}
+
+#settingsContent .keyboard-preview {
+    zoom: 0.9;
 }

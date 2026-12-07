@@ -6,7 +6,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { summarizeError, firstStackLines } = require('../renderer/errors.js');
+const { requireRenderer } = require('./helpers/renderer-env.js');
+const { summarizeError, firstStackLines } = requireRenderer('errors.js');
 
 test('summarizeError — Error instance: message + stack', () => {
     const err = new Error('boom');

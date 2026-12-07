@@ -4,10 +4,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { requireRenderer } = require('../helpers/renderer-env.js');
 const {
     SEARCH_MIN_CHARS, normalizeSearchText, searchTokens, searchCharCount, isSearchActive,
     searchRows, pushRecentQuery,
-} = require('../../renderer/games-panel/games-panel-search.js');
+} = requireRenderer('games-panel/games-panel-search.js');
 
 // --- Live search ---
 

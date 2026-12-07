@@ -1,6 +1,9 @@
 // Settings → Appearance → "Interface size": Smaller / Normal / Larger — `<html data-ui-scale>` + the `--ui-scale` multiplier in the `html`
-// font-size (does NOT affect the carousel's `vh`-clamped cards). `uiScale` key (lib/prefs.js whitelist). On the `createSelectSubview` factory;
-// the NAME `renderUiScaleView` stays (`onUiScaleChanged` of renderer/ipc.js calls it). Load order: AFTER settings.js.
+// font-size. `uiScale` key (lib/prefs.js whitelist). On the `createSelectSubview` factory; the NAME `renderUiScaleView` stays
+// (`onUiScaleChanged` of renderer/ipc.js calls it).
+
+import { createSelectSubview } from './settings-toggle.js';
+import { SETTINGS_VIEWS } from './settings.js';
 
 let currentUiScale = 'normal';
 
@@ -11,7 +14,7 @@ const UI_SCALE_ROWS = [
 ];
 
 // Sets `<html data-ui-scale>` (called by renderer/ipc.js at startup + on `ui-scale-changed`).
-function applyUiScale(id) {
+export function applyUiScale(id) {
     currentUiScale = UI_SCALE_ROWS.some((r) => r.id === id) ? id : 'normal';
     const root = document.documentElement;
     if (currentUiScale === 'normal') root.removeAttribute('data-ui-scale');
@@ -25,10 +28,10 @@ const uiScaleView = createSelectSubview({
     onSelect: (row) => {
         if (row.id === currentUiScale) return;
         applyUiScale(row.id);                 // immediate live effect
-        window.launcher.setUiScale(row.id);   // persist + feedback
+        window.launcher.setPref('uiScale', row.id);   // persist + feedback
     },
 });
 
-function renderUiScaleView() { uiScaleView.render(); }
+export function renderUiScaleView() { uiScaleView.render(); }
 
 SETTINGS_VIEWS['ui-scale'] = uiScaleView;

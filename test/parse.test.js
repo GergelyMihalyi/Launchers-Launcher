@@ -138,7 +138,7 @@ const KSCREEN = {
     outputs: [
         {
             name: 'DP-3', connected: true, enabled: true, priority: 1, currentModeId: 'm1',
-            modes: [{ id: 'm1', size: { width: 2560, height: 1080 } }],
+            modes: [{ id: 'm1', refreshRate: 143.99999, size: { width: 2560, height: 1080 } }],
         },
         { name: 'DP-2', connected: false, enabled: false, priority: 0, modes: [] },
         {
@@ -151,9 +151,9 @@ const KSCREEN = {
 test('parseMonitors — only the connected ones, connector + resolution label', () => {
     const mons = parseMonitors(KSCREEN);
     assert.equal(mons.length, 2);
-    assert.deepEqual(mons[0], { name: 'DP-3', width: 2560, height: 1080, active: true, priority: 1, label: 'DP-3 — 2560×1080' });
+    assert.deepEqual(mons[0], { name: 'DP-3', width: 2560, height: 1080, refresh: 144, active: true, priority: 1, label: 'DP-3 — 2560×1080' });
     // DP-1: no mode matching currentModeId -> no resolution, label = connector
-    assert.deepEqual(mons[1], { name: 'DP-1', width: null, height: null, active: false, priority: 0, label: 'DP-1' });
+    assert.deepEqual(mons[1], { name: 'DP-1', width: null, height: null, refresh: null, active: false, priority: 0, label: 'DP-1' });
 });
 
 test('parseMonitors — missing priority -> 0', () => {

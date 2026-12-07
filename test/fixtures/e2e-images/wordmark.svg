@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300">
+  <!-- A game's title art for the e2e / layout runs (transparent, like a Steam logo.png): the sidebar's selected card shows it over the hero. -->
+  <defs>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe3a3"/>
+      <stop offset="1" stop-color="#e0892b"/>
+    </linearGradient>
+  </defs>
+  <path d="M60 210 L140 70 L220 210 Z" fill="none" stroke="url(#gold)" stroke-width="18" stroke-linejoin="round"/>
+  <text x="250" y="150" font-family="serif" font-size="96" font-weight="700" fill="url(#gold)" letter-spacing="6">ASHEN</text>
+  <text x="252" y="235" font-family="serif" font-size="64" font-weight="700" fill="#f4efe6" letter-spacing="10">FRONTIER</text>
+</svg>

@@ -6,22 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { withTempHome, writeFile } = require('../helpers/fs.js');
-const { detectSaveSources, iniValue, expandHome, SAVE_SOURCE_DEFS } = require('../../lib/saves/save-sources.js');
-
-test('iniValue — section filtering, quotes, a similarly named key does not match', () => {
-    const ini = '[BIOS]\nSearchDirectory = bios\n[MemoryCards]\nDirectory = memcards\n[Folders]\nSaveStates = "states dir"\n';
-    assert.equal(iniValue(ini, 'Directory', 'MemoryCards'), 'memcards');
-    assert.equal(iniValue(ini, 'Directory', 'BIOS'), null);
-    assert.equal(iniValue(ini, 'SaveStates', 'Folders'), 'states dir');
-    assert.equal(iniValue('savefile_directory = "~/x"', 'savefile_directory'), '~/x');
-    assert.equal(iniValue(null, 'x'), null);
-});
-
-test('expandHome — ~ and ~/… to the home folder', () => {
-    assert.equal(expandHome('~', '/h'), '/h');
-    assert.equal(expandHome('~/a/b', '/h'), '/h/a/b');
-    assert.equal(expandHome('/abs', '/h'), '/abs');
-});
+const { detectSaveSources, SAVE_SOURCE_DEFS } = require('../../lib/saves/save-sources.js');
 
 test('SAVE_SOURCE_DEFS — unique ids, every source has a name', () => {
     const ids = SAVE_SOURCE_DEFS.map((d) => d.id);

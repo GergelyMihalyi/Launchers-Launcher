@@ -1,9 +1,11 @@
 # melonDS (Nintendo DS / DSi)
 
-`lib/launchers/melonds-library.js`; flatpak `net.kuribo64.melonDS`. Recent: **launch-time recorded**
+`lib/launchers/melonds-library.js` (the NDS/DSi ROM header — gamecode, title, icon — in `melonds-rom-header.js`); flatpak
+`net.kuribo64.melonDS`. Recent: **launch-time recorded**
 (`recentGames.melonds`; its `RecentROM` is MRU order with no timestamp, so it cannot be derived). Covers: **local
-decoding**. Scanned in a worker with a persisted file-metadata cache. The only **killable** emulator
-([../launching.md](../launching.md#kill-watch-sessions-melonds)). The plain "melonDS" launcher card stays alongside —
+decoding**. Scanned in a worker with a persisted file-metadata cache. melonDS has **no controller exit**: a running game is
+closed with the PS + Select hold ([../launching.md](../launching.md#force-close-combo-ps--select)), like every launched app (the
+PS-alone kill-watch was removed 2026-12-04). The plain "melonDS" launcher card stays alongside —
 the panel is an additional launch path, not a replacement.
 
 melonDS has no controller-browsable game list (only a native "Open ROM" dialog and a plain Recent menu), so the
@@ -13,14 +15,18 @@ launcher scans a ROM folder itself and launches the ROM directly on the CLI.
   `melonDS.toml` — `parseTomlString`/`parseTomlStringArray` (a line regex for `LastROMFolder`/`RecentROM`, **not** a
   TOML parser; `RecentROM` entries are `<path>` or `<archive>|<inner file>`, `parseRecentEntry`) — the parent folders of
   `LastROMFolder` + the MRU; the flatpak permission is `filesystems=home`, wider than most; (2) the **`melondsRomDirs`**
-  config key (Settings → Launchers → "melonDS ROM folders", the shared `createDirBrowser`). `readGameDirs(configRoot,
+  config key (the melonDS launcher menu / Settings → Launchers □ → "ROM folders…", the shared `createDirBrowser`). `readGameDirs(configRoot,
   manualDirs)` = the deduplicated union of existing folders.
 - **⚠️ ROM folders outside `$HOME`** (a separately mounted/network share): the launcher scans fine (unsandboxed) but the
   melonDS flatpak (`filesystems=home`) does not see the file at *launch* ("No such file" under `flatpak run --command=ls`) —
-  found live 2026-09-15: only ROMs previously opened from melonDS (portal-granted) launched. `syncFlatpakOverrides(prev,
-  next, { log })` therefore runs `flatpak override --user --filesystem=<dir>` / `--nofilesystem=<dir>` (best-effort,
-  fire-and-forget; `isInsideDir` decides "under `$HOME`") on every save of the folder list **and** once at startup for
-  folders added before the feature. Now booked through the generic grants ([README.md](README.md#flatpak-access-to-rom-folders)).
+  found live 2026-09-15: only ROMs previously opened from melonDS (portal-granted) launched. `syncMelondsGrants(prev, next)`
+  (`lib/ipc/game-sources-ipc.js`) therefore grants such a folder — only while the added melonDS is the flatpak variant — through the generic grants
+  ([README.md](README.md#flatpak-access-to-rom-folders)) — `grants.grant`, the SAME `isSafeGrantDir` gate as a confirmed
+  grant, so a system / too broad folder (`/`, `/mnt`, `/etc/…`) is never handed to the sandbox — and revokes a removed one
+  only if the launcher granted it (best effort, fire-and-forget; `isInsideDir` decides "under `$HOME`"), on every save of
+  the folder list **and** once at startup (`syncMelondsGrantsAtStartup`, main.js `whenReady`) for a hand-edited config.
+  The renderer's list is normalized first (`cleanMelondsRomDirs`: absolute paths, de-duplicated, ≤ 32). Until 2026-12-06
+  the library's own `syncFlatpakOverrides` ran `flatpak override` directly, bypassing that gate.
 - **Header, no crypto** (GBATEK, verified with a real `.nds` by hexdump and by rendering the icon): title @0x00 (12 bytes
   ASCII), gamecode @0x0C (4), icon/title block pointer @0x68 (4, LE); from the block: the English title (@+0x340, 256
   bytes UTF-16LE, often multi-line — `cleanNdsTitle` takes the first non-empty line), the 32×32 4bpp icon bitmap (@+0x20,
@@ -50,5 +56,5 @@ launcher scans a ROM folder itself and launches the ROM directly on the CLI.
   in one zip do not collide).
 - **Launch:** `flatpak run net.kuribo64.melonDS --fullscreen <rom>` (melonDS's **own** `--fullscreen` flag, verified in
   `--help` — no config-override trick needed); for a zip ROM `-a <inner file>` goes **after** `--fullscreen` and before the
-  path. The recent `meta` carries `killable: true` + `flatpakId` (the only launcher that does).
+  path.
 - **Saves:** `SaveFilePath`/`SavestatePath` if set, otherwise the `.sav` files beside the ROMs.

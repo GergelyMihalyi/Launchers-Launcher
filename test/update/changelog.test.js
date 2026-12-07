@@ -48,7 +48,16 @@ test('parseLatestSection — no ## header -> empty', () => {
     assert.deepEqual(parseLatestSection(null), { heading: '', lines: [] });
 });
 
-test('parseLatestSection — on the real CHANGELOG.md of the repo: a non-empty [Unreleased] section', () => {
+test('parseLatestSection — an empty [Unreleased] (right after a release) is skipped: the release under it is shown', () => {
+    const md = '# Changelog\n\n## [Unreleased]\n\n\n## [2.0.0] - 2026-12-07\n\n### Added\n\n- A thing.\n\n## [1.0.0] - 2026-09-08\n- Old.';
+    assert.deepEqual(parseLatestSection(md), { heading: '[2.0.0] - 2026-12-07', lines: ['### Added', '', '- A thing.'] });
+});
+
+test('parseLatestSection — every section empty → the first heading with no lines', () => {
+    assert.deepEqual(parseLatestSection('## [Unreleased]\n\n## [1.0.0]\n   \n'), { heading: '[Unreleased]', lines: [] });
+});
+
+test('parseLatestSection — on the real CHANGELOG.md of the repo: a non-empty latest section', () => {
     const md = fs.readFileSync(path.join(__dirname, '..', '..', 'CHANGELOG.md'), 'utf8');
     const { heading, lines } = parseLatestSection(md);
     assert.match(heading, /Unreleased|\d+\.\d+\.\d+/);

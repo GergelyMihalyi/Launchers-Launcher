@@ -4,9 +4,16 @@ Code: `lib/output/*`, `lib/ipc/output-ipc.js`, `lib/ipc/tv-mode-ipc.js`, `lib/si
 `bin/launchers-launcher-bt-trigger.sh`, `bin/tv-mode-enter.sh`. Config: the `display` and `tvMode`
 keys ([config-keys.md](config-keys.md)).
 
+**Name:** the user-facing name is **Couch mode** (renamed 2026-12-05 in the i18n tables, the Settings menu labels and the user
+docs). Only the visible strings changed: the code, the config keys (`tvMode`, `tvExitHold`), the i18n keys, the sidecar, the
+`bin/` scripts, their log lines and these dev docs keep `tv` / "TV mode" (renaming them would need a config migration and
+touches the installed units' `ExecStart`).
+
 ## Contents
 
 - [The TV-mode lifecycle](#the-tv-mode-lifecycle)
+- [Closing programs on entry](#closing-programs-on-entry)
+- [The window during the startup switch](#the-window-during-the-startup-switch)
 - [Monitor backends](#monitor-backends)
 - [Audio](#audio)
 - [CEC](#cec)
@@ -26,8 +33,9 @@ keys ([config-keys.md](config-keys.md)).
    (`Icon: input-gaming`), and it is the main controller (sidecar MAC; empty = any).
 3. `bin/tv-mode-enter.sh` closes the configured programs (from the `tvMode` sidecar) and sends
    `launch` to the watcher socket (`printf 'launch' | ncat --send-only -U <socket>`).
-4. The launcher starts, **before creating its window** applies the startup monitor and sink
-   (`applyStartupOutputs`, `lib/output/startup-outputs.js`) and — only when the startup monitor *is* the TV — powers the TV on over
+4. The launcher starts, creates its window **hidden**, applies the startup monitor and sink while the page loads
+   (`applyStartupOutputs`, `lib/output/startup-outputs.js`), shows the window only after that
+   ([below](#the-window-during-the-startup-switch)) and — only when the startup monitor *is* the TV — powers the TV on over
    CEC (`maybePowerOnTv`). **Monitor/audio switching and CEC are done by the launcher itself; no
    `bin/` script does them any more.**
 5. Leaving: hold ○ (default 5 s, `tvExitHold`) → `exit-tv-mode`.
@@ -38,9 +46,62 @@ affect the running process** — restart it with
 every trigger, so an edit is live at the next one. The old udev → root chain was removed in
 September 2026 (it needed root and a `sudo` call that silently failed from a user process).
 
+## Closing programs on entry
+
+The `tvMode` key holds three lists, mirrored into the `launchers-launcher-tvmode` sidecar (`lib/sidecars/tv-mode-enter.js`, `0600`)
+that `bin/tv-mode-enter.sh` reads at every entry, before it asks the watcher to start the launcher:
+
+| List | Sidecar line | The script runs | Set in Settings → TV mode → Close apps on TV mode |
+|---|---|---|---|
+| `closeFlatpak` | `flatpak <app-id>` | `flatpak kill <id>` (only if `flatpak ps` lists it) | the running flatpak apps + the selected ones as checkboxes |
+| `closeNative` | `native <name>` | `pkill -u <uid> -TERM -x <name>` | typed on the on-screen keyboard (✕ edits, △ twice removes); the `(RUNNING)` badge is `ps -u <uid>` |
+| `preCommands` | `cmd <shell>` | `bash -lc '<cmd>'` (only from a trusted sidecar) | **shown and removable only** (△ twice) — added by hand in `config.json` |
+
+- **A native name is the kernel's process name** (`/proc/<pid>/comm`, what `ps -e` shows): **cut to 15 characters**, because
+  `pkill -x` compares only those (`pgrep` warns and matches nothing for a longer pattern — `akonadi_birthdays` → `akonadi_birthda`).
+  `nativeProcessName` is the one rule, for the `set-tv-mode` payload AND for a hand-edited config at serialization: only
+  `[A-Za-z0-9._+-]`, not starting with `.`/`-`/`+` (`pkill` reads the name as a regex — `.*` would hit every process of the user —
+  and a leading `-` as an option), and **not a protected name** (`PROTECTED_PROCESS_NAMES`: the compositor / shell / session
+  manager, D-Bus, PipeWire, the shells and tools the script itself runs on, the launcher's own chain — `launchers-launc`,
+  `tv-mode-enter.s`, `electron`). A refused entry comes back in the `tv-mode-changed` payload's `rejected` (`invalid` / `protected`,
+  own toast). The script repeats the plain-name check and escapes `.` / `+` before `pgrep`/`pkill` (defence in depth).
+- **`preCommands` are never added from the renderer** (user decision 2026-12-05): every other payload gate refuses a shell from the renderer
+  (`checkLauncherPayload` forbids `bash`/interpreters, the per-game launch options are split without a shell) — a `set-tv-mode`
+  `preCommands` list is only allowed to *drop* current entries (`setTvMode` keeps the current commands the payload still names).
+  The on-screen keyboard has no `|`, `>`, `<` anyway.
+- There is deliberately **no `pkill -f`** anywhere (a pattern such as `vscode` once killed a system-wide VS Code).
+- **Verified on the machine** (2026-12-05): a native program added in the subview is closed on TV-mode entry, and the armed △ removal (the first press arms, the second removes) works with a real pad.
+
+## The window during the startup switch
+
+**A window that loses its output while it is being mapped never shows up** (2026-09-24, Electron 44, KDE Wayland: "no picture, it
+only turned off a monitor") — so the window must not be *on* any output while the startup profile switches them. Until 2026-12-05
+the window was simply created after `applyStartupOutputs`; since then (`lib/startup/window-reveal.js`) it is **created hidden
+at `appReady`**, its page loads during the switch, and `revealAfterOutputs` shows it once the outputs settled (capped by
+`STARTUP_OUTPUTS_MAX_WAIT_MS`, 7 s — a stuck `kscreen-doctor` / `pactl` must not keep it hidden; safe mode skips the outputs
+and shows it at once).
+
+- **Not `fullscreen: true` in the constructor** (`lib/launch/main-window.js`): on Linux Electron's `SetFullScreen` *shows* a hidden
+  window in the fullscreen state, so `show: false` + `fullscreen: true` maps the window at once — the race would stay. The
+  window is created `show: false` only, and the reveal is `setFullScreen(true)` (+ `show()` only if that left it hidden): it maps
+  straight in fullscreen, no windowed frame first. Checked 2026-12-05 on a nested, virtual KWin (`kwin_wayland --virtual`,
+  Electron 45) under Wayland and X11 (Xwayland): `isVisible()` false until the reveal, then fullscreen at the output's size. A
+  hidden Wayland window has no `xdg_toplevel` at all (Chromium creates it on show), so the compositor cannot place it on an output.
+- **After the reveal only:** the KWin move to the startup monitor (KWin cannot see a hidden window — `afterReveal`, together with
+  `did-finish-load`), and a `second-instance` `show()` is ignored until then.
+- **The page runs while hidden** (`paintWhenInitiallyHidden`): the renderer counts as visible, so the boot splash would play
+  unseen — `startup-window-shown` restarts its animations (`renderer/boot/boot-splash.js`). The hidden page lays out at the
+  default 800×600 until the reveal; the UI is sized by CSS (`vh`), so the resize is harmless.
+- **Gain:** the renderer load (~380 ms from window creation to the drawn home screen on the author's PC, `[startup]` log
+  2026-12-05) overlaps the switch (~120 ms there without a real switch, 250–500 ms with one on the T410). Startup marks:
+  `windowCreated` → `outputsApplied` → `windowShown`.
+- **Machine test pending:** a real boot into TV mode on the author's KDE 2-monitor PC ([open-items](open-items.md#waiting-for-a-machine-test)).
+  If the picture ever stays dark at startup, the old order is one revert of this change away.
+
 ## Monitor backends
 
-`lib/output/displays.js` is DE-independent. A switch is a `LayoutPlan` `{ order, disable }`
+`lib/output/displays.js` is DE-independent (`applyStartupMonitor`, `captureDesktopSnapshot` at every start, `restoreMonitors`,
+`activeLayoutPlan`/`restoreActiveMonitors`). A switch is a `LayoutPlan` `{ order, disable }`
 (`order` enabled, first = primary; `disable` turned off; everything else untouched). The backend is
 chosen with `lib/desktop-env.js`:
 
@@ -60,12 +121,15 @@ chosen with `lib/desktop-env.js`:
   stored layout. A stale serial gives `Access denied` → one retry. A freshly enabled monitor takes
   the preferred mode and scale; existing ones keep theirs; if nothing is disabled the existing layout
   stays and the new monitor goes to the right edge.
+- Both backends return the same `Monitor` shape: `{ name, width, height, refresh, active, priority, label }`. `refresh` is the
+  current mode's rate in Hz to 2 decimals (`roundHz`; kscreen `refreshRate`, Mutter mode `refresh`), `null` when unknown. Frame
+  generation uses it to warn about a multiplier the display cannot show ([frame-gen.md](frame-gen.md#known-limits)).
 - Window moves between outputs: KDE via a KWin script (`lib/launch/window-to-output.js`); GNOME on
   X11 via Electron `setBounds` using the Mutter geometry mapped to an Electron display (the `label`
   is *not* the connector); GNOME on Wayland is skipped (accepted limit, see
   [platforms.md](platforms.md)).
 
-Monitor switching is serialised; "Keep this display?" runs a main-side countdown
+Monitor switching (`lib/output/monitor-switch.js`) is serialised; "Keep this display?" runs a main-side countdown
 (`MONITOR_CONFIRM_MS`, 15 s) and restores the previous layout without confirmation (with a second
 attempt after the TV's CEC wake-up). With `keepOthers` the window is moved as well.
 
@@ -88,26 +152,43 @@ else — never override that). It polls whether or not CEC was used (the TV may 
 
 `lib/output/cec.js`. Most desktop GPUs have **no HDMI-CEC**, so everything is behind
 `cecAvailable()` (cached: a `/dev/cec*` node exists **and** `cec-ctl` is on `PATH`);
-`get-tv-capabilities` → `{ cec, ddc }` (`ddc` is always false — DDC/CI is deferred). The user is in
+`get-tv-capabilities` → `{ cec }` (DDC/CI is deferred, [open-items.md](open-items.md)). The user is in
 the `video` group, so no sudo.
 
 - **Power on:** `powerOnTv(target)` is **fallback-only**: first `cec-toolbox on` (present on the
-  author's machine), otherwise raw `cec-ctl -s -t<target> --image-view-on`. `standbyTv` sends
+  author's machine), otherwise raw `cec-ctl -s --playback -o PC -t<target> --image-view-on`. `standbyTv` sends
   `--standby`.
+- **⚠️ `cec-ctl` exits 0 whether or not anyone heard it** — a `Tx, Not Acknowledged` message and an unconfigured adapter
+  ("Adapter is unconfigured, please configure it first.", nothing sent) both end with exit code 0, and `cec-toolbox` only returns its
+  last command's code. So a successful power-on call proves nothing; **`powerOnTvVerified`** (`lib/output/startup-outputs.js`) asks
+  the TV's state after each attempt (`queryPowerStatus` = `--give-device-power-status`, `parsePowerStatus` → `on` / `standby` /
+  `to-on` / `to-standby`, `null` = no answer) `CEC_POWER_ON_VERIFY_MS` (2.5 s) later, and sends the power-on again until the TV
+  reports `on` / `to-on`, `CEC_POWER_ON_TRIES` (3) attempts in all. Each answer is logged (`TV power-on over CEC: the TV reports
+  "to-on" (attempt 1/3)` / `reports nothing`) — the log tells a TV that did not hear it from a launcher that did not try.
+- **The DP CEC-tunnel adapter comes and goes** (amdgpu over a DP→HDMI adapter, `Adapter Name : DP-3`, caps include `Needs HPD`):
+  the kernel registers it anew (`Registered IR keymap rc-cec` in the journal) whenever the TV's link comes back, and a new
+  adapter is **unconfigured** (`Logical Address Mask : 0x0000`) — hence `--playback -o PC` (the same OSD name as `cec-toolbox`)
+  in front of every raw command of the launcher: it claims a logical address first, in the same call. `cecAvailable()`'s cache
+  only answers "is there CEC hardware at all".
 - **Which connector is the TV:** `kscreen-doctor` gives **no** connector type (all outputs are `type: 14`, `model: null`, all `DP-*`), so a TV cannot be recognised from it; the
   `Adapter Name : <connector>` line of a bare `cec-ctl` says on which connector the CEC device — the TV — hangs, which makes the rule self-configuring and free of hard-coded names
   (the old `tv-mode` script woke the TV unconditionally, even when the user wanted the desktop monitor). The wake-up now happens ~2–4 s later (Electron boot) than the old udev script.
 - **When** (`maybePowerOnTv`, at `whenReady` before the window and when the user picks the TV as
-  the active monitor — fire-and-forget there, because `cec-ctl` can take up to 8 s): (1) no CEC →
+  the active monitor — fire-and-forget there, because `cec-ctl` can take up to 8 s; **both before the output switch**): (1) no CEC →
   logged no-op; (2) `cecPowerOn === false` → skip; (3) `tvIsStartupMonitor` → power on at once;
   (4) otherwise the `Adapter Name : <connector>` line of a bare `cec-ctl` is compared with
   `display.monitor` — the adapter's connector is where the TV hangs — and only on equality the TV is
   woken (in desktop mode the startup monitor is the ultrawide, not the TV). Switching back to a
   desktop monitor does **not** send standby (intentional).
-- **TV volume/mute:** `cec-ctl -s -t<target> --user-control-pressed ui-cmd=volume-up|volume-down|mute
-  --user-control-released`; `mute` is a **toggle** on the TV. `--give-audio-status` is unreliable on a
-  plain TV, so there is no numeric bar, only a toast. The `tv-volume` / `tv-mute` IPC handlers exist
-  but **no UI calls them since the main-menu Square/L2/R2 binding was dropped**.
+- **Before the switch, not after** (live, 2026-12-05): picking the standby TV in Settings sent the power-on only *after*
+  `kscreen-doctor` had turned its output on and `verifyLayout` had checked it — and the TV stayed dark, while the startup power-on
+  (sent right at `whenReady`, before the outputs switch) has always worked. The journal showed the DP→HDMI adapter link-training
+  to the standby TV (`PCON TX link training has not finished`) and the CEC adapter registered anew only when the TV was switched
+  on by hand ~20 s later. So `switchMonitor` (`lib/output/monitor-switch.js`) now calls `maybePowerOnTv` right after writing
+  `display.monitor`, before `applyStartupMonitor` — the same order as at startup — and the verified retries cover a first
+  message that is still lost.
+- **TV volume/mute over CEC:** removed 2026-12-06 (no UI called it since the main-menu Square/L2/R2 binding was dropped) — the
+  command line for a future rebind is in [history.md](history.md).
 - **Standby on exit:** `display.standbyOnExit` → `standbyTv` after the cleanup (4 s, best effort).
 
 ## Leaving TV mode

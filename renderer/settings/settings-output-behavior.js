@@ -1,9 +1,15 @@
-// Settings → Display and audio → "Monitors and TV (CEC)": 3 toggles in the `display` key — `keepOtherMonitors`, `standbyOnExit`, `cecPowerOn`
-// (the last two hidden on a machine without CEC: `tvCaps.cec`). Read via `get-display-config`, written via `set-output-behavior`; the effect
+// Settings → TV mode → "Monitors and TV (CEC)": 3 toggles in the `display` key — `keepOtherMonitors`, `standbyOnExit`, `cecPowerOn` (the
+// last two hidden on a machine without CEC: `tvCaps.cec`). Read via `get-display-config`, written via `set-output-behavior`; the effect
 // applies at the NEXT start / output choice / TV-mode exit. On the `createMultiToggleSubview` factory; the NAMES
-// `obConfig`/`renderOutputBehaviorView` stay (renderer/ipc.js references them directly). Load order: AFTER settings-toggle.js.
+// `obConfig`/`renderOutputBehaviorView` stay (renderer/ipc.js references them directly).
+
+import { tvCaps } from '../state.js';
+import { createMultiToggleSubview } from './settings-toggle.js';
+import { SETTINGS_VIEWS } from './settings.js';
 
 let obConfig = { keepOtherMonitors: false, standbyOnExit: false, cecPowerOn: true };
+/** @param {typeof obConfig} v */
+export function setObConfig(v) { obConfig = v; }
 
 // The visible rows — the CEC ones only if there is CEC. `key` is the `display` flag.
 function obRows() {
@@ -32,6 +38,6 @@ const outputBehaviorView = createMultiToggleSubview({
     },
 });
 
-function renderOutputBehaviorView() { outputBehaviorView.render(); }
+export function renderOutputBehaviorView() { outputBehaviorView.render(); }
 
 SETTINGS_VIEWS['output-behavior'] = outputBehaviorView;

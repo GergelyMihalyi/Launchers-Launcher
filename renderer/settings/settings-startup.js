@@ -1,11 +1,22 @@
-// Settings → Display and audio → "Startup display and audio" subview: one shared, concatenated list (monitors at the top, audio devices
-// below), one selectable of each. A choice is applied IMMEDIATELY AND written into the `display` config key for the next start. Load order:
-// after settings.js.
+// Settings → TV mode → "Startup display and audio" subview: one shared, concatenated list (monitors at the top, audio devices below), one
+// selectable of each. A choice is applied IMMEDIATELY AND written into the `display` config key for the next start.
 
-let startupMonitors = [];
-let startupSinks = [];
-let startupConfig = { monitor: null, sink: null };
+import { BTN, edge, navList, stepIndex } from '../controller/controller-edge.js';
+import { btnIcon } from '../controller/controller-labels.js';
+import { feedback } from '../feedback.js';
+import { currentTag, tr } from '../i18n/i18n.js';
+import { showStatus } from '../toast.js';
+import { $, emptyState, esc } from '../util.js';
+import { startSinkRefresh } from './settings-audio.js';
+import { renderSubviewError, scrollSettingsFocusIntoView, setSubviewFrame } from './settings-subview-kit.js';
+import { SETTINGS_VIEWS, backToSettingsMenu, settingsView } from './settings.js';
+
+export let startupMonitors = [];
+export let startupSinks = [];
+export let startupConfig = { monitor: null, sink: null };
 let startupFocusIndex = 0;
+/** @param {typeof startupFocusIndex} v */
+export function setStartupFocusIndex(v) { startupFocusIndex = v; }
 let startupOutputButtonStates = {};
 // "Keep this display?" — started by the `confirmMs` field of main's `monitor-config-changed` (only if the chosen monitor was not active before
 // the switch). The timer runs in MAIN (on expiry it reverts and sends `monitor-config-reverted`); here only the countdown display + ✕/○.
@@ -13,10 +24,10 @@ let monitorConfirm = null; // { name, deadline, tick }
 // Monitor switch in progress (until main's `monitor-config-changed`/`-reverted` response): kscreen-doctor + the TV's mode change take seconds
 // — meanwhile the row shows "SWITCHING…", and another ✕ does NOT start a parallel switch (in production, after 7 overlapping switches
 // several monitors stayed active). The main side queues them anyway; this is the UI-side feedback.
-let monitorSwitching = null; // { name, timer } | null
-const MONITOR_SWITCH_GUARD_MS = 20000; // allow again after this long without a response
+export let monitorSwitching = null; // { name, timer } | null
+export const MONITOR_SWITCH_GUARD_MS = 20000; // allow again after this long without a response
 
-function endMonitorSwitching() {
+export function endMonitorSwitching() {
     if (monitorSwitching) clearTimeout(monitorSwitching.timer);
     monitorSwitching = null;
 }
@@ -46,9 +57,19 @@ async function openStartupOutputView() {
     // Entered from the menu with X; while it is held, it must not count as an immediate selection.
     startupOutputButtonStates = { cross: true };
     renderStartupOutput();
+    // the TV's speaker appears only once the TV woke after a switch to it (renderer/settings/settings-audio.js)
+    startSinkRefresh('startup-output', () => startupSinks, (items) => {
+        const row = startupRows()[startupFocusIndex];
+        startupSinks = items;
+        if (row && row.type === 'sink') {
+            const j = startupSinks.findIndex((s) => s.name === row.item.name);
+            startupFocusIndex = j !== -1 ? startupMonitors.length + j : Math.max(0, Math.min(startupFocusIndex, startupRows().length - 1));
+        }
+        renderStartupOutput();
+    });
 }
 
-function startMonitorConfirm(name, confirmMs) {
+export function startMonitorConfirm(name, confirmMs) {
     endMonitorConfirm();
     const tick = setInterval(() => {
         if (settingsView === 'startup-output') renderStartupOutput();
@@ -57,7 +78,7 @@ function startMonitorConfirm(name, confirmMs) {
     if (settingsView === 'startup-output') renderStartupOutput();
 }
 
-function endMonitorConfirm() {
+export function endMonitorConfirm() {
     if (monitorConfirm) clearInterval(monitorConfirm.tick);
     monitorConfirm = null;
 }
@@ -70,7 +91,7 @@ function monitorConfirmHtml() {
         + `  ${btnIcon('back')} ${esc(tr('sv.monitorKeepNo'))}</span></div>`;
 }
 
-function renderStartupOutput() {
+export function renderStartupOutput() {
     const listEl = $('settingsContent');
     let html = monitorConfirm ? monitorConfirmHtml() : '';
     html += `<div class="settings-subhead">${esc(tr('sv.subMonitor'))}</div>`;

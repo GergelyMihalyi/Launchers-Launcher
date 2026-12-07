@@ -10,7 +10,7 @@ const { tmpDir, writeFile } = require('../../helpers/fs.js');
 const {
     coverOverrideRoot, overrideFileBase, loadCoverOverrides, findCoverOverride,
     coverOverrideSuggestion, overrideTargetForKey, applyCoverOverrides, applyCoverOverridesToEntries,
-    listCoverImages, installCoverOverride, removeCoverOverride,
+    listCoverImages, installCoverOverride, removeCoverOverride, installScreenshotOverride, heroOverrideRoot,
 } = require('../../../lib/launchers/shared/cover-override.js');
 
 const NES = 'Nintendo - Nintendo Entertainment System';
@@ -172,4 +172,31 @@ test('removeCoverOverride — deletes the override of the game, not the others',
     assert.equal(fs.existsSync(path.join(root, 'steam/620.png')), false);
     assert.equal(fs.existsSync(path.join(root, 'steam/730.png')), true);
     assert.equal((await removeCoverOverride({ key: 'rossz', home })).ok, false);
+});
+
+test('installScreenshotOverride — only a file of the game\'s screenshot list, copied into the given root (covers/ or heroes/)', async () => {
+    const home = tmpDir('gl-shot-ovr-');
+    const shotDir = path.join(home, '.config', 'ryujinx', 'screenshots');
+    const shot = writeFile(shotDir, 'totk-1.png', 'SHOT');
+    const other = writeFile(shotDir, 'other-game.png', 'OTHER');
+    const bmp = writeFile(shotDir, 'old.bmp', 'BMP');
+    const heroes = heroOverrideRoot(home);
+    assert.equal(heroes, path.join(home, 'Pictures', 'launchers-launcher', 'heroes'));
+    writeFile(heroes, 'ryujinx/0100F2C0115B6000.jpg', 'OLD');
+    const res = await installScreenshotOverride({ key: 'ryujinx-game-0100F2C0115B6000', srcPath: shot, screenshots: [shot, bmp], root: heroes });
+    assert.equal(res.ok, true);
+    assert.equal(res.dest, path.join(heroes, 'ryujinx', '0100F2C0115B6000.png'));
+    assert.equal(fs.readFileSync(res.dest, 'utf8'), 'SHOT');
+    assert.equal(fs.existsSync(path.join(heroes, 'ryujinx', '0100F2C0115B6000.jpg')), false); // the old one replaced
+    assert.equal(fs.existsSync(shot), true); // the screenshot itself stays
+    assert.equal(findCoverOverride('ryujinx', '0100F2C0115B6000', heroes), res.dest);
+    assert.equal(findCoverOverride('ryujinx', '0100F2C0115B6000', coverOverrideRoot(home)), null); // not a cover
+    // not in the game's list (another game's screenshot, an arbitrary file), a format the override does not take, a bad key
+    const key = 'ryujinx-game-0100F2C0115B6000';
+    assert.equal((await installScreenshotOverride({ key, srcPath: other, screenshots: [shot], root: heroes })).error, 'not-a-screenshot');
+    assert.equal((await installScreenshotOverride({ key, srcPath: shot, screenshots: null, root: heroes })).error, 'not-a-screenshot');
+    assert.equal((await installScreenshotOverride({ key, srcPath: bmp, screenshots: [bmp], root: heroes })).error, 'invalid-image');
+    assert.equal((await installScreenshotOverride({ key: 'x', srcPath: shot, screenshots: [shot], root: heroes })).error, 'invalid-key');
+    // removal from the heroes root
+    assert.deepEqual(await removeCoverOverride({ key, root: heroes }), { ok: true, removed: 1 });
 });

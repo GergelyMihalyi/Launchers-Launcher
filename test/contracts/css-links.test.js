@@ -13,7 +13,8 @@ const root = path.join(__dirname, '..', '..');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const stylesDir = path.join(root, 'styles');
 const files = fs.readdirSync(stylesDir).filter((f) => f.endsWith('.css')).sort();
-const linked = [...html.matchAll(/<link rel="stylesheet" href="styles\/([^"]+)">/g)].map((m) => m[1]);
+// The top-level styles/NN-*.css files (styles/sidebar/ is guarded by entry-pages.test.js).
+const linked = [...html.matchAll(/<link rel="stylesheet" href="styles\/([^"/]+)">/g)].map((m) => m[1]);
 
 test('every styles/*.css is of the form NN-name.css (the number is the cascade position)', () => {
     assert.ok(files.length >= 5);

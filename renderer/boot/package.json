@@ -1,0 +1,4 @@
+{
+    "//": "renderer/boot/ = classic scripts before the first paint (not modules, unlike the rest of renderer/).",
+    "type": "commonjs"
+}

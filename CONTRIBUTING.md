@@ -19,7 +19,7 @@ Open an issue and include:
 git clone https://github.com/GergelyMihalyi/Launchers-Launcher.git ~/launchers-launcher
 cd ~/launchers-launcher
 npm install            # also switches on the git hooks
-npm test               # unit and contract tests, no GUI needed (Node >= 22.12)
+npm test               # unit and contract tests, no GUI needed (Node >= 24)
 npm run typecheck      # JSDoc type check, no build step
 npm run test:e2e       # offscreen Electron smoke test (starts the real renderer)
 npm start              # run the launcher (needs a graphical session)

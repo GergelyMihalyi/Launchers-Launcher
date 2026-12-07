@@ -1,0 +1,213 @@
+/* styles/sidebar/02-sidebar-layout.css — the SIDEBAR layout's own surface (index.html): the section glow, the left menu rail (collapsed /
+   widened) and the content column (header, section label). The games strip / details are in 03-sidebar-games.css, the launcher grids, the
+   popups and the hint row in 04-sidebar-grids.css (one cascade, split by topic). Rendered by renderer/sidebar/*.js. Sizes: the design's
+   1080p px / 16 = rem (the root size: styles/01-base.css). */
+
+/* --- Ambient glow of the active section --- */
+.sb-glow {
+    position: fixed;
+    left: 18.75rem;
+    top: -18.75rem;
+    width: 75rem;
+    height: 50rem;
+    border-radius: 50%;
+    background: var(--sb-glow-games);
+    filter: blur(10rem);
+    opacity: var(--sb-glow-opacity);
+    pointer-events: none;
+    z-index: 0;
+    transition: background 0.4s ease;
+}
+
+body[data-sb-section="favorites"] .sb-glow,
+body[data-sb-section="collection"] .sb-glow {
+    background: var(--sb-glow-favorites);
+}
+
+body[data-sb-section="launchers"] .sb-glow {
+    background: var(--sb-glow-launchers);
+}
+
+body[data-sb-section="media"] .sb-glow {
+    background: var(--sb-glow-media);
+}
+
+body[data-sb-section="custom"] .sb-glow {
+    background: var(--sb-glow-custom);
+}
+
+/* --- Left menu rail --- */
+.sb-menu {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 20;
+    width: 6.5rem;
+    padding: 3rem 1.25rem 2.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1rem;
+    background: var(--sb-rail);
+    border-right: 1px solid color-mix(in srgb, var(--ink) 6%, transparent);
+    transition: width 0.2s ease, padding 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+    /* more rows than the height (game collections + sections): scrolls, without a bar — renderSidebarMenu keeps the row in view */
+    overflow: hidden auto;
+    scrollbar-width: none;
+    scroll-padding-block: 3rem 2.5rem; /* = the vertical padding: a row scrolled into view keeps the rail's margin */
+}
+
+.sb-brand {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    margin-bottom: 1rem;
+    font-family: var(--font-display);
+    font-size: 1.625rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+    color: var(--text);
+}
+
+/* The app icon (assets/logo/logo.svg — its own dark tile): the rail's inner width, the same size widened (no jump). */
+.sb-brand-logo {
+    flex: none;
+    width: 4rem;
+    height: 4rem;
+}
+
+.sb-brand-name {
+    display: none;
+}
+
+.sb-item {
+    flex: none;
+    height: 4rem;
+    border-radius: 1.125rem;
+    border: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.25rem;
+    color: var(--dim);
+    font-size: 1.625rem;
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.sb-item svg {
+    flex: none;
+    width: 1.875rem;
+    height: 1.875rem;
+}
+
+.sb-item-label {
+    display: none;
+}
+
+.sb-item.active {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+}
+
+.sb-item-dashed {
+    border: 2px dashed color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.sb-item-bottom {
+    margin-top: auto;
+}
+
+/* Widened: the menu has the focus — labels, the brand, the content dimmed behind it. */
+body.sb-menu-open .sb-menu {
+    width: 25rem;
+    padding: 3rem 1.5rem 2.5rem;
+    gap: 0.75rem;
+    background: var(--sb-rail-open);
+    border-right-color: var(--sb-line);
+    box-shadow: 1.875rem 0 5rem color-mix(in srgb, var(--shadow) 50%, transparent);
+}
+
+body.sb-menu-open .sb-brand-name {
+    display: inline;
+}
+
+body.sb-menu-open .sb-item {
+    height: 5rem;
+    border-radius: 1.25rem;
+    padding: 0 1.375rem;
+    justify-content: flex-start;
+    color: var(--sb-text-3);
+}
+
+body.sb-menu-open .sb-item svg {
+    width: 2rem;
+    height: 2rem;
+}
+
+body.sb-menu-open .sb-item-label {
+    display: inline;
+}
+
+body.sb-menu-open .sb-item.active {
+    background: transparent;
+    color: var(--accent);
+}
+
+body.sb-menu-open .sb-item-dashed {
+    color: var(--dim);
+    font-size: 1.5rem;
+}
+
+body.sb-menu-open .sb-item.focused {
+    background: var(--accent);
+    color: var(--sb-on-accent);
+    font-weight: 600;
+    box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* --- Content column --- */
+.sb-main {
+    position: fixed;
+    left: 6.5rem;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1;
+    padding: 3rem 5rem 0;
+    color: var(--text);
+    font-family: var(--font-body);
+}
+
+body.sb-menu-open .sb-main::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: color-mix(in srgb, var(--bg) 72%, transparent);
+    z-index: 2;
+}
+
+.sb-header {
+    height: 3rem;
+    display: flex;
+    align-items: center;
+}
+
+.sb-title {
+    font-family: var(--font-display);
+    font-size: 1.875rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+}
+
+.sb-section-label {
+    margin-top: 2.5rem;
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--sb-text-2);
+}

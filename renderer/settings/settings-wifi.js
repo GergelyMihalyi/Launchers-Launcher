@@ -1,9 +1,19 @@
 // Settings → Power and network → "Wi-Fi": main calls `nmcli` (lib/network/wifi.js). Rows: [Turn on Wi-Fi] → networks (active first, by
 // signal strength) → "Rescan networks". ✕ on a network: active → only a notice; WPA-Enterprise → "not supported"; open or SAVED → connect
 // immediately; password-protected not saved (or a wrong saved password) → on-screen keyboard (masked). The password only travels to the
-// `connectWifi` IPC, it is neither stored nor logged. Load order: AFTER settings.js, BEFORE keyboard.js. Background: docs/dev/devices.md#wi-fi-nmcli
+// `connectWifi` IPC, it is neither stored nor logged. Background: docs/dev/devices.md#wi-fi-nmcli
 
-const wifiState = {
+import { BTN, edge, navList, stepIndex } from '../controller/controller-edge.js';
+import { btnGlyph, btnIcon } from '../controller/controller-labels.js';
+import { feedback } from '../feedback.js';
+import { tr } from '../i18n/i18n.js';
+import { openKeyboard } from '../keyboard.js';
+import { showStatus } from '../toast.js';
+import { $, emptyState, esc, ignoreError, loadingBlock } from '../util.js';
+import { renderSubviewError, scrollSettingsFocusIntoView, setSubviewFrame } from './settings-subview-kit.js';
+import { SETTINGS_VIEWS, backToSettingsMenu, settingsView } from './settings.js';
+
+export const wifiState = {
     device: true, radio: true, items: [], focusIndex: 0, buttonStates: {},
     busySsid: null, // connecting to this one right now (input disabled)
     forgetArmedSsid: null, // △ armed the forget (for 3 s; a second △ executes it)
@@ -38,7 +48,7 @@ function wifiSignalBars(signal) {
 }
 
 /** @returns {{ type: 'radio' | 'net' | 'rescan' | 'hidden', net?: any }[]} */
-function wifiNavRows() {
+export function wifiNavRows() {
     const st = wifiState;
     if (!st.device) return [];
     if (!st.radio) return [{ type: 'radio' }];
@@ -51,13 +61,13 @@ function wifiNavRows() {
 
 // A row's identity across reloads: the list is re-sorted (the active network first), so the focus follows the NETWORK, not the index —
 // otherwise after a switch the focus stayed on the old (now "saved") network and the next ✕ switched back.
-function wifiRowKey(row) {
+export function wifiRowKey(row) {
     if (!row) return null;
     return row.type === 'net' ? `net:${row.net.ssid}` : row.type;
 }
 
 // Pure: the focus index in `rows` for the row `key`; missing → `fallback` clamped into the list.
-function wifiFocusIndex(rows, key, fallback) {
+export function wifiFocusIndex(rows, key, fallback) {
     const i = key == null ? -1 : rows.findIndex((r) => wifiRowKey(r) === key);
     if (i >= 0) return i;
     return Math.max(0, Math.min(fallback, rows.length - 1));
@@ -195,7 +205,7 @@ function askWifiPassword(net, opts = {}) {
 
 // Pure: after a failed connect, should the password keyboard open again? A typed password that was wrong / malformed / timed out →
 // yes (with the error in the title); without a password: a saved password that no longer works, or a network that needs one.
-function wifiRetryWithPassword(errorKey, hadPassword) {
+export function wifiRetryWithPassword(errorKey, hadPassword) {
     return hadPassword
         ? ['badPassword', 'badPasswordFormat', 'timeout'].includes(errorKey)
         : ['badPassword', 'needPassword'].includes(errorKey);
@@ -314,5 +324,3 @@ function handleWifiInput(gp) {
 }
 
 SETTINGS_VIEWS['wifi'] = { open: openWifiView, handle: handleWifiInput };
-
-if (typeof module !== 'undefined' && module.exports) Object.assign(module.exports, { wifiSignalBars, wifiNavRows, wifiState, wifiRowKey, wifiFocusIndex, wifiRetryWithPassword });

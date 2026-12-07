@@ -1,0 +1,118 @@
+/* Settings → Games → Performance overlay (MangoHud): the row list beside a live preview — a 16:9 "TV picture" with a mock overlay in the
+   chosen corner / size / background (renderer/settings/settings-mangohud-preview.js). The overlay colours are MangoHud's own defaults.
+   The text sizes are larger than the real proportion, so the preview stays readable from the couch. */
+
+#settingsContent .mh-layout {
+    display: flex;
+    align-items: flex-start;
+    gap: 1.5em;
+}
+
+#settingsContent .mh-rows {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.mh-preview {
+    flex: 0 0 42%;
+    position: sticky;
+    top: 0;
+    transition: opacity 0.2s;
+}
+
+.mh-preview.mh-off {
+    opacity: 0.7;
+}
+
+.mh-screen {
+    position: relative;
+    font-size: 1rem;
+    aspect-ratio: 16 / 9;
+    border-radius: 0.6em;
+    overflow: hidden;
+    background:
+        radial-gradient(ellipse at 70% 75%, rgba(94, 224, 184, 0.28), transparent 55%),
+        radial-gradient(ellipse at 25% 30%, rgba(255, 122, 26, 0.25), transparent 50%),
+        linear-gradient(160deg, #1d2a44, #0d1220 70%);
+    box-shadow: 0 0 0 1px var(--sb-line, rgba(255, 255, 255, 0.08));
+}
+
+.mh-game {
+    position: absolute;
+    inset: auto 0 38% 0;
+    text-align: center;
+    font-size: 0.8em;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.25);
+}
+
+.mh-caption {
+    margin-top: 0.5em;
+    font-size: 0.8em;
+    text-align: center;
+    color: var(--dim);
+}
+
+/* The mock overlay */
+.mh-hud {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15em;
+    padding: 0.35em 0.5em;
+    border-radius: 0.3em;
+    font-family: var(--font-body, sans-serif);
+    font-weight: 600;
+    line-height: 1.2;
+    color: #fff;
+    text-shadow: 0 0 2px #000, 0 0 2px #000;
+    white-space: nowrap;
+}
+
+.mh-pos-top-left { top: 4%; left: 3%; }
+.mh-pos-top-right { top: 4%; right: 3%; }
+.mh-pos-top-center { top: 4%; left: 50%; transform: translateX(-50%); }
+.mh-pos-bottom-left { bottom: 4%; left: 3%; }
+.mh-pos-bottom-right { bottom: 4%; right: 3%; }
+.mh-pos-bottom-center { bottom: 4%; left: 50%; transform: translateX(-50%); }
+
+.mh-size-small { font-size: 0.75em; }
+.mh-size-medium { font-size: 0.95em; }
+.mh-size-large { font-size: 1.2em; }
+
+.mh-bg-none { background: transparent; }
+.mh-bg-translucent { background: rgba(0, 0, 0, 0.4); }
+.mh-bg-dark { background: rgba(0, 0, 0, 0.8); }
+
+.mh-horizontal {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.9em;
+}
+
+.mh-row {
+    display: flex;
+    gap: 0.6em;
+}
+
+.mh-label { min-width: 2.6em; }
+.mh-horizontal .mh-label { min-width: 0; }
+.mh-gpu .mh-label { color: #2e9762; }
+.mh-cpu .mh-label { color: #2e97cb; }
+.mh-vram .mh-label { color: #ad64c1; }
+.mh-ram .mh-label { color: #c26693; }
+.mh-fps .mh-label { color: #eb5b5b; }
+.mh-fps-only .mh-value { font-size: 1.3em; }
+
+.mh-graph svg {
+    width: 8em;
+    height: 1.6em;
+}
+
+.mh-graph polyline {
+    fill: none;
+    stroke: #00ff00;
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}

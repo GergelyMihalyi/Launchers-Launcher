@@ -1,13 +1,15 @@
-// Global renderer error handling: (1) every `window` `error`/`unhandledrejection` goes into main's log (`logClientError` → `log-client-error`
-// IPC), so the Log subview shows it too; (2) the first error brings up a `#fatalOverlay` (✕ = reload, ○·PS = quit) with a button watcher
-// INDEPENDENT of the main `pollGamepad`. Load order: AFTER util.js, BEFORE every other renderer/*.js. Does NOT use `tr()` (i18n may be the
-// broken link). The pure helpers are exported (test/errors.test.js). Background: docs/dev/renderer/overview.md#errors-and-fire-and-forget-promises
+// Global renderer error handling: (1) every `window` `error`/`unhandledrejection` goes into main's log (`logClientError` →
+// `log-client-error` IPC), so the Log subview shows it too; (2) the first error brings up a `#fatalOverlay` (✕ = reload, ○·PS = quit) with
+// a button watcher INDEPENDENT of the main `pollGamepad`. Does NOT use `tr()` (i18n may be the broken link). The pure helpers are exported
+// (test/errors.test.js). Background: docs/dev/renderer/overview.md#errors-and-fire-and-forget-promises
+
+import { $ } from './util.js';
 
 // --- Pure helpers ---
 
 // Normalizes an error-like value ({message, stack}). Handles: Error, string, ErrorEvent ({message, error, filename, lineno, colno}),
 // PromiseRejectionEvent ({reason}), a plain object, null/undefined.
-function summarizeError(errLike) {
+export function summarizeError(errLike) {
     if (errLike == null) return { message: '(unknown error)', stack: '' };
     if (typeof errLike === 'string') return { message: errLike, stack: '' };
 
@@ -44,7 +46,7 @@ function summarizeError(errLike) {
 
 // The first `n` meaningful lines of the stack (empty lines + node/electron internal frame noise filtered out), cut for length. The first
 // line is often the error message itself — it is kept too.
-function firstStackLines(stack, n = 4) {
+export function firstStackLines(stack, n = 4) {
     if (!stack || typeof stack !== 'string') return [];
     return stack
         .split('\n')
@@ -67,7 +69,7 @@ let _fatalEdge = { cross: false, cancel: false };
 
 // The central entry point — callable from anywhere (global in the shared scope). Logs over IPC + brings up the overlay. Never throws (the
 // error handler itself must not become a new error source).
-function reportClientError(context, errLike) {
+export function reportClientError(context, errLike) {
     let summary;
     try {
         summary = summarizeError(errLike);
@@ -85,7 +87,7 @@ function reportClientError(context, errLike) {
     } catch { /* the overlay is best effort */ }
 }
 
-function forwardClientError(context, summary) {
+export function forwardClientError(context, summary) {
     const now = Date.now();
     const last = _fwdSeen.get(summary.message);
     if (last && now - last < FATAL_SAME_MSG_MS) return;
@@ -125,7 +127,7 @@ function showFatalOverlay(summary) {
     startFatalInput();
 }
 
-// The aggregated button state of the connected pads — NOT aggregatePad of renderer/gamepad.js (that file may be the broken link); ~10 lines
+// The aggregated button state of the connected pads — NOT aggregatePad of controller/controller-read.js (that file may be the broken link); ~10 lines
 // of standalone code.
 function readFatalButtons() {
     let cross = false;
@@ -187,8 +189,4 @@ if (typeof window !== 'undefined') {
     window.addEventListener('error', onWindowError);
     window.addEventListener('unhandledrejection', onWindowRejection);
     document.addEventListener('keydown', onFatalKey, true);
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { summarizeError, firstStackLines });
 }

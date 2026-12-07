@@ -1,25 +1,33 @@
 /* styles/03-status.css — Status indicators: toast, safe-mode bar, error state, launch overlay, shared keyframes.
    The styles/NN-*.css files load in NUMERIC ORDER in index.html (test/contracts/css-links.test.js). */
-/* Status message */
+/* Status message (toast, renderer/toast.js): a card like the tip bubble, so it reads over any panel. Its layer: ABOVE the docked Settings,
+   the Games panel / details (210–230) and the on-screen keyboard (250), BELOW the idle screen / tip bubble (300) and the boot splash. */
 .status {
     position: fixed;
-    top: 30px;
+    top: 1.5rem;
     left: 50%;
     transform: translateX(-50%);
-    font-size: 0.7rem;
-    letter-spacing: 0.3em;
+    max-width: min(80vw, 60em);
+    padding: 0.6em 1.2em;
+    font-size: 0.9rem;
+    letter-spacing: 0.04em;
+    text-align: center;
     color: var(--accent);
-    text-transform: uppercase;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: 0.75rem;
+    box-shadow: 0 1.25rem 3.75rem color-mix(in srgb, var(--shadow) 55%, transparent);
+    pointer-events: none;
     opacity: 0;
     transition: opacity 0.3s;
-    z-index: 50;
+    z-index: 260;
 }
 
 .status.visible {
     opacity: 1;
 }
 
-/* Safe-mode warning bar (lib/safe-mode.js) — above the header, it covers no navigation element. */
+/* Safe-mode warning bar (lib/startup/safe-mode.js) — above the header, it covers no navigation element. */
 .safe-mode-banner {
     position: fixed;
     top: 0;
@@ -43,6 +51,7 @@
 /* Error state */
 .status.error {
     color: var(--accent2);
+    border-color: color-mix(in srgb, var(--accent2) 55%, transparent);
 }
 
 /* Loading overlay */
@@ -66,12 +75,23 @@
     pointer-events: all;
 }
 
+/* The faded-out overlay stays in the layout (opacity 0): its infinite animations (the blinking text, the launcher-icon wave) would keep
+   ticking every frame on an invisible layer — ~5 % renderer CPU for the rest of the run after the first launch (measured 2026-12-03). */
+.loading-overlay:not(.visible) * {
+    animation-play-state: paused;
+}
+
 .loading-text {
     font-family: var(--font-display);
     font-size: 1rem;
     letter-spacing: 0.4em;
     color: var(--accent);
     animation: blink 1s ease infinite;
+}
+
+/* The game exited, the launcher is coming back (renderer/overlays.js showLoadingReturning): nothing to cancel any more. */
+.loading-overlay.returning .loading-cancel {
+    display: none;
 }
 
 /* "Hold ○ = cancel" on the loading screen + a progress bar. */
@@ -90,7 +110,7 @@
     margin: 0.5em auto 0;
     width: 12em;
     height: 3px;
-    background: rgba(255, 255, 255, 0.15);
+    background: color-mix(in srgb, var(--ink) 15%, transparent);
     border-radius: 2px;
     overflow: hidden;
 }
@@ -101,7 +121,7 @@
     background: var(--accent);
 }
 
-/* The cover on a game launch: sharp in the middle + blurred, faintly behind the whole overlay (the .card-bg blur pattern). The text/loader
+/* The cover on a game launch: sharp in the middle + blurred, faintly behind the whole overlay (a blurred backdrop). The text/loader
    stays above the background. */
 .loading-cover-bg {
     position: absolute;
@@ -121,7 +141,7 @@
     max-height: 34vh;
     max-width: 60vw;
     border-radius: 10px;
-    box-shadow: 0 1.2em 3em rgba(0, 0, 0, 0.55);
+    box-shadow: 0 1.2em 3em color-mix(in srgb, var(--shadow) 55%, transparent);
     animation: fadeIn 0.4s ease;
 }
 
@@ -181,25 +201,12 @@
     }
 }
 
-.app-icon {
-    /* @1080 = 128px, @2160 ~257px - proportional to the card-icon container */
-    width: clamp(128px, 11.9vh, 300px);
-    height: clamp(128px, 11.9vh, 300px);
-    object-fit: contain;
-    filter: grayscale(100%) brightness(0.5);
-    transition: filter 0.3s ease;
-}
 
-.card.focused .app-icon {
-    filter: grayscale(0%) brightness(1) drop-shadow(0 0 12px color-mix(in srgb, var(--card-accent, var(--accent)) 60%, transparent));
-}
-
-
-/* First-use tip bubble: non-modal, above the bottom bar, above the panels (z 100). */
+/* First-use tip bubble: non-modal, above the bottom bar, above the panels (z 300). */
 .tip-bubble {
     position: fixed;
     left: 50%;
-    bottom: calc(var(--bottom-bar-h, 60px) + 1.6em);
+    bottom: calc(var(--hint-row-h) + 1.6em);
     transform: translateX(-50%);
     z-index: 300;
     max-width: min(80vw, 60em);
@@ -208,7 +215,7 @@
     letter-spacing: 0.04em;
     text-align: center;
     color: var(--text);
-    background: rgba(0, 0, 0, 0.78);
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
     border: 1px solid var(--accent);
     border-radius: 8px;
     pointer-events: none;

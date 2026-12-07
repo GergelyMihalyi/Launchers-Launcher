@@ -56,9 +56,3 @@ test('revoke — revokes only a recorded permission (--nofilesystem), does not t
     assert.deepEqual(calls, [['flatpak', 'override', '--user', '--nofilesystem=/mnt/roms', 'net.pcsx2.PCSX2']]);
     assert.deepEqual(store.flatpakGrants, []);
 });
-
-test('adoptExisting — books only folders outside $HOME, without duplicates', () => {
-    const { grants } = setup();
-    grants.adoptExisting('net.kuribo64.melonDS', ['/home/u/roms', '/mnt/nds', '/mnt/nds'], '/home/u');
-    assert.deepEqual(grants.list().map((g) => g.path), ['/mnt/nds']);
-});

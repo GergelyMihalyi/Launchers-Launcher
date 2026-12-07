@@ -48,9 +48,17 @@ close_flatpak() {
 
 close_native() {
     # -x: EXACT process-name match (never -f/pattern matching — that would catch system apps too).
-    local proc="$1"
-    if pgrep -u "$UID_NUM" -x "$proc" >/dev/null 2>&1; then
-        pkill -u "$UID_NUM" -TERM -x "$proc" 2>/dev/null && log "stopped: $proc" || true
+    # pgrep/pkill read the name as a regex: only plain names (the launcher writes nothing else,
+    # lib/sidecars/tv-mode-enter.js nativeProcessName), with `.` and `+` escaped to literals.
+    local proc="$1" pat
+    if [[ ! "$proc" =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]{0,14}$ ]]; then
+        log "native skipped (not a plain process name of at most 15 characters): $proc"
+        return
+    fi
+    pat="${proc//./\\.}"
+    pat="${pat//+/\\+}"
+    if pgrep -u "$UID_NUM" -x "$pat" >/dev/null 2>&1; then
+        pkill -u "$UID_NUM" -TERM -x "$pat" 2>/dev/null && log "stopped: $proc" || true
     fi
 }
 
@@ -87,11 +95,10 @@ else
 fi
 
 # --- Start the launcher via the watcher socket ---
+# No "already running?" check here: the watcher skips the message itself while the launcher's lock PID lives
+# (bin/launchers-launcher-watcher.sh). A process-name match could not tell them apart — the bt-trigger's and the
+# watcher's own command lines contain the name too.
 sleep 1
-if pgrep -u "$UID_NUM" -f "launchers-launcher\|electron.*gaming" >/dev/null 2>&1; then
-    log "the launcher is already running — nothing to do"
-    exit 0
-fi
 if command -v ncat >/dev/null 2>&1; then
     if echo "launch" | ncat --send-only -U "$SOCKET" 2>>"$LOG"; then
         log "launch message sent ($SOCKET)"

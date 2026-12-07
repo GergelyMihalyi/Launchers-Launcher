@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
-const { pathHashId, cleanFilenameLabel } = require('../../../lib/launchers/shared/game-id.js');
+const { pathHashId, cleanFilenameLabel, sortGamesByName } = require('../../../lib/launchers/shared/game-id.js');
 
 test('pathHashId — for a single argument byte-identical to the old sha1 formula', () => {
     const filePath = '/home/user/roms/foo.iso';
@@ -45,4 +45,10 @@ test('cleanFilenameLabel — for an empty result falls back to the raw, trimmed 
     assert.equal(cleanFilenameLabel('...'), '...');
     assert.equal(cleanFilenameLabel(''), '');
     assert.equal(cleanFilenameLabel(null), '');
+});
+
+test('sortGamesByName — in place, numbers by value, case / accent-insensitive (Hungarian collation)', () => {
+    const games = [{ name: 'Game 10' }, { name: 'éjjel' }, { name: 'game 2' }, { name: 'Alma' }];
+    assert.equal(sortGamesByName(games), games);
+    assert.deepEqual(games.map((g) => g.name), ['Alma', 'éjjel', 'game 2', 'Game 10']);
 });

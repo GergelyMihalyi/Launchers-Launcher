@@ -62,8 +62,8 @@ test('every lib/**/*.js module is documented in docs/dev', () => {
     assert.deepEqual(undocumented, [], `undocumented module(s): ${undocumented.join(', ')}`);
 });
 
-// The name of the retired planning-log folder must not appear anywhere in the source / docs.
-test('no reference to the discontinued plan-log folder', () => {
+// The private-only notes folder must not be named anywhere in the published source / docs.
+test('no reference to the private notes folder outside the private-only files', () => {
     const gone = 'dev' + 'docs';
     const skip = new Set(['node_modules', '.git', gone]);
     // Files that exist only in the private repository (see .public-exclude) and name the folder on purpose.

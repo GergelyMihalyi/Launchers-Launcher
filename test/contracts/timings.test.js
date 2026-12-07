@@ -84,9 +84,12 @@ test('every constant is used by some module (no dead entry)', () => {
         const re = new RegExp(`\\b${name}\\b`);
         assert.ok(mainSources.some(({ src }) => re.test(src)), `${name}: not used anywhere`);
     }
-    const controller = mainSources.find((s) => s.rel === 'lib/launch/launch-controller.js').src;
+    // The state machine = the controller + the parts it hands its merged `T` to.
+    const machineFiles = ['launch-controller', 'launch-window', 'launch-session', 'external-process-watch'].map((f) => `lib/launch/${f}.js`);
+    const machine = mainSources.filter((s) => machineFiles.includes(s.rel)).map((s) => s.src).join('\n');
+    assert.equal(mainSources.filter((s) => machineFiles.includes(s.rel)).length, machineFiles.length, 'a state machine file is missing');
     for (const f of Object.keys(LAUNCH_TIMINGS)) {
-        assert.ok(controller.includes(`T.${f}`), `LAUNCH_TIMINGS.${f}: launch-controller does not use it`);
+        assert.ok(machine.includes(`T.${f}`), `LAUNCH_TIMINGS.${f}: the launch state machine does not use it`);
     }
 });
 
@@ -100,7 +103,7 @@ test('the old export names of the modules give the values of lib/timings.js', ()
         assert.equal(flatpak[k], timings[k], k);
     }
     assert.equal(require('../../lib/net.js').DEFAULT_TIMEOUT_MS, timings.DOWNLOAD_TIMEOUT_MS);
-    assert.equal(require('../../lib/ipc/output-ipc.js').MONITOR_CONFIRM_MS, timings.MONITOR_CONFIRM_MS);
+    assert.equal(require('../../lib/output/monitor-switch.js').MONITOR_CONFIRM_MS, timings.MONITOR_CONFIRM_MS);
     assert.equal(require('../../lib/launch/launch-controller.js').DEFAULT_TIMINGS, LAUNCH_TIMINGS);
 });
 
@@ -128,7 +131,9 @@ test('the renderer launch watchdog is longer than the main-side launch timers', 
     const { spawnWatchdogMs, hideFallbackMs, quickExitMs, bringToFrontMs } = LAUNCH_TIMINGS;
     // On the longest branch main reports back (app-error / app-closed) or hides the window
     // within this time — the renderer watchdog must not fire earlier (a false "launch failed" toast).
-    const mainWorstMs = Math.max(spawnWatchdogMs, hideFallbackMs, quickExitMs) + bringToFrontMs;
+    // Before the spawn a path-based emulator game may wait for the game-file check (a sleeping NAS) and its first starting config.
+    const preSpawnMs = timings.ROM_CHECK_TIMEOUT_MS + timings.EMU_SEED_TIMEOUT_MS;
+    const mainWorstMs = preSpawnMs + Math.max(spawnWatchdogMs, hideFallbackMs, quickExitMs) + bringToFrontMs;
     assert.ok(RENDERER.LAUNCH_WATCHDOG_MS > mainWorstMs,
         `LAUNCH_WATCHDOG_MS (${RENDERER.LAUNCH_WATCHDOG_MS}) <= ${mainWorstMs}`);
     // One kscreen-doctor call must fit within the monitor-switch UI lock.

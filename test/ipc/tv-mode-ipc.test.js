@@ -9,8 +9,8 @@ const assert = require('node:assert/strict');
 const { createTvModeHandlers } = require('../../lib/ipc/tv-mode-ipc.js');
 
 function makeHandlers(over = {}) {
-    const calls = { sent: [], log: [], quit: 0, cleanup: 0, standby: [], userControl: [], sidecar: [] };
-    let tvModePrefs = { closeFlatpak: ['org.old.App'], closeNative: [], preCommands: [] };
+    const calls = { sent: [], log: [], quit: 0, cleanup: 0, standby: [], sidecar: [] };
+    let tvModePrefs = over.initial || { closeFlatpak: ['org.old.App'], closeNative: [], preCommands: [] };
     const deps = {
         tvMode: {
             exitTvModeCleanup: over.exitTvModeCleanup || (async () => { calls.cleanup += 1; }),
@@ -18,10 +18,10 @@ function makeHandlers(over = {}) {
         cec: {
             cecAvailable: async () => over.cec !== false,
             standbyTv: over.standbyTv || (async (target) => { calls.standby.push(target); }),
-            cecUserControl: async (cmd, target) => { calls.userControl.push({ cmd, target }); },
         },
         displays: { readDisplayConfig: () => ({ monitor: 'DP-3', sink: null, ...(over.displayCfg || {}) }) },
-        flatpak: { listRunningFlatpakApps: async () => [{ appId: 'org.running.App', name: 'Running' }] },
+        flatpak: { listRunningFlatpakApps: async () => ['org.running.App'] },
+        runningProcessNames: over.runningProcessNames || (async (names) => names.filter((n) => n === 'firefox')),
         prefs: {
             getTvMode: () => ({ ...tvModePrefs }),
             setTvMode: over.setTvMode || ((patch) => { tvModePrefs = { ...tvModePrefs, ...patch }; return { ...tvModePrefs }; }),
@@ -68,35 +68,28 @@ test('exitTvMode — quits even if the cleanup OR the standby fails (the launche
     assert.match(b.calls.log.join(), /cec-ctl error/);
 });
 
-test('tvVolume / tvMute — CEC user-control to the cecTarget; no-op without CEC', async () => {
-    const { h, calls } = makeHandlers({ displayCfg: { cecTarget: 5 } });
-    await h.tvVolume('up');
-    await h.tvVolume('down');
-    await h.tvVolume('anything else'); // not 'up' -> down
-    await h.tvMute();
-    assert.deepEqual(calls.userControl, [
-        { cmd: 'volume-up', target: 5 },
-        { cmd: 'volume-down', target: 5 },
-        { cmd: 'volume-down', target: 5 },
-        { cmd: 'mute', target: 5 },
-    ]);
-
-    const noCec = makeHandlers({ cec: false });
-    await noCec.h.tvVolume('up');
-    await noCec.h.tvMute();
-    assert.deepEqual(noCec.calls.userControl, []);
+test('getTvCapabilities — cec from cecAvailable()', async () => {
+    assert.deepEqual(await makeHandlers().h.getTvCapabilities(), { cec: true });
+    assert.deepEqual(await makeHandlers({ cec: false }).h.getTvCapabilities(), { cec: false });
 });
 
-test('getTvCapabilities — cec from cecAvailable(), ddc is always false for now', async () => {
-    assert.deepEqual(await makeHandlers().h.getTvCapabilities(), { cec: true, ddc: false });
-    assert.deepEqual(await makeHandlers({ cec: false }).h.getTvCapabilities(), { cec: false, ddc: false });
-});
-
-test('listTvModeApps — the running flatpak apps + the ALREADY selected (even non-running) entries', async () => {
-    assert.deepEqual(await makeHandlers().h.listTvModeApps(), {
-        running: [{ appId: 'org.running.App', name: 'Running' }],
-        selected: ['org.old.App'],
+test('listTvModeApps — the running flatpak apps + the ALREADY selected (even non-running) entries; native names + running; commands', async () => {
+    const { h, calls } = makeHandlers();
+    assert.deepEqual(await h.listTvModeApps(), {
+        running: ['org.running.App'], selected: ['org.old.App'], closeNative: [], nativeRunning: [], preCommands: [],
     });
+    h.setTvMode({ closeNative: ['firefox', 'soffice.bin'] });
+    assert.equal(calls.sent.at(-1).payload.ok, true);
+    const res = await h.listTvModeApps();
+    assert.deepEqual(res.closeNative, ['firefox', 'soffice.bin']);
+    assert.deepEqual(res.nativeRunning, ['firefox']);
+});
+
+test('listTvModeApps — a failing process query only loses the RUNNING badges', async () => {
+    const { h } = makeHandlers({ runningProcessNames: async () => { throw new Error('ps'); } });
+    h.setTvMode({ closeNative: ['firefox'] });
+    const res = await h.listTvModeApps();
+    assert.deepEqual([res.closeNative, res.nativeRunning], [['firefox'], []]);
 });
 
 test('setTvMode — the non-app-ID items of closeFlatpak are dropped', () => {
@@ -105,14 +98,37 @@ test('setTvMode — the non-app-ID items of closeFlatpak are dropped', () => {
     assert.deepEqual(calls.sidecar[0].closeFlatpak, ['org.ok.App']);
 });
 
-test('setTvMode — takes over only the closeFlatpak array, writes a sidecar, tv-mode-changed ok:true', () => {
+test('setTvMode — closeFlatpak + closeNative from the UI, writes a sidecar, tv-mode-changed ok:true', () => {
     const { h, calls } = makeHandlers();
     h.setTvMode({ closeFlatpak: ['org.new.App'], closeNative: ['firefox'] });
     assert.deepEqual(calls.sidecar[0].closeFlatpak, ['org.new.App']);
-    assert.deepEqual(calls.sidecar[0].closeNative, [], 'closeNative cannot be written from the UI (manual config.json)');
+    assert.deepEqual(calls.sidecar[0].closeNative, ['firefox']);
     assert.equal(calls.sent[0].ch, 'tv-mode-changed');
     assert.equal(calls.sent[0].payload.ok, true);
+    assert.deepEqual(calls.sent[0].payload.rejected, []);
     assert.deepEqual(calls.sent[0].payload.closeFlatpak, ['org.new.App']);
+});
+
+test('setTvMode — closeNative: cut to 15 chars, deduped; patterns / protected names rejected and reported (+ logged)', () => {
+    const { h, calls } = makeHandlers();
+    h.setTvMode({ closeNative: ['akonadi_birthdays', 'akonadi_birthda', '.*', 'plasmashell', 7] });
+    assert.deepEqual(calls.sidecar[0].closeNative, ['akonadi_birthda']);
+    assert.deepEqual(calls.sent[0].payload.rejected, [
+        { name: '.*', reason: 'invalid' }, { name: 'plasmashell', reason: 'protected' }, { name: '7', reason: 'invalid' },
+    ]);
+    assert.match(calls.log.join(), /rejected: \.\* \(invalid\), plasmashell \(protected\)/);
+});
+
+test('setTvMode — preCommands: the UI may only REMOVE (a new command in the payload is never added)', () => {
+    const { h, calls } = makeHandlers({ initial: { closeFlatpak: [], closeNative: [], preCommands: ['ssh nas sleep', 'x down'] } });
+    h.setTvMode({ preCommands: ['x down', 'rm -rf ~', 5] });
+    assert.deepEqual(calls.sidecar[0].preCommands, ['x down'], 'the removed one is gone, the new one never added');
+    h.setTvMode({ preCommands: [] });
+    assert.deepEqual(calls.sidecar[1].preCommands, []);
+    // Without a `preCommands` field the list stays as it is.
+    const other = makeHandlers({ initial: { closeFlatpak: [], closeNative: [], preCommands: ['keep me'] } });
+    other.h.setTvMode({ closeNative: ['firefox'] });
+    assert.deepEqual(other.calls.sidecar[0].preCommands, ['keep me']);
 });
 
 test('setTvMode — non-array closeFlatpak / bad payload: empty patch, does not throw', () => {
@@ -128,7 +144,7 @@ test('setTvMode — save error: ok:false with the current (saved) state, no side
     assert.equal(calls.sidecar.length, 0);
     assert.deepEqual(calls.sent, [{
         ch: 'tv-mode-changed',
-        payload: { closeFlatpak: ['org.old.App'], closeNative: [], preCommands: [], ok: false },
+        payload: { closeFlatpak: ['org.old.App'], closeNative: [], preCommands: [], ok: false, rejected: [] },
     }]);
     assert.match(calls.log.join(), /TV mode save error: EACCES/);
 });

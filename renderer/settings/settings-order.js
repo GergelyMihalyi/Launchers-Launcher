@@ -1,6 +1,14 @@
-// Settings → Launcher order subview: a "drag and drop" pattern. `orderGrabbedIndex` != null: the item is "picked up", ▲▼ then moves it in the
-// array instead of the focus. The order is written when stepping back to the menu (commitOrder), not on every move. Load order: after
-// settings.js.
+// Settings → Launcher order subview: a "drag and drop" pattern. `orderGrabbedIndex` != null: the item is "picked up", ▲▼ then moves it in
+// the array instead of the focus. The order is written when stepping back to the menu (commitOrder), not on every move.
+
+import { BTN, edge, edgeRepeat, stepIndex } from '../controller/controller-edge.js';
+import { btnIcon } from '../controller/controller-labels.js';
+import { feedback } from '../feedback.js';
+import { tr } from '../i18n/i18n.js';
+import { launchers } from '../state.js';
+import { $, esc } from '../util.js';
+import { scrollSettingsFocusIntoView, subviewHint } from './settings-subview-kit.js';
+import { SETTINGS_VIEWS, backToSettingsMenu } from './settings.js';
 
 let orderList = [];
 let orderFocusIndex = 0;

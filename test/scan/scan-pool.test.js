@@ -124,3 +124,45 @@ test('the Worker cannot be created → immediately in-process', async () => {
     assert.deepEqual(await pool.scan('duckstation', [tmpDir()]), []);
     assert.equal(pool.isInProcess(), true);
 });
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// An idle worker is stopped (its memory would otherwise stay through every game session); this is not a failure.
+test('idle worker → stopped after idleMs, the next scan starts a new one, no failure budget used', async () => {
+    FakeWorker.instances = [];
+    const logs = [];
+    const pool = createScanPool({ WorkerCtor: FakeWorker, idleMs: 10, log: (m) => logs.push(m) });
+    for (let round = 0; round <= MAX_RESPAWNS; round++) {
+        const p = pool.scan('ppsspp', ['/x']);
+        const w = FakeWorker.instances[round];
+        w.emit('message', { id: w.posted[0].id, ok: true, result: [round] });
+        assert.deepEqual(await p, [round]);
+        await wait(30);
+        assert.equal(w.terminated, true, `round ${round}: the idle worker is stopped`);
+        w.emit('exit', 1); // the exit of a deliberately stopped worker is not a failure (no cooldown below)
+    }
+    assert.equal(FakeWorker.instances.length, MAX_RESPAWNS + 1);
+    assert.match(logs.join('\n'), /worker idle — stopped/);
+    assert.doesNotMatch(logs.join('\n'), /worker stopped \(/);
+    pool.terminate();
+});
+
+test('idle stop waits for every pending request; a new request in time keeps the worker', async () => {
+    FakeWorker.instances = [];
+    const pool = createScanPool({ WorkerCtor: FakeWorker, idleMs: 20 });
+    const a = pool.scan('ppsspp', ['/a']);
+    const b = pool.scan('ppsspp', ['/b']);
+    const w = FakeWorker.instances[0];
+    w.emit('message', { id: w.posted[0].id, ok: true, result: 'a' });
+    await a;
+    await wait(40);
+    assert.equal(w.terminated, undefined, 'one request still pending → the worker stays');
+    w.emit('message', { id: w.posted[1].id, ok: true, result: 'b' });
+    await b;
+    await wait(5);
+    const c = pool.scan('ppsspp', ['/c']); // before idleMs → the same worker
+    assert.equal(FakeWorker.instances.length, 1);
+    w.emit('message', { id: w.posted[2].id, ok: true, result: 'c' });
+    assert.equal(await c, 'c');
+    pool.terminate();
+});

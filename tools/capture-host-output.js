@@ -4,7 +4,7 @@
 // Captures the REAL output of external commands as test fixtures.
 //
 // Why: the launcher's parsers (`pactl`, `kscreen-doctor`, Mutter `busctl`, `nmcli`, `bluetoothctl`,
-// `flatpak`) can silently break on a distro/DE upgrade (the output format changes, the parser
+// `cec-ctl`, `flatpak`) can silently break on a distro/DE upgrade (the output format changes, the parser
 // returns an empty list). The captured samples go under `test/fixtures/host-output/<probe>/<label>.txt`,
 // and `test/tools/capture-host-output.test.js` runs the parser on EACH of them — so a parser
 // change is checked against every distro output seen so far.
@@ -13,6 +13,7 @@
 //   node tools/capture-host-output.js            → capture (label: <os-id>-<version>-<DE>, e.g. debian-13-gnome)
 //   node tools/capture-host-output.js --dry-run  → only print what the parser found
 //   node tools/capture-host-output.js --label x  → custom label
+//   node tools/capture-host-output.js --only a,b → only these probes (a new probe without re-recording the others)
 // After a distro/DE upgrade: run it, check the warnings, commit the new samples.
 //
 // PRIVACY: the samples go into the repo, so capturing anonymizes — MAC addresses, Wi-Fi SSIDs,
@@ -29,7 +30,11 @@ const FIXTURE_DIR = path.join(ROOT, 'test', 'fixtures', 'host-output');
 const { parseSinks, parseMonitors, parsePairedMacs } = require('../lib/parse.js');
 const { parseMutterState } = require('../lib/output/displays-gnome.js');
 const { parseWifiList } = require('../lib/network/wifi.js');
-const { parseFlatpakInstalledApps, parseFlatpakPermissions } = require('../lib/flatpak.js');
+const { splitAgentOutput, parseAgentSegment } = require('../lib/bluetooth/bt-agent-parse.js');
+const { parsePowerStatus, CEC_OSD_NAME } = require('../lib/output/cec.js');
+const {
+    parseFlatpakInstalledApps, parseFlatpakAppVersions, parseFlatpakPermissions, parseFlatpakSandboxes, parseVulkanLayerBranches,
+} = require('../lib/flatpak.js');
 
 const MUTTER = 'org.gnome.Mutter.DisplayConfig';
 
@@ -79,8 +84,31 @@ const PROBES = [
         },
     },
     {
+        // the start of an interactive session (the pairing agent, lib/bluetooth/bt-pair-session.js): stdin is held open for 2 s (the
+        // agent registers meanwhile), then its EOF quits bluetoothctl — like the session's own end
+        id: 'bluetoothctl-agent', cmd: 'sh', args: ['-c', 'sleep 2 | bluetoothctl'], env: { LC_ALL: 'C' },
+        parse: (s) => splitAgentOutput(s + '\n').segments.map(parseAgentSegment).filter((e) => e && e.type === 'agent'),
+        redact: redactBluetoothctlNames,
+    },
+    {
+        // the TV's answer to the power-state question (the verified CEC power-on — lib/output/startup-outputs.js); only where a
+        // `/dev/cec*` adapter exists — elsewhere `cec-ctl` fails and the probe is skipped. Harmless: it only asks.
+        id: 'cec-power-status', cmd: 'cec-ctl', args: ['-s', '--playback', '-o', CEC_OSD_NAME, '-t0', '--give-device-power-status'],
+        parse: (s) => { const st = parsePowerStatus(s); return st ? [st] : []; },
+    },
+    {
         id: 'flatpak-list', cmd: 'flatpak', args: ['list', '--app', '--columns=application,name'],
         parse: parseFlatpakInstalledApps,
+    },
+    {
+        // installation + version of the apps (the background launcher update — lib/update/app-updates.js)
+        id: 'flatpak-list-versions', cmd: 'flatpak', args: ['list', '--app', '--columns=application,installation,version'],
+        parse: parseFlatpakAppVersions,
+    },
+    {
+        // the running sandbox instances (force close of a launched flatpak app — lib/launch/force-close.js); empty if no app runs
+        id: 'flatpak-ps', cmd: 'flatpak', args: ['ps', '--columns=application,pid,child-pid'],
+        parse: parseFlatpakSandboxes,
     },
     {
         // the actual permissions of an installed app (preferably an emulator) — lib/launchers/rom-access.js
@@ -91,6 +119,21 @@ const PROBES = [
         },
         parse: (s) => parseFlatpakPermissions(s).sections,
         redact: (s) => s.replace(/\/(home|run\/media|media)\/[^/;\s]+/g, '/$1/USER'),
+    },
+    {
+        // the metadata of an emulator's RUNTIME: the VulkanLayer extension branch (lib/flatpak.js `createVulkanLayerExtension`)
+        id: 'flatpak-runtime-metadata', cmd: 'flatpak', args: ['info', '--show-metadata'], env: { LC_ALL: 'C' },
+        resolveArgs: () => {
+            const app = pickFlatpakApp();
+            if (!app) return null;
+            try {
+                const runtime = execFileSync('flatpak', ['info', '--show-runtime', app], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+                return runtime ? ['info', '--show-metadata', runtime] : null;
+            } catch (err) {
+                return null;
+            }
+        },
+        parse: parseVulkanLayerBranches,
     },
 ];
 
@@ -118,6 +161,14 @@ function redactMacs(text) {
         const out = `02:00:00:00:00:${n}`;
         return mac === mac.toLowerCase() ? out.toLowerCase() : out.toUpperCase();
     });
+}
+
+/** An interactive bluetoothctl's device names: the prompt (`[<default device>]> `) and the `Device <mac> <name>` lines. */
+function redactBluetoothctlNames(text) {
+    let n = 0;
+    return text
+        .replace(/\[(?!bluetoothctl\])[^[\]\r\n]*\]> /g, '[Device]> ')
+        .replace(/(Device (?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2} )[^\r\n]*/g, (_, head) => `${head}Device-${++n}`);
 }
 
 /** `nmcli -t` lines: the 2nd field (SSID, with `\:` escapes) → `Net-N` (same SSID → same alias). */
@@ -150,10 +201,11 @@ function osLabel() {
 }
 
 function parseArgs(argv) {
-    const o = { dryRun: false, label: '' };
+    const o = { dryRun: false, label: '', only: /** @type {string[]} */ ([]) };
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === '--dry-run') o.dryRun = true;
         else if (argv[i] === '--label') o.label = argv[++i] || '';
+        else if (argv[i] === '--only') o.only = String(argv[++i] || '').split(',').filter(Boolean);
     }
     return o;
 }
@@ -165,6 +217,7 @@ function main() {
     const de = desktopEnv();
     let suspicious = 0;
     for (const probe of PROBES) {
+        if (o.only.length && !o.only.includes(probe.id)) continue;
         if (probe.desktop && probe.desktop !== de) {
             process.stdout.write(`- ${probe.id}: skipped (only ${probe.desktop})\n`);
             continue;
@@ -201,4 +254,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids, osLabel };
+module.exports = { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids, redactBluetoothctlNames, osLabel };

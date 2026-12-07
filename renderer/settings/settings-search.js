@@ -1,10 +1,20 @@
-// Settings → search: the "🔍 Search" row at the end of the category list (✕) opens a docked, live on-screen keyboard; the matches filter among
-// the menu item titles + their one-line descriptions (`menu.<id>.desc`) + the category name (accent/case-insensitive, every word must match),
-// ✕ on a match = open the subview. The pure core (`settingsSearchMatches`) is testable behind a `module.exports` guard
-// (test/settings/settings-search.test.js). Load order: AFTER settings.js (SETTINGS_MENU/groupLabel/menuLabel).
+// Settings → search: the "🔍 Search" row at the end of the category list (✕) opens a docked, live on-screen keyboard; the matches filter
+// among the menu item titles + their one-line descriptions (`menu.<id>.desc`) + the category name (accent/case-insensitive, every word must
+// match), ✕ on a match = open the subview. The pure core (`settingsSearchMatches`) is tested on its own
+// (test/settings/settings-search.test.js).
+
+import { navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
+import { btnIcon } from '../controller/controller-labels.js';
+import { feedback } from '../feedback.js';
+import { currentTag, tr } from '../i18n/i18n.js';
+import { keyboardPanel, openKeyboard } from '../keyboard.js';
+import { $, emptyState, esc, rawHtml, safeHtml } from '../util.js';
+import { SETTINGS_GROUPS, SETTINGS_MENU } from './settings-menu.js';
+import { scrollSettingsFocusIntoView } from './settings-subview-kit.js';
+import { enterSettingsItem, groupItems, groupLabel, menuLabel, renderCategoryItems, renderCategoryList, setSettingsGroupIndex, setSettingsItemsButtonStates, setSettingsMenuFocusIndex, setSettingsView, setSettingsZone, settingsGroupIndex, settingsPanel, settingsQuick, settingsZone } from './settings.js';
 
 /** Lowercase, accents stripped, non-letter/digit → space (the counterpart of the Games search normalizer). */
-function settingsSearchNormalize(s) {
+export function settingsSearchNormalize(s) {
     return String(s == null ? '' : s)
         .normalize('NFD').replace(/[̀-ͯ]/g, '')
         .toLowerCase()
@@ -20,7 +30,7 @@ function settingsSearchNormalize(s) {
  * @param {T[]} items @param {string} query @param {(item: T) => { label: string, desc: string, group: string }} fields
  * @returns {T[]}
  */
-function settingsSearchMatches(items, query, fields) {
+export function settingsSearchMatches(items, query, fields) {
     const tokens = settingsSearchNormalize(query).split(' ').filter(Boolean);
     if (!tokens.length) return [];
     const inLabel = [];
@@ -37,6 +47,8 @@ function settingsSearchMatches(items, query, fields) {
 }
 
 let settingsSearchQuery = '';
+/** @param {typeof settingsSearchQuery} v */
+export function storeSettingsSearchQuery(v) { settingsSearchQuery = v; }
 let settingsSearchFocus = 0;
 let settingsSearchTyping = false;
 let settingsSearchPrevZone = 'categories'; // which zone to step back to (○)
@@ -84,11 +96,11 @@ function setSettingsSearchQuery(text) {
 }
 
 // Select/View: starts the search (from the category or the item list; the keyboard is docked and live).
-function openSettingsSearch() {
+export function openSettingsSearch() {
     if (keyboardPanel.isOpen()) return;
     if (settingsZone === 'categories' || settingsZone === 'items') settingsSearchPrevZone = settingsZone;
-    settingsZone = 'search';
-    settingsView = null;
+    setSettingsZone('search');
+    setSettingsView(null);
     settingsSearchTyping = true;
     // The opening Select / ✕ may still be held — the search zone's edge state is set to it, and the keyboard syncs it on close too.
     settingsSearchButtonStates = { search: true, cross: true };
@@ -110,7 +122,7 @@ function openSettingsSearch() {
     });
 }
 
-function setSettingsSearchDock(on) {
+export function setSettingsSearchDock(on) {
     const ov = $('settingsOverlay');
     if (!ov) return;
     ov.classList.toggle('kb-docked', !!on);
@@ -122,9 +134,9 @@ function closeSettingsSearch(gp) {
     setSettingsSearchDock(false);
     settingsSearchQuery = '';
     settingsSearchFocus = 0;
-    settingsZone = settingsSearchPrevZone;
+    setSettingsZone(settingsSearchPrevZone);
     if (gp) syncEdge(settingsPanel.states, gp, ['cancel', 'cross']);
-    if (settingsZone === 'items') settingsItemsButtonStates = { cross: true };
+    if (settingsZone === 'items') setSettingsItemsButtonStates({ cross: true });
     renderCategoryList();
     renderCategoryItems();
 }
@@ -135,14 +147,23 @@ function openSettingsSearchResult() {
     if (!m) return;
     settingsSearchQuery = '';
     setSettingsSearchDock(false);
-    settingsGroupIndex = Math.max(0, SETTINGS_GROUPS.findIndex((g) => g.id === m.group));
-    settingsMenuFocusIndex = Math.max(0, groupItems(settingsGroupIndex).findIndex((x) => x.id === m.id));
+    setSettingsGroupIndex(Math.max(0, SETTINGS_GROUPS.findIndex((g) => g.id === m.group)));
+    setSettingsMenuFocusIndex(Math.max(0, groupItems(settingsGroupIndex).findIndex((x) => x.id === m.id)));
+    // A yes/no setting has no subview to open: land on its row in the item list (focused), where ✕ flips the switch.
+    if (settingsQuick(m).toggle) {
+        setSettingsZone('items');
+        setSettingsView(null);
+        setSettingsItemsButtonStates({ cross: true }); // the ✕ that chose the hit is still held
+        renderCategoryList();
+        renderCategoryItems();
+        return;
+    }
     renderCategoryList();
     renderCategoryItems();
     enterSettingsItem();
 }
 
-function handleSettingsSearchInput(gp) {
+export function handleSettingsSearchInput(gp) {
     const results = settingsSearchResults();
     navList(gp, settingsSearchButtonStates, {
         count: results.length,
@@ -153,7 +174,3 @@ function handleSettingsSearchInput(gp) {
 }
 
 let settingsSearchButtonStates = {};
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { settingsSearchNormalize, settingsSearchMatches });
-}

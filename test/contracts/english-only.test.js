@@ -24,11 +24,11 @@ const TEXT_EXT = /\.(js|json|md|html|css|sh|service|desktop|svg|yml|yaml|d\.ts)$
 // Deliberately Hungarian files → why.
 const ALLOWED = {
     'renderer/i18n/i18n-hu.js': 'the program\'s Hungarian UI table',
-    'lib/log-lines.js': 'older log lines are still classified by their Hungarian keywords',
+    'lib/log/log-lines.js': 'older log lines are still classified by their Hungarian keywords',
     'lib/flatpak.js': 'recognises the error line of a Hungarian-locale flatpak',
     'lib/exec.js': 'a comment quoting the Hungarian field names of pactl',
     'renderer/games-panel/games-panel-search.js': 'a comment about ő/ű matching',
-    'test/log-lines.test.js': 'legacy Hungarian log lines must keep their levels',
+    'test/log/log-lines.test.js': 'legacy Hungarian log lines must keep their levels',
     'test/flatpak.test.js': 'Hungarian-locale flatpak output sample',
     'test/launch/window-to-output.test.js': 'Hungarian-locale kscreen output sample',
     'test/host-deps/format-drift.test.js': 'Hungarian-locale pactl output sample',
@@ -44,6 +44,7 @@ const WORDS = [
     'nincs', 'nincsen', 'hiba', 'hibás', 'ismeretlen', 'sikertelen', 'érvénytelen', 'hiányzó', 'fájl', 'mappa', 'kimenet', 'mentés',
     'szöveg', 'kérés', 'ablak', 'gomb', 'kártya', 'játék', 'telepít', 'indítás', 'beállítás', 'csak', 'vagy', 'mert', 'hogy', 'után',
     'előtt', 'között', 'szerint', 'nélkül', 'helyett', 'újra', 'próba', 'törölve', 'mentve', 'felvéve', 'visszaállít',
+    'tiltott', 'parancs', 'elindult', 'feloldva', 'unitok', 'kontroller',
 ];
 const WORD_RE = new RegExp(`(?<![\\p{L}])(${WORDS.join('|')})(?![\\p{L}])`, 'iu');
 const LETTER_RE = /[őűŐŰ]/;

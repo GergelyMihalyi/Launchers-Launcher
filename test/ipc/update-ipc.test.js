@@ -1,6 +1,6 @@
 'use strict';
 
-// lib/ipc/update-ipc.js — update / config restore / "What's new".
+// lib/ipc/update-ipc.js — update / launcher updates / config restore / "What's new".
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,6 +21,7 @@ function setup(configOver = {}) {
         sendToRenderer: (ch, p) => sent.push([ch, p]),
         safeList: async (label, fn) => ({ ok: true, items: await fn() }),
         relaunch: (reason) => relaunched.push(reason),
+        getLaunchers: () => [], isBusy: () => true, prefs: { getAppAutoUpdate: () => true }, isLauncherRunning: async () => false,
         config: {
             get: (k, d) => (k in store ? store[k] : d), set: (k, v) => { store[k] = v; },
             listBackups: () => [{ name: 'config-2026-09-26.json' }],
@@ -61,7 +62,7 @@ test('get-changelog — missing CHANGELOG.md → empty section, does not throw',
     assert.deepEqual(res, { pending: false, heading: '', lines: [] });
 });
 
-// --- Settings transfer (lib/config-transfer.js) ---
+// --- Settings transfer (lib/config/config-transfer.js) ---
 
 test('export-settings → list-settings-exports → import-settings — the portable keys go through, relaunch', async () => {
     const { withTempHome } = require('../helpers/fs.js');
@@ -100,4 +101,14 @@ test('import-settings — path traversal / unknown file / invalid content → se
         assert.equal(relaunched.length, 0);
         assert.equal(sent.filter(([ch]) => ch === 'settings-import-failed').length, 4);
     });
+});
+
+test('get-app-updates — the background updater status; run-app-updates is refused while a game runs (isBusy)', async () => {
+    const { ipcMain, sent, store } = setup();
+    store.appUpdates = { lastRunAt: 5, items: [{ id: 'x', status: 'updated' }] };
+    const st = await ipcMain.invoke('get-app-updates');
+    assert.deepEqual(st, { enabled: true, running: false, cancelled: false, lastRunAt: 5, items: [{ id: 'x', status: 'updated' }] });
+    ipcMain.send('run-app-updates');
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(sent.filter(([ch]) => ch === 'app-updates-changed'), []);
 });

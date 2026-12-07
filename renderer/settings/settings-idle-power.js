@@ -1,6 +1,9 @@
-// Settings → System → "Automatic sleep" + Controllers → "Disconnect controller when idle". Measuring and executing happen in
-// renderer/home/idle-power.js; here only the two `createPrefSelectSubview` pickers (settings-toggle.js). Load order: AFTER settings-toggle.js
-// + renderer/home/idle-power.js, BEFORE ipc.js.
+// Settings → Power and network → "Automatic sleep" + Controllers → "Disconnect controller when idle". Measuring and executing happen in
+// renderer/home/idle-power.js; here only the two `createPrefSelectSubview` pickers (settings-toggle.js).
+
+import { setAutoSuspendMinutes, setIdleDisconnectMinutes } from '../home/idle-power.js';
+import { createPrefSelectSubview } from './settings-toggle.js';
+import { SETTINGS_VIEWS } from './settings.js';
 
 SETTINGS_VIEWS['auto-suspend'] = createPrefSelectSubview({
     id: 'auto-suspend',
@@ -12,8 +15,7 @@ SETTINGS_VIEWS['auto-suspend'] = createPrefSelectSubview({
         { id: 120, labelKey: 'sv.min120' },
     ],
     defaultValue: 0,
-    get: () => window.launcher.getAutoSuspend(),
-    set: (v) => window.launcher.setAutoSuspend(v),
+    pref: 'autoSuspend',
     apply: (v) => setAutoSuspendMinutes(v),
 });
 
@@ -27,7 +29,6 @@ SETTINGS_VIEWS['idle-disconnect'] = createPrefSelectSubview({
         { id: 30, labelKey: 'sv.idle30' },
     ],
     defaultValue: 0,
-    get: () => window.launcher.getIdleDisconnect(),
-    set: (v) => window.launcher.setIdleDisconnect(v),
+    pref: 'idleDisconnect',
     apply: (v) => setIdleDisconnectMinutes(v),
 });

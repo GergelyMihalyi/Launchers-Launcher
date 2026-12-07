@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Full gate: `npm test` + shellcheck (the latter from the npx cache — not a devDependency,
-# so the kiosk's `npm install` does not pull it in; skipped without network).
+# Full gate: `npm test` (its `shell` test runs a locally installed shellcheck) + the pinned
+# npx shellcheck only where none is installed — not a devDependency, so the kiosk's
+# `npm install` does not pull it in; skipped without npx.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # shellcheck source=.githooks/lib.sh
@@ -12,6 +13,6 @@ if ! run_tests "test/**/*.test.js" > /tmp/launchers-launcher-pre-push.$$ 2>&1; t
     exit 1
 fi
 rm -f /tmp/launchers-launcher-pre-push.$$
-if command -v npx >/dev/null 2>&1; then
+if ! command -v shellcheck >/dev/null 2>&1 && command -v npx >/dev/null 2>&1; then
     npm run --silent lint:shell || { echo "[pre-push] shellcheck error" >&2; exit 1; }
 fi

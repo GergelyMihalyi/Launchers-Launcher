@@ -1,8 +1,8 @@
 # Cemu (Wii U)
 
-`lib/launchers/cemu-library.js`; flatpak `info.cemu.Cemu`. Recent: **launch-time recorded**
-(`recentGames.cemu`; Cemu has no timestamped bookkeeping — `<RecentLaunchFiles>` is just a path list). Covers:
-**local conversion, no network**.
+`lib/launchers/cemu-library.js` + `cemu-playstats.js`; flatpak `info.cemu.Cemu`. Recent: **launch-time recorded**
+(`recentGames.cemu`) **+ Cemu's own `PlayStats.dat` merged in** (`nativeRecent`, [below](#own-playtime-bookkeeping);
+`<RecentLaunchFiles>` of `settings.xml` is just a path list). Covers: **local conversion, no network**.
 
 - **Own scan, not Cemu's cache:** Cemu's `title_list_cache.xml` (the GameList UI cache) was verified **stale** (a
   title started directly with `-g`/`-t` was missing), so the module scans two sources itself:
@@ -28,3 +28,19 @@
   is GBs of game content and is **not** backed up).
 - Tests: `buildFakeTga` synthetic fixture, the PNG output inflated back to exact pixels, temp
   `settings.xml`/`meta.xml`/mlc01 trees.
+
+## Own playtime bookkeeping
+
+`lib/launchers/cemu-playstats.js` (2026-12-05, verified on the machine, Cemu 2.6). The source is **not** `settings.xml` — its `<GameCache>` is the pre-2.0 legacy (empty on the machine) — but the
+emulated Wii U "Play Data Management" file `<mlc>/usr/save/system/pdm/80000001/PlayStats.dat` (the source of Cemu's own
+game list "Game time" / "Last played", `src/Cafe/IOSU/PDM/iosu_pdm.cpp`): big-endian u32 `numEntries` + 256 × 20-byte
+entries (u32 title id high, u32 low, u32 **total minutes**, u16 launches, u16 first / u16 **most recent day index** = days
+since 2000-01-01 by the UTC clock, u16 padding), 5124 bytes. **⚠️ The header count is not trusted:** on the machine it was
+0 with a real entry in slot 0 (Cemu's own header write did not land, so Cemu itself showed nothing) — `parsePlayStats`
+reads every non-empty slot (a slot past the count is never stale: the count only grows). **Day resolution:** the start of
+that UTC day (never later than the real play, so our own launch time — the floor — wins over it), except the file's
+latest day, which gets the file's write time (Cemu rewrites the entry while a game runs = the end of the last session;
+the machine: 07:40 UTC vs. our launch at 07:39:57). Minutes are whole — a short session stays 0 and the details then
+show the launcher's own measurement. → the details' `nativePlay` + `recentFromGames(rows, stats)`, merged with the
+launch-time `recentGames.cemu` like [Ryujinx's](ryujinx.md#own-playtime-bookkeeping). The legacy `<GameCache>` values
+(Cemu adds them to the PDM ones) are not read.

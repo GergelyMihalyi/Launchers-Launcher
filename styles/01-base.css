@@ -1,6 +1,6 @@
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap');
-/* styles/01-base.css — Base: design tokens (:root), motion/contrast/UI-scale modes, the dynamic root font size, html/body, scanline,
-   background layers. The styles/NN-*.css files load in NUMERIC ORDER in index.html (test/contracts/css-links.test.js). */
+/* styles/01-base.css — Base: the local fonts, design tokens (:root — the default "mint" colour scheme; the others:
+   styles/sidebar/06-sidebar-color-schemes.css), motion/contrast/UI-scale modes, the dynamic root font size, html/body, the scrollbars.
+   The styles/NN-*.css files load in NUMERIC ORDER in index.html (test/contracts/css-links.test.js). */
 
 *,
 *::before,
@@ -10,86 +10,121 @@
     padding: 0;
 }
 
-:root {
-    --bg: #04040a;
-    --surface: #0d0d1a;
-    --accent: #00e5ff;
-    --accent2: #ff3d6e;
-    --text: #c8d8e8;
-    --dim: #4a5568;
-
-    /* Font families - themes ONLY set these 2 tokens, not font-family per selector. (.btn-icon deliberately hardcodes Orbitron - because of
-           the flex-center glyph alignment, see there.) */
-    --font-body: 'Share Tech Mono', monospace;
-    --font-display: 'Orbitron', sans-serif;
-
-    /* Focus glow as a FULL box-shadow / text-shadow value (not a color). Flat theme: e.g. 0 0 0 2px var(--accent). --focus-glow-color is
-           the glow's COLOR (default: --accent) — the carousel puts a per-launcher --card-accent on the focused card, which the .card rule routes
-           here. The flat themes (win31/oled) do not build --focus-shadow from this color, so the per-launcher glow is skipped for them
-           automatically. */
-    --focus-glow-color: var(--accent);
-    --focus-shadow: 0 0 20px color-mix(in srgb, var(--focus-glow-color) 40%, transparent), 0 0 60px color-mix(in srgb, var(--focus-glow-color) 15%, transparent);
-    --focus-shadow-danger: 0 0 20px rgba(255, 61, 110, 0.5);
-
-    /* Structural switches - a theme switches with these, not with selector overrides. */
-    --scanline-opacity: 0.08;
-    /* CRT scanline strength; 0 = invisible (no display:none needed) */
-    --ambient:
-        radial-gradient(ellipse 60% 40% at 50% 50%, rgba(0, 40, 80, 0.6) 0%, transparent 70%),
-        radial-gradient(ellipse 30% 50% at 20% 80%, rgba(0, 229, 255, 0.06) 0%, transparent 60%),
-        radial-gradient(ellipse 30% 50% at 80% 20%, rgba(255, 61, 110, 0.04) 0%, transparent 60%);
-    --card-radius: 4px;
-    --card-border: 1px solid rgba(0, 229, 255, 0.1);
-    --corner-decor: block;
-    /* .card corner decoration (::before/::after); none = off */
-    --card-bg-opacity: 0.16;
-    /* blurred launcher icon as the card background;
-           0 = off (flat/monochrome themes) */
-
-    /* color of the "● RUNNING" badge on the card of an already running launcher - themes override it */
-    --running: #2fe57e;
+/* The two fonts are LOCAL (assets/fonts/, variable woff2, latin + latin-ext — the Hungarian double-acute letters are in latin-ext; SIL OFL,
+   the licences next to them), so the kiosk looks right offline too. Used through the --font-body / --font-display tokens. */
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url('../assets/fonts/inter-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
-/* "Decorative animations off" (manifest `motion: "off"` OR Settings → Accessibility → Animations = OFF; applyMotionPref() sets
-   <html data-motion="off">). */
+@font-face {
+    font-family: 'Inter';
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url('../assets/fonts/inter-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: 'Space Grotesk';
+    font-style: normal;
+    font-weight: 500 700;
+    font-display: swap;
+    src: url('../assets/fonts/space-grotesk-latin-ext.woff2') format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'Space Grotesk';
+    font-style: normal;
+    font-weight: 500 700;
+    font-display: swap;
+    src: url('../assets/fonts/space-grotesk-latin.woff2') format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+    --bg: #0b0d12;
+    --surface: #141822;
+    --accent: #5ee0b8;
+    --accent2: #ff6b6b;
+    --text: #f2f4f8;
+    --dim: #a3abba;
+    /* The translucent lines / fills (`color-mix(in srgb, var(--ink) N%, transparent)`): white on a dark surface; the shadows' colour; the
+       warning text. The sidebar's colour schemes re-set them (styles/sidebar/06-sidebar-color-schemes.css). */
+    --ink: #ffffff;
+    --shadow: #000000;
+    --warn: #ffb454;
+
+    /* Font families — set by these 2 tokens, not font-family per selector (the local faces above, then the system fallbacks). */
+    --font-body: 'Inter', system-ui, sans-serif;
+    --font-display: 'Space Grotesk', 'Inter', sans-serif;
+
+    /* The controller focus as a FULL box-shadow value: a 5 px ring everywhere (the design's rule) — no glow; --focus-glow-color is the
+       ring's COLOR (default: --accent). */
+    --focus-glow-color: var(--accent);
+    --focus-shadow: 0 0 0 0.3125rem var(--focus-glow-color);
+    --focus-shadow-danger: 0 0 0 0.3125rem var(--accent2);
+
+    --card-radius: 1.25rem;
+    /* The bottom hint row's height — the non-modal bubbles (.no-pad-hint, .tip-bubble) sit above it. */
+    --hint-row-h: 60px;
+
+    /* color of the "● RUNNING" badge of an already running launcher */
+    --running: #5ee0b8;
+
+    /* The sidebar surface: secondary / tertiary text, text on an accent fill, the rail, lines, cards, raised surfaces. */
+    --sb-text-2: #c9cfdb;
+    --sb-text-3: #dde2ea;
+    --sb-on-accent: #08211a;
+    --sb-rail: rgba(8, 10, 14, 0.72);
+    --sb-line: color-mix(in srgb, var(--ink) 8%, transparent);
+    --sb-card: color-mix(in srgb, var(--ink) 5%, transparent);
+    --sb-rail-open: #10131a;
+    --sb-raised: #1a1e27;
+    --sb-card-focus: #141a24;
+
+    /* The ambient glow behind each section (02-sidebar-layout.css .sb-glow) — the games one also tints the docked Settings. */
+    --sb-glow-games: #1b4a44;
+    --sb-glow-favorites: #4a3a1b;
+    --sb-glow-launchers: #1b3a5c;
+    --sb-glow-media: #3d1f4f;
+    --sb-glow-custom: #2a2f4f;
+    --sb-glow-opacity: 0.6;
+}
+
+/* "Decorative animations off" (Settings → Accessibility → Animations = OFF; applyMotionPref() sets <html data-motion="off">). */
 :root[data-motion="off"] * {
     animation: none !important;
     transition: none !important;
 }
 
-/* High contrast mode (Settings → Accessibility → High contrast; applyContrastPref() sets <html data-contrast="high">). Theme-INDEPENDENT:
-   pulls secondary text toward `--text` (works on light AND dark themes, since it is relative), turns off contrast-reducing decorations,
-   strengthens borders + the focus marking. */
+/* High contrast mode (Settings → Accessibility → High contrast; applyContrastPref() sets <html data-contrast="high">): pulls secondary text
+   toward `--text`, strengthens the focus marking. */
 :root[data-contrast="high"] {
     --dim: color-mix(in srgb, var(--text) 68%, var(--dim));
-    --card-bg-opacity: 0;
-    --scanline-opacity: 0;
-    --card-border: 1px solid color-mix(in srgb, var(--text) 45%, transparent);
-}
-
-:root[data-contrast="high"] .card.focused {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
 }
 
 :root[data-contrast="high"] .settings-item.focused,
-:root[data-contrast="high"] .game-cell.focused,
-:root[data-contrast="high"] .recent-game.focused {
+:root[data-contrast="high"] .game-cell.focused {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
-/* Dynamic base font size: EVERY rem-based size (Settings / Games panel, bottom bar, overlays, tips, toast) scales with the screen HEIGHT
-   - twice as big on a 4K TV (2160 CSS px high) as on a 1080p-high display. The same `vh` principle as the cards: the two displays used on
-   the machine are exactly 1080 and 2160 high, so plain `vh` is enough. 1.481vh @1080 = 16px (the browser default, so nothing changes on
-   the existing displays), @2160 = 32px. The carousel's `vh` clamps do NOT double: their middle term is `vh`, rem is only the min/max end. */
-/* Manual UI scale (Settings → Appearance → UI size; `uiScale` config): the `--ui-scale` multiplier only affects the `rem`-based surface
-   (Settings/Games panel, bottom bar, overlays, tips, toast). It does NOT affect the carousel's `vh`-clamped card size. */
+/* The root size follows the design proportionally on EVERY screen: the narrower of height (1080 → 16px) and width (1920 → 16px), with a
+   low floor — EVERY rem-based size (the sidebar, Settings / Games panel, overlays, tips, toast) scales with it, so the design's 1080p px / 16
+   = rem; twice as big on a 4K TV as at 1080p. (A 15px floor made the layout ~30% oversized on a small 1280×800 laptop panel.) */
+/* Manual UI scale (Settings → Appearance → UI size; `uiScale` config): the `--ui-scale` multiplier of the `rem`-based surface. */
 :root { --ui-scale: 1; }
 :root[data-ui-scale="small"] { --ui-scale: 0.88; }
 :root[data-ui-scale="large"] { --ui-scale: 1.15; }
 html {
-    font-size: calc(clamp(15px, 1.481vh, 34px) * var(--ui-scale));
+    font-size: calc(clamp(9px, min(1.481vh, 0.8333vw), 34px) * var(--ui-scale));
 }
 
 html,
@@ -103,68 +138,6 @@ body {
     cursor: none;
 }
 
-/* CRT scanline overlay */
-body::before {
-    content: '';
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    background: repeating-linear-gradient(0deg,
-            transparent,
-            transparent 2px,
-            rgba(0, 0, 0, var(--scanline-opacity)) 2px,
-            rgba(0, 0, 0, var(--scanline-opacity)) 4px);
-    pointer-events: none;
-}
-
-/* Ambient background */
-.bg-glow {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    background: var(--ambient);
-}
-
-/* Custom / built-in background image layer ABOVE .bg-glow (same z-index, the DOM order paints it on top). Hidden by default — `.active`
-   only when the `background` config is not none. */
-#bgCustom {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    display: none;
-    background-position: center center;
-    background-size: cover;
-    background-repeat: no-repeat;
-}
-
-#bgCustom.active {
-    display: block;
-}
-
-/* Mandatory scrim for the readability of the card hints / peek arrows (like over the xp Bliss). Fixed strength — tuned for the dark base
-   themes. */
-#bgCustom.active::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(180deg, rgba(6, 10, 18, 0.45) 0%, rgba(6, 10, 18, 0.62) 100%);
-}
-
-.container {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    height: 100vh;
-    /* Room for the fixed-position .bottom-bar - --bottom-bar-h is measured by renderer/main.js (ResizeObserver on #bottomBar), the 90px is
-           only the fallback before the first paint (before the JS measurement). Without it the bottom edge of the recent-bar/continue-bar would
-           slide under the bar at some monitor heights. */
-    padding-bottom: var(--bottom-bar-h, 90px);
-    gap: 0;
-}
-
 /* Screen readers only (#srAnnounce): takes no visible space. */
 .sr-only {
     position: absolute;
@@ -176,4 +149,27 @@ body::before {
     clip: rect(0 0 0 0);
     white-space: nowrap;
     border: 0;
+}
+
+/* Scrollbars (Games panel list, docked Settings, …): a thin rounded light thumb on a faint track instead of Chromium's grey default. The
+   `::-webkit-scrollbar` form (not `scrollbar-color`) — that gives the rounding + the inset; an element with its own `scrollbar-width`
+   (.sb-view: none) ignores these rules in Chromium, so it stays hidden. */
+::-webkit-scrollbar {
+    width: 0.625rem;
+    height: 0.625rem;
+}
+
+::-webkit-scrollbar-track {
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink) 4%, transparent);
+}
+
+::-webkit-scrollbar-thumb {
+    border: 0.125rem solid transparent;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ink) 22%, transparent) padding-box;
+}
+
+::-webkit-scrollbar-corner {
+    background: transparent;
 }

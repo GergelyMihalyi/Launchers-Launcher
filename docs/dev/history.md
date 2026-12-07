@@ -4,6 +4,18 @@ Only things that could come back as a question, or whose "why not that way" save
 
 ## Removed or replaced
 
+- **The classic carousel layout, the themes and the background images (removed from `main` 2026-12-02, user decision).** The
+  sidebar layout became the only home screen (`index.html`; the old `index-sidebar.html` was renamed). Gone from `main`: the
+  carousel (`renderer/home/carousel*.js`, the quick-launch and Continue bars, the Games card), the 15 themes (`themes/`, the
+  `theme` key, the Theme sub-view, `boot-theme.js` / `boot-cards.js`), the per-theme background images (`assets/backgrounds/`,
+  `data/backgrounds.json`, the `background` key), the `uiLayout` key + the "Interface layout" setting + the wizard's Layout / Theme
+  steps, the `recentGamesUi` key, the Games panel's "Recently played" row (it only showed on the classic layout). **The last state
+  is kept on the `classic-ui` git branch** (frozen, not developed further — a future revival starts from there). The old config
+  keys (`theme`, `background`, `uiLayout`, `recentGamesUi`) are not migrated away: unknown keys stay inert in `config.json`, so
+  checking out the branch still finds the old choices. A future theming of the sidebar would be redesigned, not restored.
+- **One IPC channel triple per preference (replaced 2026-12-02).** Every simple preference used to have its own `get-x` / `set-x` /
+  `x-changed` (≈ 75 channel names, 3 preload methods each). Now ONE triple `get-pref` / `set-pref` / `pref-changed` carries every
+  key of `PREFS` (lib/prefs.js) — [infrastructure.md](infrastructure.md#preferences).
 - **The root udev trigger chain (removed 2026-09-10).** A rule in `/etc/udev/rules.d/99-dualsense-tv-mode.rules` watched BT
   gamepad connects and ran `/usr/local/bin/dualsense-tv-mode.sh` **as root**, which dropped back to the user with
   `sudo -u` / `su -l`; the TV-mode exit was a hard-wired `/usr/local/bin/tv-mode-exit.sh`. Replaced by the root-free
@@ -15,12 +27,20 @@ Only things that could come back as a question, or whose "why not that way" save
   confirmed (the launcher entered TV mode by itself after login). The old files and the `sudo rm` were done on the machine
   and in the repo.
 - **`bin/dualsense-connect.sh`** and the four old root JSON files (`launcher-order.json`, `launchers-custom.json`,
-  `display-config.json`, `theme-config.json`) — the latter are merged once by `config.migrateFromLegacy()` (not deleted; a
-  `_migratedFrom` marker is written; `.gitignore` covers them on the development machine).
+  `display-config.json`, `theme-config.json`) — the latter were merged once by `config.migrateFromLegacy()` (not deleted; a
+  `_migratedFrom` marker was written; `.gitignore` covers them on the development machine). The merge itself was removed
+  2026-12-06: those files only ever existed on the development machine, long migrated.
 - **Built-in launchers (launcher model v2).** Steam/Heroic/RetroArch used to be fixed built-ins; now they are catalog entries
   (`common: true`) and every active launcher lives in `customLaunchers` and is removable. A one-off migration copied the three
   into `customLaunchers` for installs that had finished setup. The old, always-empty `data/launchers.json` was deleted
-  2026-09-24.
+  2026-09-24. The migration's code (`migrateBuiltinLaunchers`, `seedBuiltinCustomLaunchers`, the `disabledBuiltins` /
+  `_launcherModelV2` key types) was removed 2026-12-06 — every install is past it (the public repo starts at 1.1.0); its
+  `MIGRATIONS` row stays as a no-op, because it holds schema number 1.
+- **TV volume / mute over CEC** (`tv-volume` / `tv-mute` IPC, `cecUserControl`; removed 2026-12-06): no UI had called them since the
+  main-menu Square/L2/R2 binding was dropped (2026-09-11). For a rebind: `cec-ctl -s --playback -o PC -t<target>
+  --user-control-pressed ui-cmd=volume-up|volume-down|mute --user-control-released` (`display.cecTarget`; `mute` is a **toggle** on
+  the TV; `--give-audio-status` is unreliable on a plain TV, so only a toast, no numeric bar). The `ddc` field of
+  `get-tv-capabilities` (always false) went with them.
 - **Per-emulator IPC channels** (8 emulators × 3 channels) → the three shared `{ source }` channels (2026-09-26).
 - **TV volume/mute on the main menu (Square + L2/R2, 2026-09-11):** the buttons were freed for other roles; the CEC handlers
   remain unbound.
@@ -38,11 +58,19 @@ Only things that could come back as a question, or whose "why not that way" save
 - **The Heroic/RetroArch-only "recently played" panel strip** → one cross-source strip from `globalRecentGames`.
 - **The old fake 2 s `.loading-bar`** and the grey skeleton rows → the shared launcher-icon loader.
 - **Per-theme `--glow` hack** → the `--focus-shadow` full-value token.
+- **The two-layer stylesheet ("classic base + sidebar override", until 2026-12-06)** → one layer. `styles/sidebar/01-sidebar-base.css`
+  re-set ~80 declarations of the shared `styles/NN-*.css` rules (tokens, root size, clock, panels, chips, the exit bar) that were left
+  from the classic look; its values were merged into those rules and the file removed (its fonts, tokens and scrollbars are in
+  `styles/01-base.css`). Verified by a computed-style snapshot of every element in 44 scenes × the 5 colour schemes (scratch tool, built
+  on `tools/user-guide/`): identical, apart from two dead values of the always hidden `.clock-date`.
 
 ## Deliberately rejected (do not re-add)
 
 - **`pkill -f <pattern>` in TV mode** — it killed the system-wide VS Code (the pattern `vscode` also matched
   `/usr/share/code/...`). `tv-mode-enter.sh` uses only `flatpak kill` by id and `pkill -TERM -x` with the **exact** name.
+- **Adding TV-mode `preCommands` from the Settings UI** (user decision 2026-12-05, when `closeNative` got its UI): it would be the one
+  renderer payload that reaches a shell (`bash -lc`), against every other gate (`checkLauncherPayload`, the launch options);
+  the UI shows and removes them, adding stays a `config.json` edit — [output-tv.md](output-tv.md#closing-programs-on-entry).
 - **Automatic launcher reordering by usage** — a predictable card position is the point on a kiosk; the manual pin (and the
   passive `★ FAVORITE` badge) cover the need.
 - **A separate `systemd/launchers-launcher.service`** (the "B" variant) — dual life-cycle responsibility next to the watcher; the
@@ -71,9 +99,13 @@ Only things that could come back as a question, or whose "why not that way" save
   non-overlapping spawn; left out.
 - **Considered and dropped in the Electron 44 review:** replacing `get-boot-state`'s `sendSync` by `webPreferences.additionalArguments` (~1 ms gain, a second data path to
   maintain); moving `lib/net.js` to Node 24's global `fetch` (the redirect/`maxBytes`/timeout logic must stay and `lib/` is tested on Node ≥ 22.12); `@types/node`
-  ^22 → ^24 (it would admit APIs the supported Node 22.12 lacks — only together with an `engines` bump); a blanket rewrite to modern CSS
+  ^22 → ^24 (it would admit APIs the supported Node 22.12 lacks — only together with an `engines` bump: done 2026-12-06); a blanket rewrite to modern CSS
   (`@starting-style`, `:has()`, container queries) — adopt it when a file is touched anyway; scan workers → Electron `utilityProcess` (Electron-independence of `lib/` matters more).
 - **Persisting the sleep timer** — a self-arming timer is wrong on a kiosk; it is session-only.
+- **Turning Chromium's Wayland colour management off** (`--disable-features=WaylandWpColorManagerV1`, Electron 45 upgrade,
+  2026-12-04): a new stderr line was misread as the cause of a "darker picture"; a KWin screenshot then showed
+  Electron 44 and 45 pixel-identical and the switch itself darker (KWin no longer converts the untagged surface). Reverted the
+  same day — see [platforms.md](platforms.md#wayland-vs-x11-ozone).
 
 ## Decisions whose reason is easy to forget
 
@@ -81,5 +113,16 @@ Only things that could come back as a question, or whose "why not that way" save
 - The scan metadata cache persists only when a worker explicitly enables it, so tests cannot wipe the real cache.
 - `bootstrap.js` is the entry so a parse error in `main.js` is catchable and the self-update rollback can act; the
   single-instance lock lives there too.
-- `main.js` is a pure composition root with a line ceiling (`test/contracts/main-size.test.js`); every channel name lives next
+- `main.js` is a pure composition root with a line ceiling (now an entry of `test/contracts/file-size.test.js`); every channel name lives next
   to its handler in `lib/ipc/<domain>-ipc.js`.
+- The "always on top" setting (`alwaysOnTop`) does **not** call Electron's `BrowserWindow.setAlwaysOnTop()`: Wayland deliberately lets
+  no client force its stacking order, so the API is unreliable there. The setting only switches the foreground guard on or off
+  ([launching.md](launching.md)); its `moveTop` + `focus` + KWin activation is the path proven on the machine.
+- **The melonDS kill-watch was removed (2026-12-04).** melonDS has no controller exit, so PS alone used to force close it: the
+  launcher window was deliberately **not** hidden during a melonDS session (a hidden Electron window's renderer loop stops, so the
+  Gamepad API would never see the press), the renderer caught PS on its own edge state and sent `kill-active-game` (`flatpak kill`,
+  `SIGTERM` for a native melonDS), and the 45 s renderer watchdog had to treat the session as "taken over". It was never extended
+  to other emulators, and once the PS + Select force close (2026-12-02, [launching.md](launching.md#force-close-combo-ps--select))
+  closed any launched program main-side, with the window hidden, it became the only special case of the launch controller —
+  removed with its `killable` descriptor field, its meta fields, the `kill-active-game` / `app-launched` channels and the
+  renderer's `killWatchActive`. melonDS is now closed with PS + Select like every other emulator.

@@ -1,8 +1,13 @@
 // Manually set native launcher — a SHARED flow for the Settings → Launchers subview and the setup wizard's launcher step: folder browser
 // (`createDirBrowser`) → main looks for the program in it (`find-launcher-executables`) → immediately for one match, from a picker list for
 // several → `set-launcher-path`. If nothing in the folder matches by name, it offers every executable of the folder (`guess`).
-//
-// Load order: AFTER settings-dir-browse.js, BEFORE settings-launchers.js and setup-wizard.js.
+
+import { navList, stepIndex } from '../controller/controller-edge.js';
+import { tr } from '../i18n/i18n.js';
+import { showStatus } from '../toast.js';
+import { $, esc, ignoreError } from '../util.js';
+import { createDirBrowser } from './settings-dir-browse.js';
+import { subviewHint } from './settings-subview-kit.js';
 
 /**
  * @param {Object} o
@@ -14,7 +19,7 @@
  * @param {(entry: any, path: string) => void} o.onDone after a successful save (the flow is already closed)
  * @param {(gp: any) => void} o.onClose cancel (○) — the caller redraws + syncs
  */
-function createLauncherPathFlow({ viewId, ui, isActive, scroll, apply, onDone, onClose }) {
+export function createLauncherPathFlow({ viewId, ui, isActive, scroll, apply, onDone, onClose }) {
     /** @type {null | { entry: any, dir: string, items: Array<{ path: string, name: string }>, guess: boolean, focus: number, buttonStates: Object }} */
     let pick = null;
     let entry = null;

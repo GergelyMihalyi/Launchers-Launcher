@@ -22,10 +22,15 @@ test('the logo files exist (SVGs + the 512 px PNG for the window icon)', () => {
     assert.match(read('assets/logo/logo.svg'), /^<svg /);
 });
 
-test('index.html — the splash is the first element of <body>, released by boot-splash.js loaded AFTER #cards, the CSS is linked', () => {
+// (Two tests here used to check a `boot-cards.js` / `#cards` pair of the classic UI — `indexOf` of a missing name is -1, so they passed
+// vacuously — and compared index.html's splash with itself; one entry page since 2026-12-02.)
+test('index.html — the splash is the first element of <body>, the CSS linked, boot-splash.js after #sbMenu (it watches the rail)', () => {
     assert.match(html, /<body>\s*(<!--[\s\S]*?-->\s*)?<div class="boot-splash" id="bootSplash" aria-hidden="true">/);
-    assert.ok(markup.indexOf('renderer/boot/boot-cards.js') < markup.indexOf('renderer/boot/boot-splash.js'));
-    assert.ok(markup.indexOf('id="cards"') < markup.indexOf('renderer/boot/boot-splash.js'), 'it watches #cards → afterwards');
+    assert.ok(markup.includes('href="styles/08-boot-splash.css"'));
+    const rail = markup.indexOf('id="sbMenu"');
+    const script = markup.indexOf('src="renderer/boot/boot-splash.js"');
+    assert.ok(rail > 0 && script > 0, 'both are in the markup');
+    assert.ok(rail < script, 'the script watches #sbMenu → loaded after it');
     assert.match(html, /<link rel="icon" [^>]*href="assets\/logo\/logo\.svg">/);
     assert.match(html, /<title>Launchers Launcher<\/title>/);
 });
@@ -59,4 +64,16 @@ test('boot-splash.js — no inline script (CSP), not part of the bundle, animati
     assert.doesNotMatch(markup, /<script(?![^>]*\bsrc=)[^>]*>/, 'no inline <script>');
     assert.match(js, /animationcancel/);
     assert.match(js, /MutationObserver/);
+});
+
+test('skip: a press jumps to the final frame, then dismisses; the gamepad loop blocks the input behind the splash', () => {
+    const gamepad = read('renderer/gamepad.js');
+    assert.match(js, /addEventListener\('splash-skip'/, 'boot-splash.js listens for the skip event');
+    assert.match(js, /SKIP_HOLD_MS = \d+/);
+    assert.match(js, /\.finish\(\)/, 'the finite animations jump to their end (the base style = the final frame)');
+    assert.match(js, /addEventListener\('keydown', onKey, true\)/, 'keys are swallowed in the capture phase');
+    assert.match(gamepad, /dispatchEvent\(new Event\('splash-skip'\)\)/);
+    // the gate runs BEFORE any input handling of the loop
+    const poll = gamepad.slice(gamepad.indexOf('function pollGamepad()'));
+    assert.ok(poll.indexOf('splashBlocksInput(') < poll.indexOf('handleVolumeButtons('), 'the splash gate comes before every input branch');
 });

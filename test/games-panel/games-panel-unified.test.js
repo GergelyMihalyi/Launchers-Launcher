@@ -5,10 +5,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EMULATOR_SOURCES, gameListRowFromApi } = require('../../renderer/games-panel/games-panel-sources.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { EMULATOR_SOURCES, gameListRowFromApi } = requireRenderer('games-panel/games-panel-sources.js');
 const {
     toUnifiedRow, nextSortMode, effectiveSortMode, partitionBySortMode, sortGameRows, retroSystemShort, retroGroupsToUnifiedRows, mergeSortedByName, virtualWindow, virtualPadding,
-} = require('../../renderer/games-panel/games-panel-unified.js');
+} = requireRenderer('games-panel/games-panel-unified.js');
 
 // The unified, shared list of the "ALL" view.
 

@@ -58,9 +58,9 @@ test('parseMutterState — throws on a bad response', () => {
 test('mutterMonitorList — the kscreen-style Monitor shape: primary = priority 1, disabled = 0', () => {
     const s = state([DESK, TV_OFF], [logical(0, 0, 1, true, ['DP-1'])]);
     assert.deepEqual(mutterMonitorList(s), [
-        { name: 'DP-1', width: 2560, height: 1440, active: true, priority: 1, label: 'DP-1 — 2560×1440' },
+        { name: 'DP-1', width: 2560, height: 1440, refresh: 60, active: true, priority: 1, label: 'DP-1 — 2560×1440' },
         // the disabled one has no is-current mode → its preferred size shows
-        { name: 'HDMI-A-1', width: 3840, height: 2160, active: false, priority: 0, label: 'HDMI-A-1 — 3840×2160' },
+        { name: 'HDMI-A-1', width: 3840, height: 2160, refresh: 60, active: false, priority: 0, label: 'HDMI-A-1 — 3840×2160' },
     ]);
     const both = state([DESK, TV], [logical(0, 0, 1, false, ['DP-1']), logical(2560, 0, 2, true, ['HDMI-A-1'])]);
     assert.deepEqual(mutterMonitorList(both).map((m) => [m.name, m.priority]), [['DP-1', 2], ['HDMI-A-1', 1]]);

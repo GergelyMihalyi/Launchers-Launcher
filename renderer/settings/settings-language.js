@@ -1,64 +1,45 @@
-// Settings → Appearance → Language subview. ▲▼ = focus, ✕ = switch (live immediately + persisted), ○/PS = back. Load order: after
-// settings.js.
+// Settings → Appearance → Language subview. ▲▼ = focus, ✕ = switch (live immediately + persisted), ○/PS = back.
 
-let languageFocusIndex = 0;
-let languageButtonStates = {};
+import { applyStaticLabels } from '../i18n/i18n-static-labels.js';
+import { LANGUAGES, LANG_LABELS, activeLanguage, currentTag, setActiveLanguage, tr } from '../i18n/i18n.js';
+import { renderWizStep, setupWizard } from '../setup-wizard/setup-wizard.js';
+import { homeView } from '../state.js';
+import { showStatus } from '../toast.js';
+import { esc } from '../util.js';
+import { createListSubview } from './settings-list-subview.js';
+import { SETTINGS_VIEWS, renderCategoryItems, renderCategoryList, runSubviewOpen, settingsPanel, settingsView } from './settings.js';
 
-function openLanguageView() {
-    $('settingsPanelTitle').textContent = tr('lang.title');
-    languageButtonStates = { cross: true };
-    languageFocusIndex = Math.max(0, LANGUAGES.indexOf(activeLanguage()));
-    renderLanguageView();
-}
+const languageView = createListSubview({
+    id: 'language',
+    titleKey: 'lang.title',
+    rows: () => LANGUAGES,
+    initialFocus: (rows) => rows.indexOf(activeLanguage()),
+    rowHtml: (lang) => `<span class="bt-name">${esc(LANG_LABELS[lang] || lang)}</span>${lang === activeLanguage() ? ` ${currentTag()}` : ''}`,
+    onSelect: (lang) => selectLanguage(lang),
+});
 
-function renderLanguageView() {
-    $('settingsPanelHint').innerHTML = `
-        <span>▲▼ ${esc(tr('hint.nav'))}</span>
-        <span>${btnIcon('confirm')} ${esc(tr('hint.select'))}</span>
-        <span>${btnIcon('back')} ${esc(tr('hint.back'))}</span>
-    `;
-    const cur = activeLanguage();
-    $('settingsContent').innerHTML = LANGUAGES.map((lang, i) => {
-        const tag = lang === cur ? ` ${currentTag()}` : '';
-        return `<div class="settings-item ${i === languageFocusIndex ? 'focused' : ''}"><span class="bt-name">${esc(LANG_LABELS[lang] || lang)}</span>${tag}</div>`;
-    }).join('');
-    scrollSettingsFocusIntoView();
-}
-
-function selectLanguage() {
-    const lang = LANGUAGES[languageFocusIndex];
+function selectLanguage(lang) {
     if (!lang || lang === activeLanguage()) return;
     setActiveLanguage(lang);
-    window.launcher.setLanguage(lang);
+    window.launcher.setPref('language', lang);
     showStatus(tr('lang.changed', { lang: LANG_LABELS[lang] || lang }));
     applyLanguageEverywhere();
 }
 
 // After a language switch every VISIBLE `tr()`-based surface must be redrawn.
-function applyLanguageEverywhere() {
-    renderBottomBar();
-    applyStaticLabels(); // static index.html text nodes (renderer/main.js)
-    if (typeof cards !== 'undefined' && cards.length) renderCards(); // "Games" card name + press-hint verbs
+export function applyLanguageEverywhere() {
+    homeView.renderHints();
+    applyStaticLabels(); // static index.html text nodes (i18n/i18n-static-labels.js)
+    homeView.render(); // the home screen's tr() labels (the "Games" card name, press-hint verbs, menu labels)
     if (settingsPanel.isOpen()) {
         renderCategoryList(); // labels of the menu column (always in the DOM)
         renderCategoryItems(); // labels of the right-hand item list (items zone, if that is showing)
-        if (settingsView === 'language') renderLanguageView();
-        else if (settingsView) {
+        if (settingsView) {
             const v = SETTINGS_VIEWS[settingsView];
-            if (v && v.open) v.open(); // async subview: refetches, but the header/hint refresh immediately
+            if (v && v.open) runSubviewOpen(settingsView, v); // re-opened: the header / hint in the new language (an async one refetches)
         }
     }
     if (setupWizard.isOpen()) renderWizStep();
 }
 
-function handleLanguageInput(gp) {
-    const n = LANGUAGES.length;
-    navList(gp, languageButtonStates, {
-        count: n,
-        move: (d, repeated) => { languageFocusIndex = stepIndex(languageFocusIndex, d, n, repeated); renderLanguageView(); },
-        onSelect: () => selectLanguage(),
-        onBack: () => backToSettingsMenu(gp),
-    });
-}
-
-SETTINGS_VIEWS['language'] = { open: openLanguageView, handle: handleLanguageInput };
+SETTINGS_VIEWS['language'] = { open: languageView.open, handle: languageView.handle };

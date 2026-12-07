@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const config = require('../../lib/config.js');
+const config = require('../../lib/config/config.js');
 const { parseDesktopProfile, normalizeDisplayConfig, activeLayoutArgs, restoreMonitors } = require('../../lib/output/displays.js');
 
 test('parseDesktopProfile — valid profile, disableOthers default true, pinned default false', () => {

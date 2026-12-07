@@ -6,10 +6,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {
-    flatpakConfigRoot, flatpakDataRoot, flatpakCacheRoot, translateFlatpakDocPath, dataHome,
+    flatpakConfigRoot, flatpakDataRoot, flatpakCacheRoot, flatpakAppFilesDirs, translateFlatpakDocPath, dataHome,
     setAppVariants, appVariant, appConfigRoot, appDataRoot, appCacheRoot,
 } = require('../lib/xdg.js');
 const { withTempHome, mkdirp } = require('./helpers/fs.js');
+
+test('flatpakAppFilesDirs — the app\'s active files folder in the user and the system installation, through `current`', () => {
+    assert.deepEqual(flatpakAppFilesDirs('net.pcsx2.PCSX2', '/home/u'), [
+        path.join('/home/u', '.local', 'share', 'flatpak', 'app', 'net.pcsx2.PCSX2', 'current', 'active', 'files'),
+        path.join('/var/lib/flatpak', 'app', 'net.pcsx2.PCSX2', 'current', 'active', 'files'),
+    ]);
+});
 
 test('flatpakConfigRoot — ~/.var/app/<appId>/config/<appName>', () => {
     assert.equal(

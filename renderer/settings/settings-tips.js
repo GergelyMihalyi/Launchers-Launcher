@@ -1,5 +1,14 @@
 // Settings → Appearance → "Tips" subview: the seen/total count of the first-use tips (renderer/home/tips.js) + "Show tips again" (✕ → the
-// seen list is cleared, the tips pop up again). Load order: after settings.js (SETTINGS_VIEWS registry).
+// seen list is cleared, the tips pop up again).
+
+import { BTN, edge } from '../controller/controller-edge.js';
+import { feedback } from '../feedback.js';
+import { TIPS, resetSeenTips, seenTips } from '../home/tips.js';
+import { tr } from '../i18n/i18n.js';
+import { showStatus } from '../toast.js';
+import { $, esc } from '../util.js';
+import { setSubviewFrame } from './settings-subview-kit.js';
+import { SETTINGS_VIEWS, backToSettingsMenu } from './settings.js';
 
 let tipsButtonStates = {};
 

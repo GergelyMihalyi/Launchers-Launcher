@@ -2,6 +2,8 @@
 #
 # Runs bin/launchers-launcher-bt-trigger.sh as the user, DIRECTLY from the repo
 # (%h/launchers-launcher/bin) — no /usr/local/bin copy, no sudo, no writes to /etc.
+# install.sh rewrites `%h/launchers-launcher` to the actual install folder when it copies this
+# file; by hand from another folder, edit ExecStart accordingly.
 #
 # NOTE: this file does NOT run from the repo — the ~/.config/systemd/user/ copy runs (copied
 # by hand). Unlike the watcher unit, ExecStart calls the repo, so a `git pull` needs no

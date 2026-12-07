@@ -34,17 +34,37 @@ this page records what differs per platform and what has been verified where.
 ## Wayland vs X11 (ozone)
 
 The Wayland **socket's existence** decides (`$WAYLAND_DISPLAY`, else `$XDG_RUNTIME_DIR/wayland-0`, else the lowest `wayland-<n>`
-found in the runtime dir — `bin/start.js` then exports it as `WAYLAND_DISPLAY`, so Chromium, `kscreen-doctor` and spawned games
+found in the runtime dir — `bin/start-plan.js` hands it to `bin/start.sh`, which exports it as `WAYLAND_DISPLAY`, so Chromium, `kscreen-doctor` and spawned games
 all connect to it; `lib/exec.js` `sessionEnv` does the same for its fallback), then `DISPLAY` /
 `/tmp/.X11-unix/X*` → `x11` (and it fills a missing `DISPLAY`), nothing → `wayland`; `LAUNCHERS_LAUNCHER_OZONE=wayland|x11`
 overrides. **Never decide from `XDG_SESSION_TYPE`/`WAYLAND_DISPLAY`, never hard-code `--ozone-platform` in `package.json`**
 (on an X11 machine, e.g. GNOME on Xorg, that is an immediate SIGTRAP; `test/contracts/window-hardening.test.js` guards it).
 **Chromium picks the ozone platform before any JS runs**, so a `main.js` `appendSwitch('ozone-platform')` is too late (a
-watcher start with no environment chose x11 → `Missing X server or $DISPLAY` → SIGTRAP, 2026-09-29): `npm start` is
-`node bin/start.js`, which passes the decision as a CLI switch. Log: `[ozone] <platform> — <reason>`; Diagnostics → Graphical
+watcher start with no environment chose x11 → `Missing X server or $DISPLAY` → SIGTRAP, 2026-09-29): the start goes through
+`bin/start.sh`, which passes the `bin/start-plan.js` decision as a CLI switch. Log: `[ozone] <platform> — <reason>`; Diagnostics → Graphical
 platform. **Never assume `wayland-0`** (2026-11-02: KWin got `wayland-1` for a whole boot; the launcher chose x11, and `kscreen-doctor`,
 pointed at the nonexistent `wayland-0`, saw no monitors — "Startup monitor (DP-2) is not connected", no TV switch, no desktop
 profile recorded). The 11 September SIGSEGV was caused by the missing `ozone-platform=wayland`, not by the GPU.
+
+**Chromium's Wayland colour management stays on** (feature `WaylandWpColorManagerV1`, default). Electron 44 and 45 both tag the
+window's surface as sRGB through `wp_color_manager_v1`, and KWin (6.8, SDR output) converts it to the output, which lifts the
+darkest tones a little (`#0E1120` → `#161825` on a KWin screenshot). **Turning the feature off made the UI visibly darker**
+(untagged = no conversion; tried and reverted 2026-12-04). The stderr line `wayland_wp_color_manager … Unable to set image
+transfer function` (Electron 45, at startup — in the watcher log too) is harmless: the picture is identical to Electron 44. **Comparing colours
+objectively:** a visible fullscreen window + a KWin screenshot (`spectacle -b -n -m -o x.png`) under each version, then the
+pixel values; an offscreen `capturePage` never passes through KWin's colour pipeline, and the agent sandbox has no GPU at all
+(the probe must run outside it). Measured 2026-12-04: Electron 44 and 45 pixel-identical on the real UI.
+
+## Harmless Chromium stderr at startup
+
+Lines Electron prints on a normal start (terminal `npm start`, or the watcher log). None of them is a launcher error; check this list
+before chasing one.
+
+| stderr line | What it is | Action |
+|---|---|---|
+| `wayland_wp_color_manager.cc … Unable to set image transfer function.` + `Failed to populate image description for color space {…SRGB…}` | Chromium's Wayland colour management (above); Electron 45, every start | none — the picture is identical to Electron 44 |
+| `base/nix/mime_util_xdg.cc … Invalid mime.cache file does not contain null prior to ALIAS_LIST_OFFSET=44` | an **empty user MIME database** some other program left in `~/.local/share/mime/` (empty `packages/`, a header-only 96-byte `mime.cache`). Electron 45's Chromium rejects a header-only cache and skips it; the system `/usr/share/mime` is still used. The launcher never writes there | on the machine: delete `~/.local/share/mime/` (it holds no data; a program that installs a MIME type recreates it). Seen from 2026-12-04, removed 2026-12-06 |
+| `gpu_persistent_cache.cc … Persistent cache error: 1` | the GPU shader disk cache (`~/.config/launchers-launcher/GPUPersistentCache/`, SQLite). `1` = `persistent_cache::TransactionError::kConnectionError`: only logged — the lookup counts as a miss, or the write is dropped; only `2` (`kPermanent`) is escalated | none for a one-off (seen once, 2026-12-06; the db passed `pragma integrity_check`). On every start: delete `GPUPersistentCache/`, Chromium rebuilds it |
 
 ## Distros
 

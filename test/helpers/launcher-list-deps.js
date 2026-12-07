@@ -1,11 +1,11 @@
 'use strict';
 
-// Shared fake `deps` of the launcher-list IPC modules (lib/ipc/launcher-manage-ipc.js + launcher-variant-ipc.js):
-// a mocked `lib/launcher-list.js` (the pure `checkLauncherPayload`/`nativeCmdsOf` are the real ones),
+// Shared fake `deps` of the launcher-list IPC modules (lib/ipc/launcher-manage-ipc.js + launcher-variant-ipc.js + launcher-sections-ipc.js):
+// a mocked `lib/launcher-list/launcher-list.js` (the pure `checkLauncherPayload`/`nativeCmdsOf` are the real ones),
 // fake flatpak/config/log/sendToRenderer, and the caller-side launcher-list state (`seedRaw`).
 
 const path = require('node:path');
-const realLib = require('../../lib/launcher-list.js');
+const realLib = require('../../lib/launcher-list/launcher-list.js');
 const { checkLauncherPayload } = realLib;
 
 function fakeDeps(overrides = {}) {
@@ -17,6 +17,8 @@ function fakeDeps(overrides = {}) {
     const logs = [];
     const reloadCalls = [];
     let accents = {};
+    const store = {}; // the other config keys (launcherCategories, …)
+    let sections = [];
 
     const base = {
         sent, logs, customLaunchers, reloadCalls,
@@ -33,13 +35,28 @@ function fakeDeps(overrides = {}) {
             isLauncherInstalled: async (entry) => entry.id === 'steam',
             detectLauncherInstall: async (entry) => ({ installed: entry.id === 'steam', nativeCmd: null }),
             nativeCmdsOf: realLib.nativeCmdsOf,
+            applyFlatpakRenames: realLib.applyFlatpakRenames,
             readLauncherPaths: () => ({}),
+            rescanAppImages: () => {},
+            catalogInstallFields: realLib.catalogInstallFields,
             isValidLauncher: (o) => !!o && typeof o.id === 'string' && typeof o.name === 'string'
                 && typeof o.cmd === 'string' && Array.isArray(o.args),
             matchCatalogEntry: () => null,
             checkLauncherPayload, // the real (pure) check — this is what we test through the handler
             commandExists: async (cmd) => cmd === 'firefox' || cmd === '/opt/game/run.sh',
+            makeAppImageExecutable: realLib.makeAppImageExecutable, // the real one: a no-op for anything but a pending *.AppImage
             readCustomLaunchers: () => customLaunchers.slice(),
+            // categories / sections: the real pure helpers over an in-memory `customSections`
+            BUILTIN_CATEGORIES: realLib.BUILTIN_CATEGORIES,
+            SECTION_ICONS: realLib.SECTION_ICONS,
+            SECTION_NAME_MAX: realLib.SECTION_NAME_MAX,
+            SECTIONS_MAX: realLib.SECTIONS_MAX,
+            isCategory: realLib.isCategory,
+            defaultCategoryOf: (l, catalog) => realLib.defaultCategoryOf(l, catalog),
+            withLauncherCategory: realLib.withLauncherCategory,
+            newSectionId: realLib.newSectionId,
+            readCustomSections: () => sections.map((x) => ({ ...x })),
+            writeCustomSections: (list) => { sections = list.map((x) => ({ ...x })); },
             writeCustomLaunchers: (list) => { customLaunchers.length = 0; customLaunchers.push(...list); },
         },
         flatpak: {
@@ -47,19 +64,17 @@ function fakeDeps(overrides = {}) {
             flatpakRunAppId: (args) => (Array.isArray(args) && args[args.indexOf('run') + 1]) || null,
             runFlatpak: async () => ({ code: 0, out: '' }),
             flatpakErrorLine: () => 'bad output',
-            FLATPAK_REMOTE_TIMEOUT_MS: 1000,
-            FLATPAK_INSTALL_TIMEOUT_MS: 1000,
         },
         launcherCatalog: [
-            { id: 'steam', name: 'Steam', hint: '', icon: '', cmd: 'steam', args: [], accent: '#112233' },
+            { id: 'steam', name: 'Steam', hint: '', icon: '', cmd: 'steam', args: [], accent: '#112233', category: 'launcher' },
             {
                 id: 'heroic', name: 'Heroic', hint: '', icon: '', cmd: 'flatpak',
                 args: ['run', 'com.heroicgameslauncher.hgl'], flathubId: 'com.heroicgameslauncher.hgl',
             },
         ],
         config: {
-            get: (key, fallback) => (key === 'launcherAccents' ? accents : fallback),
-            set: (key, value) => { if (key === 'launcherAccents') accents = { ...value }; },
+            get: (key, fallback) => (key === 'launcherAccents' ? accents : (key in store ? store[key] : fallback)),
+            set: (key, value) => { if (key === 'launcherAccents') accents = { ...value }; else store[key] = value; },
         },
         log: (msg) => logs.push(msg),
         sendToRenderer: (channel, payload) => sent.push({ channel, payload }),

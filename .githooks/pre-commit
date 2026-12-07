@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fast gate (~15 s): the repo-level contract tests (IPC, i18n, DOM ids, launcher tables,
+# Fast gate (~5 s): the repo-level contract tests (IPC, i18n, DOM ids, launcher tables,
 # timeouts, typecheck, …). The full test suite runs in pre-push.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"

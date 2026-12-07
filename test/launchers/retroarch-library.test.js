@@ -11,12 +11,13 @@ const os = require('os');
 const path = require('path');
 const { tmpDir } = require('../helpers/fs.js');
 const {
-    parsePlaylist, countPlaylistItems, systemNameFromFile, listPlaylistFiles,
+    parsePlaylist, countPlaylistItems, countPlaylistGames, playlistLabels, systemNameFromFile, listPlaylistFiles,
     findSystemCounts, findSystemCountsCached, findGamesForSystem, findAllGames,
-    parseContentHistory, systemFromCoreName, labelFromPath, findRecentGames,
-    coreForSystem, corePathForSystem, retroarchThumbnailLabel, resolveRetroarchThumbnail,
-    libretroThumbnailUrl, ensureRecentThumbnails, MAX_PLAYLIST_BYTES,
+    coreForSystem, systemsForCore, isSystemDirName, corePathForSystem, retroarchThumbnailLabel, resolveRetroarchThumbnail,
+    libretroThumbnailUrl, ensureRecentThumbnails, MAX_PLAYLIST_BYTES, installedCoreForSystem, coreInfoDatabases,
 } = require('../../lib/launchers/retroarch-library.js');
+
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function samplePlaylist(items) {
     return JSON.stringify({
@@ -53,6 +54,23 @@ test('countPlaylistItems — counts the "path" key without JSON.parse ("core_pat
     assert.equal(countPlaylistItems('{ not json'), 0);
 });
 
+test('playlistLabels — the items\' labels without JSON.parse of the file, escapes decoded, `label_display_mode` is not a label', () => {
+    const text = JSON.stringify({ label_display_mode: 0, items: [{ path: '/a', label: 'Bubsy "II" (USA)' }, { path: '/b', label: 'Pokémon' }] });
+    assert.deepEqual(playlistLabels(text), ['Bubsy "II" (USA)', 'Pokémon']);
+});
+
+test('countPlaylistGames — copies of the same ROM once; `grouped`: one per title; an item without a label counts on its own', () => {
+    const text = samplePlaylist([
+        { path: '/snes/Aladdin (USA).sfc', label: 'Aladdin (USA)' },
+        { path: '/copy/aladdin.smc', label: 'Aladdin (USA)' },
+        { path: '/snes/Aladdin (Europe).sfc', label: 'Aladdin (Europe)' },
+        { path: '/snes/Axelay (USA).sfc', label: 'Axelay (USA)' },
+    ]);
+    assert.equal(countPlaylistGames(text), 3);
+    assert.equal(countPlaylistGames(text, { grouped: true }), 2);
+    assert.equal(countPlaylistGames(JSON.stringify({ items: [{ path: '/x' }, { path: '/y', label: 'Y' }] })), 2);
+});
+
 test('systemNameFromFile — strips the .lpl extension', () => {
     assert.equal(systemNameFromFile('Nintendo - Super Nintendo Entertainment System.lpl'), 'Nintendo - Super Nintendo Entertainment System');
 });
@@ -84,6 +102,18 @@ test('findSystemCounts — count per system, an empty playlist is dropped', () =
         { system: 'DOS', count: 1 },
         { system: 'Nintendo - Nintendo Entertainment System', count: 2 },
     ]);
+});
+
+test('findSystemCounts — counts like the Games panel shows it: duplicates once, `grouped` one per title', () => {
+    const root = tmpDir('gl-ra-dupes-');
+    const playlistsDir = path.join(root, 'playlists');
+    fs.mkdirSync(playlistsDir);
+    fs.writeFileSync(path.join(playlistsDir, 'SNES.lpl'), samplePlaylist([
+        { path: '/a.sfc', label: 'Pinocchio (USA)' }, { path: '/b.sfc', label: 'Pinocchio (USA)' },
+        { path: '/c.sfc', label: 'Pinocchio (Europe)' }, { path: '/d.sfc', label: 'Pinocchio (USA) (Beta)' },
+    ]));
+    assert.deepEqual(findSystemCounts(root), [{ system: 'SNES', count: 3 }]);
+    assert.deepEqual(findSystemCounts(root, { grouped: true }), [{ system: 'SNES', count: 1 }]);
 });
 
 test('findSystemCountsCached — does not re-read the disk within the TTL window', () => {
@@ -195,79 +225,14 @@ test('coreForSystem — gives the installed core file name for a known system, n
     assert.equal(coreForSystem('Unknown Rendszer'), null);
 });
 
-test('parseContentHistory — label/path + the system from db_name (.lpl stripped)', () => {
-    const hist = JSON.stringify({ items: [
-        { path: '/roms/smb.nes', label: 'Super Mario Bros.', db_name: 'Nintendo - Nintendo Entertainment System.lpl' },
-        { path: '/roms/ct.sfc', label: 'Chrono Trigger', db_name: 'Nintendo - Super Nintendo Entertainment System.lpl' },
-        { path: '/roms/x', label: 'X' }, // without db_name -> system null
-    ] });
-    assert.deepEqual(parseContentHistory(hist), [
-        { label: 'Super Mario Bros.', path: '/roms/smb.nes', system: 'Nintendo - Nintendo Entertainment System' },
-        { label: 'Chrono Trigger', path: '/roms/ct.sfc', system: 'Nintendo - Super Nintendo Entertainment System' },
-        { label: 'X', path: '/roms/x', system: null },
-    ]);
-    assert.deepEqual(parseContentHistory(JSON.stringify({})), []);
+test('systemsForCore — the systems of one core file (a multi-system core: all of them); isSystemDirName — one folder name only', () => {
+    assert.deepEqual(systemsForCore('mednafen_supafaust_libretro.so'), ['Nintendo - Super Nintendo Entertainment System']);
+    assert.equal(systemsForCore('genesis_plus_gx_libretro.so').length, 4);
+    assert.deepEqual(systemsForCore('DETECT'), []);
+    assert.equal(isSystemDirName('Sony - PlayStation'), true);
+    for (const bad of ['Nintendo - SNES / SFC', 'a\\b', '..', '.', '', null]) assert.equal(isSystemDirName(bad), false, String(bad));
 });
 
-test('systemFromCoreName — strips the " (<core name variant>)" suffix', () => {
-    assert.equal(systemFromCoreName('Sony - PlayStation (Beetle PSX HW)'), 'Sony - PlayStation');
-    assert.equal(systemFromCoreName('Nintendo - Nintendo Entertainment System (Mesen)'), 'Nintendo - Nintendo Entertainment System');
-    assert.equal(systemFromCoreName('NoParens'), 'NoParens');
-    assert.equal(systemFromCoreName(''), null);
-    assert.equal(systemFromCoreName(null), null);
-});
-
-test('labelFromPath — the file name without extension', () => {
-    assert.equal(labelFromPath('/roms/Vigilante 8 - 2nd Offense (USA).cue'), 'Vigilante 8 - 2nd Offense (USA)');
-    assert.equal(labelFromPath('/roms/smb.nes'), 'smb');
-    assert.equal(labelFromPath(''), null);
-    assert.equal(labelFromPath(null), null);
-});
-
-test('parseContentHistory — for unrecognized content (empty label/db_name) core_name/path is the fallback (case verified on the machine, 2026-09-12)', () => {
-    const hist = JSON.stringify({ items: [
-        {
-            path: '/mnt/Download/Games/RETRO/Sony - Playstation/Vigilante 8/Vigilante 8 - 2nd Offense (USA).cue',
-            label: '', core_name: 'Sony - PlayStation (Beetle PSX HW)', crc32: '', db_name: '',
-        },
-    ] });
-    assert.deepEqual(parseContentHistory(hist), [{
-        label: 'Vigilante 8 - 2nd Offense (USA)',
-        path: '/mnt/Download/Games/RETRO/Sony - Playstation/Vigilante 8/Vigilante 8 - 2nd Offense (USA).cue',
-        system: 'Sony - PlayStation',
-    }]);
-});
-
-test('findRecentGames — the first max items of content_history.lpl in recentGames shape, with cover resolver', () => {
-    const root = tmpDir('gl-ra-recent-');
-    fs.mkdirSync(path.join(root, 'playlists', 'builtin'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'playlists', 'builtin', 'content_history.lpl'), JSON.stringify({ items: [
-        { path: '/roms/smb.nes', label: 'Super Mario Bros.', db_name: 'Nintendo - Nintendo Entertainment System.lpl' },
-        { path: '/roms/ct.sfc', label: 'Chrono Trigger', db_name: 'Nintendo - Super Nintendo Entertainment System.lpl' },
-    ] }));
-    // cover only for the first
-    const bx = path.join(root, 'thumbnails', 'Nintendo - Nintendo Entertainment System', 'Named_Boxarts');
-    fs.mkdirSync(bx, { recursive: true });
-    fs.writeFileSync(path.join(bx, 'Super Mario Bros..png'), '');
-
-    const recent = findRecentGames(root, 3);
-    assert.equal(recent.length, 2);
-    const { lastLaunchedAt, ...rest } = recent[0];
-    assert.deepEqual(rest, {
-        key: 'retroarch:Nintendo - Nintendo Entertainment System:Super Mario Bros.',
-        name: 'Super Mario Bros.',
-        cover: path.join(bx, 'Super Mario Bros..png'),
-        kind: 'retroarch',
-        params: { system: 'Nintendo - Nintendo Entertainment System', path: '/roms/smb.nes' },
-    });
-    // a timestamp approximated from the .lpl mtime — valid ISO,
-    // and item 0 is newer than or equal to item 1 (i*1000 ms decrease within the list).
-    assert.ok(!Number.isNaN(Date.parse(lastLaunchedAt)));
-    assert.ok(Date.parse(recent[0].lastLaunchedAt) >= Date.parse(recent[1].lastLaunchedAt));
-    assert.equal(recent[1].cover, null);
-    assert.deepEqual(findRecentGames(root, 1).map((r) => r.name), ['Super Mario Bros.']);
-    assert.deepEqual(findRecentGames(path.join(os.tmpdir(), 'gl-ra-nohist')), []);
-});
 
 test('retroarchThumbnailLabel — RetroArch file name cleanup (& * / : ` < > ? | -> _)', () => {
     assert.equal(retroarchThumbnailLabel('Ratchet & Clank'), 'Ratchet _ Clank');
@@ -309,8 +274,10 @@ test('ensureRecentThumbnails — downloads only the entry without a cover, good 
         { name: 'CTR', cover: '/already/there.png', params: { system: 'Sony - PlayStation' } },
         { name: 'Tekken 3', cover: null, params: { system: 'Sony - PlayStation' } },
         { name: 'NoSystem', cover: null, params: {} },
+        // a core's display name with a `/` — never a folder path (it made nested `thumbnails/Nintendo - SNES / SFC` folders)
+        { name: 'Slash', cover: null, params: { system: 'Nintendo - SNES / SFC' } },
     ];
-    const download = async (url, dest) => { calls.push({ url, dest }); return true; };
+    const download = async (url, dest) => { calls.push({ url, dest }); fs.writeFileSync(dest, PNG_BYTES); return true; };
 
     const n = await ensureRecentThumbnails(root, entries, { download });
 
@@ -321,6 +288,8 @@ test('ensureRecentThumbnails — downloads only the entry without a cover, good 
     assert.equal(entries[1].cover, calls[0].dest);
     assert.equal(entries[0].cover, '/already/there.png');
     assert.equal(entries[2].cover, null);
+    assert.equal(entries[3].cover, null);
+    assert.equal(fs.existsSync(path.join(root, 'thumbnails', 'Nintendo - SNES ')), false);
 });
 
 test('ensureRecentThumbnails — sets a file already on disk without downloading', async () => {
@@ -348,19 +317,46 @@ test('ensureRecentThumbnails — on a failed download the cover stays null, does
     assert.equal(entries[0].cover, null);
 });
 
+test('ensureRecentThumbnails — with the listing: its name from the mirror, saved under the label; an unlisted game is not asked', async () => {
+    const root = tmpDir('gl-ra-ensure4-');
+    const nes = 'Nintendo - Nintendo Entertainment System';
+    const calls = [];
+    const asked = [];
+    const thumbIndex = {
+        namesFor: async (system, item) => {
+            asked.push(item);
+            return item.label.startsWith('1942') ? { names: ['1942 (Japan, USA) (En)'], mirrorOnly: true } : null;
+        },
+    };
+    const entries = [
+        { name: '1942 (Japan, USA) (Capcom)', cover: null, params: { system: nes, path: '/n/1942.zip#1942 (Japan, USA) (En).nes' } },
+        { name: 'Some Hack (Unl)', cover: null, params: { system: nes, path: '/n/hack.nes' } },
+    ];
+    const download = async (url, dest) => { calls.push({ url, dest }); fs.writeFileSync(dest, PNG_BYTES); return true; };
+
+    const n = await ensureRecentThumbnails(root, entries, { download, thumbIndex });
+
+    assert.equal(n, 1);
+    assert.deepEqual(asked[0], { label: '1942 (Japan, USA) (Capcom)', romPath: '/n/1942.zip#1942 (Japan, USA) (En).nes' });
+    assert.deepEqual(calls.map((c) => c.url),
+        ['https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Boxarts/1942%20(Japan%2C%20USA)%20(En).png']);
+    assert.equal(entries[0].cover, path.join(root, 'thumbnails', nes, 'Named_Boxarts', '1942 (Japan, USA) (Capcom).png'));
+    assert.equal(entries[1].cover, null);
+});
+
 test('corePathForSystem — gives a path only if the core file is actually on disk', () => {
     const root = tmpDir('gl-ra-cores-');
     fs.mkdirSync(path.join(root, 'cores'));
     fs.writeFileSync(path.join(root, 'cores', 'mesen_libretro.so'), '');
 
-    // `[]` = do not look at the machine's real system libretro folders (machine-independent test).
+    // `[]` = do not look at the machine's real system libretro / core info folders (machine-independent test).
     assert.equal(
-        corePathForSystem(root, 'Nintendo - Nintendo Entertainment System', []),
+        corePathForSystem(root, 'Nintendo - Nintendo Entertainment System', [], []),
         path.join(root, 'cores', 'mesen_libretro.so'),
     );
     // Listed in the table, but the file is not on disk (e.g. a removed core) -> null.
-    assert.equal(corePathForSystem(root, 'Nintendo - Nintendo 64', []), null);
-    assert.equal(corePathForSystem(root, 'Unknown Rendszer', []), null);
+    assert.equal(corePathForSystem(root, 'Nintendo - Nintendo 64', [], []), null);
+    assert.equal(corePathForSystem(root, 'Unknown Rendszer', [], []), null);
 });
 
 test('corePathForSystem — native distro package: also searches the libretro folder of the system (after cores/)', () => {
@@ -375,9 +371,32 @@ test('corePathForSystem — native distro package: also searches the libretro fo
         path.join(root, 'cores', 'mesen_libretro.so'));
 });
 
+test('installedCoreForSystem / corePathForSystem — a core of the online updater whose info file names the system', () => {
+    const root = tmpDir('gl-ra-cores-');
+    const infoDir = tmpDir('gl-ra-info-');
+    fs.mkdirSync(path.join(root, 'cores'));
+    fs.writeFileSync(path.join(root, 'cores', 'snes9x_libretro.so'), '');
+    fs.writeFileSync(path.join(root, 'cores', 'genesis_plus_gx_libretro.so'), '');
+    fs.writeFileSync(path.join(infoDir, 'snes9x_libretro.info'), 'display_name = "Snes9x"\ndatabase = "Nintendo - Super Nintendo Entertainment System"\n');
+    fs.writeFileSync(path.join(root, 'cores', 'genesis_plus_gx_libretro.info'),
+        'database = "Sega - Mega Drive - Genesis|Sega - Mega-CD - Sega CD|Sega - Game Gear"\n');
+    assert.equal(installedCoreForSystem(root, 'Sega - Mega-CD - Sega CD', [infoDir]), path.join(root, 'cores', 'genesis_plus_gx_libretro.so'));
+    assert.equal(installedCoreForSystem(root, 'Nintendo - Super Nintendo Entertainment System', [infoDir]),
+        path.join(root, 'cores', 'snes9x_libretro.so'));
+    assert.equal(installedCoreForSystem(root, 'Nintendo - Nintendo 64', [infoDir]), null);
+    assert.equal(installedCoreForSystem(path.join(root, 'missing'), 'Sega - Game Gear', [infoDir]), null);
+    // the table's core is missing → the installed one with a matching info file
+    assert.equal(corePathForSystem(root, 'Nintendo - Super Nintendo Entertainment System', [], [infoDir]),
+        path.join(root, 'cores', 'snes9x_libretro.so'));
+});
+
+test('coreInfoDatabases — the systems of the database line', () => {
+    assert.deepEqual(coreInfoDatabases('a = "b"\ndatabase = "X | Y|Z"\n'), ['X', 'Y', 'Z']);
+    assert.deepEqual(coreInfoDatabases('nothing'), []);
+});
+
 // A corrupt item (null / number / without path) must not throw away the whole playlist.
-test('parsePlaylist / parseContentHistory — skips non-object and path-less items, keeps the rest', () => {
+test('parsePlaylist — skips non-object and path-less items, keeps the rest', () => {
     const text = JSON.stringify({ items: [null, 5, { label: 'no path' }, { label: 'Tekken 3', path: '/r/t3.cue' }] });
     assert.deepEqual(parsePlaylist(text), [{ label: 'Tekken 3', path: '/r/t3.cue' }]);
-    assert.deepEqual(parseContentHistory(text).map((g) => g.path), ['/r/t3.cue']);
 });

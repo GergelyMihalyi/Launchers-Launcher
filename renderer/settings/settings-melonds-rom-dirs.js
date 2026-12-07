@@ -1,89 +1,119 @@
-// Settings → Launchers → "melonDS ROM folders": the UI of the `melondsRomDirs` key — the chosen folders at the top (✕ = remove), "＋ Add
-// folder" below (the controller-driven folder browser, + "Manual entry" with the on-screen keyboard). Choosing does not close: several
-// folders can be added. Load order: AFTER settings-dir-browse.js.
+// melonDS ROM folders (the `melondsRomDirs` key) — a flow of Settings → Launchers, started from the melonDS row's □ menu or from the
+// launcher menu (`openLauncherRowAction('melonds', 'romDirs')`, like every per-launcher setting): the chosen folders at the top (✕ =
+// remove), "＋ Add folder" below (the controller-driven folder browser, + "Manual entry" with the on-screen keyboard). Choosing does not
+// close: several folders can be added.
 
-let melondsDirs = [];
-let melondsDirsFocusIndex = 0;
-let melondsDirsButtonStates = {};
+import { navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
+import { tr } from '../i18n/i18n.js';
+import { showStatus } from '../toast.js';
+import { $, emptyState, esc } from '../util.js';
+import { createDirBrowser } from './settings-dir-browse.js';
+import { setSubviewFrame } from './settings-subview-kit.js';
 
-// The controller-driven folder browser (the shared `createDirBrowser`, renderer/settings/settings-dir-browse.js): the chosen folder goes into
-// the list, the browser stays OPEN (several folders can be added).
-const melondsDirBrowser = createDirBrowser({
-    viewId: 'melonds-rom-dirs',
-    isPicked: (p) => melondsDirs.includes(p),
-    onPick: (p) => {
-        if (melondsDirs.includes(p)) { showStatus(tr('sv.romDirAlready'), true); return; }
-        melondsDirs = [...melondsDirs, p];
-        commitMelondsDirs();
-        showStatus(tr('sv.romDirAdded'));
-    },
-    onClose: (gp) => {
-        setSubviewFrame({ title: tr('menu.melonds-rom-dirs'), hint: 'hint.addRemove' });
-        // `melondsDirsButtonStates` of the root list did not run while we were in the browser — sync the still held X/○.
-        if (gp) syncEdge(melondsDirsButtonStates, gp, ['cross', 'cancel']);
-        renderMelondsDirsList();
-    },
-});
+const MELONDS_LAUNCHER_ID = 'melonds';
 
-async function openMelondsRomDirsView() {
-    setSubviewFrame({ title: tr('menu.melonds-rom-dirs'), hint: 'hint.addRemove', skeleton: true });
-    melondsDirBrowser.reset();
-    melondsDirsFocusIndex = 0;
-    // Entered from the menu with X; while it is held, it must not count as an immediate selection.
-    melondsDirsButtonStates = { cross: true };
-    const res = await window.launcher.getMelondsRomDirs().catch(() => []);
-    if (settingsView !== 'melonds-rom-dirs') return; // left the subview meanwhile
-    melondsDirs = Array.isArray(res) ? res : [];
-    renderMelondsDirsList();
+// Does the launcher get the hand-kept ROM-folder list — only melonDS has one (`melondsRomDirs`).
+export function launcherHasRomDirs(id) {
+    return id === MELONDS_LAUNCHER_ID;
 }
 
-/** @returns {Array<{ type: string, path?: string }>} type: 'dir' | 'add' */
-function melondsDirsRows() {
-    return [...melondsDirs.map((p) => ({ type: 'dir', path: p })), { type: 'add' }];
-}
+/**
+ * @param {Object} o
+ * @param {() => boolean} o.isActive is the Launchers subview still open
+ * @param {() => void} o.scroll scrolls the focused row into view
+ * @param {(gp: any) => void} o.onClose the flow closed (○ on the folder list)
+ */
+export function createRomDirsFlow({ isActive, scroll, onClose }) {
+    const ui = { content: 'settingsContent', title: 'settingsPanelTitle', hint: 'settingsPanelHint' };
+    /** @type {null | { dirs: string[], loaded: boolean, focus: number }} */
+    let st = null;
+    let buttonStates = {};
 
-function commitMelondsDirs() {
-    window.launcher.setMelondsRomDirs(melondsDirs);
-}
+    const frame = (skeleton) => setSubviewFrame({ title: tr('sv.melondsRomDirsTitle'), hint: 'hint.addRemove', skeleton });
 
-function renderMelondsDirsList() {
-    if (melondsDirBrowser.isOpen()) { melondsDirBrowser.render(); return; }
-    const rows = melondsDirsRows();
-    if (melondsDirsFocusIndex >= rows.length) melondsDirsFocusIndex = rows.length - 1;
-    let html = melondsDirs.length
-        ? `<div class="settings-subhead">${esc(tr('sv.subMelondsRomDirs'))}</div>`
-        : emptyState(tr('sv.melondsNoDirs'));
-    rows.forEach((row, i) => {
-        const focused = i === melondsDirsFocusIndex ? ' focused' : '';
-        if (row.type === 'add') {
-            html += `<div class="settings-item${focused}"><span class="bt-name">＋ ${esc(tr('sv.addRomDir'))}</span></div>`;
-        } else {
-            html += `<div class="settings-item${focused}"><span class="bt-name">${esc(row.path)}</span></div>`;
-        }
+    // The browser stays OPEN after a choice (several folders can be added).
+    const browser = createDirBrowser({
+        viewId: 'launchers', ui, isActive, scroll,
+        isPicked: (p) => !!st && st.dirs.includes(p),
+        onPick: (p) => {
+            if (!st) return;
+            if (st.dirs.includes(p)) { showStatus(tr('sv.romDirAlready'), true); return; }
+            st.dirs = [...st.dirs, p];
+            commit();
+            showStatus(tr('sv.romDirAdded'));
+        },
+        onClose: (gp) => {
+            if (!st) return;
+            frame(false);
+            // The folder list's edge state did not run while we were in the browser — sync the still held ✕/○.
+            if (gp) syncEdge(buttonStates, gp, ['cross', 'cancel']);
+            render();
+        },
     });
-    $('settingsContent').innerHTML = html;
-    scrollSettingsFocusIntoView();
-}
 
-function selectMelondsDirsRow() {
-    const rows = melondsDirsRows();
-    const row = rows[melondsDirsFocusIndex];
-    if (!row) return;
-    if (row.type === 'add') { melondsDirBrowser.open(null); return; }
-    melondsDirs = melondsDirs.filter((p) => p !== row.path);
-    commitMelondsDirs();
-    renderMelondsDirsList();
-}
+    async function open() {
+        frame(true);
+        browser.reset();
+        st = { dirs: [], loaded: false, focus: 0 };
+        // Entered with ✕; while it is held, it must not count as an immediate selection.
+        buttonStates = { cross: true };
+        const res = await window.launcher.getMelondsRomDirs().catch(() => []);
+        if (!st || !isActive()) return; // left meanwhile
+        st.dirs = Array.isArray(res) ? res : [];
+        st.loaded = true;
+        render();
+    }
 
-function handleMelondsRomDirsInput(gp) {
-    if (melondsDirBrowser.isOpen()) { melondsDirBrowser.handle(gp); return; }
-    const count = melondsDirsRows().length;
-    navList(gp, melondsDirsButtonStates, {
-        count,
-        move: (d, repeated) => { melondsDirsFocusIndex = stepIndex(melondsDirsFocusIndex, d, count, repeated); renderMelondsDirsList(); },
-        onSelect: () => selectMelondsDirsRow(),
-        onBack: () => backToSettingsMenu(gp),
-    });
-}
+    /** @returns {Array<{ type: string, path?: string }>} type: 'dir' | 'add' */
+    function rows() {
+        return [...st.dirs.map((p) => ({ type: 'dir', path: p })), { type: 'add' }];
+    }
 
-SETTINGS_VIEWS['melonds-rom-dirs'] = { open: openMelondsRomDirsView, handle: handleMelondsRomDirsInput };
+    function commit() {
+        window.launcher.setMelondsRomDirs(st.dirs);
+    }
+
+    function render() {
+        if (!st || !st.loaded) return;
+        if (browser.isOpen()) { browser.render(); return; }
+        const list = rows();
+        if (st.focus >= list.length) st.focus = list.length - 1;
+        let html = st.dirs.length
+            ? `<div class="settings-subhead">${esc(tr('sv.subMelondsRomDirs'))}</div>`
+            : emptyState(tr('sv.melondsNoDirs'));
+        list.forEach((row, i) => {
+            const focused = i === st.focus ? ' focused' : '';
+            const label = row.type === 'add' ? `＋ ${tr('sv.addRomDir')}` : row.path;
+            html += `<div class="settings-item${focused}"><span class="bt-name">${esc(label)}</span></div>`;
+        });
+        $(ui.content).innerHTML = html;
+        scroll();
+    }
+
+    function select() {
+        const row = rows()[st.focus];
+        if (!row) return;
+        if (row.type === 'add') { browser.open(null); return; }
+        st.dirs = st.dirs.filter((p) => p !== row.path);
+        commit();
+        render();
+    }
+
+    function handle(gp) {
+        if (browser.isOpen()) { browser.handle(gp); return; }
+        // (While the list is still loading, `render()` draws nothing, but ○ already goes back.)
+        const count = rows().length;
+        navList(gp, buttonStates, {
+            count,
+            move: (d, repeated) => { st.focus = stepIndex(st.focus, d, count, repeated); render(); },
+            onSelect: () => select(),
+            onBack: () => { st = null; onClose(gp); },
+        });
+    }
+
+    return {
+        open, render, handle,
+        isOpen: () => !!st,
+        reset: () => { st = null; browser.reset(); },
+    };
+}

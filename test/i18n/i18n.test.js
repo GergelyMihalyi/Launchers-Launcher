@@ -4,7 +4,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { tr, setActiveLanguage, I18N, currentTag } = require('../../renderer/i18n/i18n.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { tr, setActiveLanguage, I18N, currentTag } = requireRenderer('i18n/i18n.js');
 
 test('I18N — the hu and en key sets are the same (en does not extend beyond hu)', () => {
     const hu = Object.keys(I18N.hu).sort();
@@ -22,7 +23,7 @@ test('tr — hu by default', () => {
 test('tr — English when en is the active language', () => {
     setActiveLanguage('en');
     assert.equal(tr('bar.launch'), 'Launch');
-    assert.equal(tr('bar.power'), 'System');
+    assert.equal(tr('bar.volume'), 'Volume');
     setActiveLanguage('hu');
 });
 

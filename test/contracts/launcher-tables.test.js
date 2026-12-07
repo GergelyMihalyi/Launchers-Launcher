@@ -21,12 +21,13 @@ const root = path.join(__dirname, '..', '..');
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
-const { EMULATOR_REGISTRY, STORE_SOURCE_IDS } = require('../../launcher-registry.js');
+const { EMULATOR_REGISTRY, STORE_SOURCE_IDS } = require('../../shared/launcher-registry.js');
+const { GAME_PLATFORMS } = require('../../shared/facet-vocabulary.js');
 const {
     GAME_SOURCES, EMULATOR_SOURCES, LAUNCHER_ID_TO_GAMES_SOURCE, LAUNCHER_GAMES_COUNT_CHECK,
 } = require('../../renderer/games-panel/games-panel-sources.js');
 const { GAMES_SOURCE_IDS } = require('../../lib/prefs.js');
-const { DERIVED_RECENT_LAUNCHER_IDS } = require('../../lib/recent/usage.js');
+const { DERIVED_RECENT_LAUNCHER_IDS, READ_TIME_RECENT_IDS } = require('../../lib/recent/usage.js');
 
 // Top-level keys of a `const NAME = { ... };` object literal (at the given indent).
 function objectKeys(src, name, indent) {
@@ -47,9 +48,9 @@ const ipcRegSrc = [read('main.js'), ...listJsFiles(path.join(root, 'lib'))
     .map((rel) => read('lib', rel)).filter((src) => src.includes('ipcMain.'))].join('\n');
 const preloadSrc = read('preload.js');
 
-// The emulator descriptor (lib/launchers/emulator-sources.js) — with the real library modules and a
+// The emulator descriptor (lib/launchers/emulator-sources/) — with the real library modules and a
 // fake context (nothing runs, only the presence of the fields matters).
-const { createEmulatorSources } = require('../../lib/launchers/emulator-sources.js');
+const { createEmulatorSources } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
 const emuSources = createEmulatorSources({ config: { get: (k, d) => d }, workerScans: {}, activeRpcs3ConfigRoot: () => '/x' });
 const sourceIdsWith = (field) => Object.keys(emuSources).filter((id) => emuSources[id][field]);
 // `GAME_LOADERS` = the literal keys (store/retro/custom) + every emulator of the descriptor.
@@ -64,7 +65,7 @@ const storeLaunchKinds = objectKeys(panelSrc.replace(/const send = \{/, 'const S
 const launchKinds = [...storeLaunchKinds, ...EMULATOR_REGISTRY.map((e) => e.id)];
 const countCheck = Object.keys(LAUNCHER_GAMES_COUNT_CHECK);
 const coverKinds = [...[...recentCovers.matchAll(/^\s+kind: '([^']+)'/gm)].map((m) => m[1]), ...sourceIdsWith('cover')];
-// steam/retroarch in usage.js, the derived emulators' via the descriptor's `recent`
+// steam/retroarch in usage.js, the derived / `nativeRecent` emulators' via the descriptor's `recent`
 assert.match(usageSrc, /const FETCHERS = \{ steam: fetchSteamRecent, retroarch: fetchRetroarchRecent \}/);
 const derivedFetchers = ['steam', 'retroarch', ...sourceIdsWith('recent')];
 
@@ -99,9 +100,8 @@ test('the emulator IPC is shared: list/ensure/launch-emulator-*, no per-emulator
         ['ensure-emulator-covers', 'ensureEmulatorCovers', 'invoke'],
         ['launch-emulator-game', 'launchEmulatorGame', 'send'],
     ]) {
-        assert.ok(preloadSrc.includes(`${method}: '${ch}'`), `preload CH: ${method} → ${ch}`);
-        assert.ok(preloadSrc.includes(`${method}: (payload) => ipcRenderer.${kind}(CH.${method}, payload)`),
-            `preload api method is missing: ${method}`);
+        assert.ok(preloadSrc.includes(`${method}: (payload) => ipcRenderer.${kind}('${ch}', payload)`),
+            `preload api method is missing: ${method} → ${ch}`);
         assert.ok(new RegExp(`ipcMain\\.(handle|on)\\('${ch}'`).test(ipcRegSrc), `main-side IPC handler is missing: ${ch}`);
     }
     for (const e of EMULATOR_REGISTRY) {
@@ -130,10 +130,20 @@ test('every emulator source is launchable: startGameLaunch kind + main-side hand
         const { kind } = s.launch({});
         assert.ok(storeLaunchKinds.includes(kind), `startGameLaunch does not know: ${kind}`);
     }
-    // The path-based emulators go through the descriptor's `launch` field; RPCS3 has an explicit
-    // handler (title ID + native/flatpak spec).
-    assert.deepEqual(sorted(emulatorLaunches), sorted(emuIds.filter((id) => id !== 'rpcs3')));
-    assert.match(launchIpc, /function launchRpcs3Game\b/);
+    // Every registry source launches by the descriptor's `launch` field — the path form, or the id form for the `idLaunch` ones
+    // (no per-source handler in launch-ipc.js).
+    assert.deepEqual(sorted(emulatorLaunches), sorted(emuIds));
+    for (const e of EMULATOR_REGISTRY) {
+        const launch = emuSources[e.id].launch;
+        if (e.idLaunch) {
+            assert.equal(typeof launch.spec, 'function', `${e.id}: id launch without spec`);
+            assert.ok(e.launchParams.includes(launch.idParam), `${e.id}: idParam ${launch.idParam} is not a launchParams field`);
+            assert.ok(launch.errorKey, `${e.id}: id launch without errorKey`);
+        } else {
+            assert.equal(typeof launch.args, 'function', `${e.id}: path launch without args`);
+        }
+    }
+    assert.doesNotMatch(launchIpc, /(?<!typeof )source === '/, 'a per-source branch in launch-ipc.js — use the descriptor');
 });
 
 test('network-cover emulators: registry ↔ NETWORK_COVER_ENSURE ↔ IPC ↔ recent-covers', () => {
@@ -158,13 +168,14 @@ test('card quick menu: LAUNCHER_ID_TO_GAMES_SOURCE ↔ LAUNCHER_GAMES_COUNT_CHEC
     for (const id of emuIds) assert.equal(LAUNCHER_ID_TO_GAMES_SOURCE[id], id, `quick menu does not open: ${id}`);
 });
 
-test('the derived "recently played" launchers are known launch kinds, and each has a fetcher', () => {
-    for (const id of DERIVED_RECENT_LAUNCHER_IDS) {
-        assert.ok(launchKinds.includes(id), `DERIVED_RECENT_LAUNCHER_IDS unknown: ${id}`);
+test('the read-time "recently played" launchers are known launch kinds, and each has a fetcher', () => {
+    for (const id of READ_TIME_RECENT_IDS) {
+        assert.ok(launchKinds.includes(id), `READ_TIME_RECENT_IDS unknown: ${id}`);
     }
-    // The registry's `derivedRecent` flag gives the set, but the fetcher is createUsage's
+    for (const id of DERIVED_RECENT_LAUNCHER_IDS) assert.ok(READ_TIME_RECENT_IDS.has(id), `a derived source is not read at read time: ${id}`);
+    // The registry's `derivedRecent` / `nativeRecent` flags give the set, but the fetcher is createUsage's
     // manual FETCHERS table — a missing row would be an `undefined()` call at runtime.
-    assert.deepEqual(sorted(derivedFetchers), sorted([...DERIVED_RECENT_LAUNCHER_IDS]));
+    assert.deepEqual(sorted(derivedFetchers), sorted([...READ_TIME_RECENT_IDS]));
 });
 
 // The custom ROM-folder source: ONE `custom` row in the source table, its own loader +
@@ -184,7 +195,7 @@ test('custom ROM source: source row ↔ GAME_LOADERS ↔ IPC ↔ startGameLaunch
 });
 
 // The descriptor has one entry PER EMULATOR — exactly the registry's emulators; the fields agree
-// with the registry flags (networkCover ↔ ensureCovers, derivedRecent ↔ recent).
+// with the registry flags (networkCover ↔ ensureCovers, derivedRecent / nativeRecent ↔ recent).
 test('emulator descriptor: every registry emulator has an entry + loader, consistent with the flags', () => {
     assert.deepEqual(sorted(Object.keys(emuSources)), sorted(EMULATOR_REGISTRY.map((e) => e.id)));
     for (const e of EMULATOR_REGISTRY) {
@@ -192,9 +203,15 @@ test('emulator descriptor: every registry emulator has an entry + loader, consis
         assert.equal(typeof src.loader.load, 'function', `${e.id}.loader.load`);
         assert.equal(typeof src.loader.invalidate, 'function', `${e.id}.loader.invalidate`);
         assert.equal(!!e.networkCover, typeof src.ensureCovers === 'function', `${e.id}: networkCover ↔ ensureCovers`);
-        assert.equal(!!e.derivedRecent, !!src.recent, `${e.id}: derivedRecent ↔ recent`);
-        if (src.recent) assert.equal(typeof src.invalidateModuleCache, 'function', `${e.id}: derived recent without a module-cache invalidation`);
+        assert.equal(!!(e.derivedRecent || e.nativeRecent), !!src.recent, `${e.id}: derivedRecent / nativeRecent ↔ recent`);
+        assert.ok(!(e.derivedRecent && e.nativeRecent), `${e.id}: derivedRecent AND nativeRecent`);
+        // a derived list is built ON the module's cached scan rows (their play time) — a `nativeRecent` one reads its file fresh
+        if (e.derivedRecent) assert.equal(typeof src.invalidateModuleCache, 'function', `${e.id}: derived recent without a module-cache invalidation`);
         assert.ok(src.library, `${e.id}.library`);
+        // the Games panel filter: a vocabulary id, a `(row) => id` function, or null (a generated entry until it is filled in)
+        assert.ok(Object.hasOwn(src, 'platform'), `${e.id}: no \`platform\` (shared/facet-vocabulary.js id)`);
+        const p = src.platform;
+        assert.ok(p === null || typeof p === 'function' || GAME_PLATFORMS.some((x) => x.id === p), `${e.id}: unknown platform ${p}`);
     }
 });
 

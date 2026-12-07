@@ -42,6 +42,11 @@ test('parseGamePaths — missing block / empty <GamePaths/> -> empty list', () =
     assert.deepEqual(parseGamePaths('<content><GamePaths/></content>'), []);
 });
 
+test('readGameDirs — the game folder\'s system folders (extraDirs) join the list, also without settings.xml; missing ones dropped', () => {
+    const sysDir = tmpDir('gl-cemu-sys-');
+    assert.deepEqual(readGameDirs(tmpDir('gl-cemu-cfg-'), [sysDir, '/does/not/exist', sysDir]), [sysDir]);
+});
+
 test('readGameDirs — only the folders that actually exist, an empty list if settings.xml is missing', () => {
     const configRoot = tmpDir('gl-cemu-cfg-');
     assert.deepEqual(readGameDirs(configRoot), []);
@@ -88,7 +93,7 @@ test('parseMetaXml — title_id + longname_en, a multi-line title joined into on
         'The Wind Waker HD</longname_en>',
         '</menu>',
     ].join('\n');
-    assert.deepEqual(parseMetaXml(xml), { titleId: '0005000010143600', name: 'THE LEGEND OF ZELDA The Wind Waker HD' });
+    assert.deepEqual(parseMetaXml(xml), { titleId: '0005000010143600', name: 'THE LEGEND OF ZELDA The Wind Waker HD', productId: null });
 });
 
 test('parseMetaXml — if longname_en is missing falls back to the next non-empty localization', () => {
@@ -99,12 +104,26 @@ test('parseMetaXml — if longname_en is missing falls back to the next non-empt
         '  <longname_fr type="string" length="512">New SUPER MARIO BROS. U</longname_fr>',
         '</menu>',
     ].join('\n');
-    assert.deepEqual(parseMetaXml(xml), { titleId: '0005000010101e00', name: 'New SUPER MARIO BROS. U' });
+    assert.deepEqual(parseMetaXml(xml), { titleId: '0005000010101e00', name: 'New SUPER MARIO BROS. U', productId: null });
 });
 
-test('parseMetaXml — for empty/bad text { titleId: null, name: null }, never throws', () => {
-    assert.deepEqual(parseMetaXml(''), { titleId: null, name: null });
-    assert.deepEqual(parseMetaXml('not xml'), { titleId: null, name: null });
+test('parseMetaXml — product_code + company_code → the GameTDB id (ARPP01)', () => {
+    const xml = [
+        '<menu>',
+        '  <title_id type="hexBinary" length="8">0005000010101E00</title_id>',
+        '  <product_code type="string" length="32">WUP-U-ARPP</product_code>',
+        '  <company_code type="string" length="8">0001</company_code>',
+        '  <longname_en type="string" length="512">New SUPER MARIO BROS. U</longname_en>',
+        '</menu>',
+    ].join('\n');
+    assert.equal(parseMetaXml(xml).productId, 'ARPP01');
+    // Without the company code there is no id (a half id would match the wrong game).
+    assert.equal(parseMetaXml(xml.replace(/<company_code[^\n]*/, '')).productId, null);
+});
+
+test('parseMetaXml — for empty/bad text { titleId: null, name: null, productId: null }, never throws', () => {
+    assert.deepEqual(parseMetaXml(''), { titleId: null, name: null, productId: null });
+    assert.deepEqual(parseMetaXml('not xml'), { titleId: null, name: null, productId: null });
 });
 
 test('cemuGameLabel — underscore/dot -> space cleanup', () => {
@@ -284,7 +303,7 @@ test('ensureCemuCover — does NOT read a file above MAX_ICON_TGA_BYTES complete
     }
 });
 
-// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources.js).
+// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources/).
 test('cemuGameArgs — flatpak run Cemu -f -g <gamePath>', () => {
     assert.deepEqual(cemuGameArgs('/mnt/Wiiu/Some Game'), [
         'run', 'info.cemu.Cemu', '-f', '-g', '/mnt/Wiiu/Some Game',

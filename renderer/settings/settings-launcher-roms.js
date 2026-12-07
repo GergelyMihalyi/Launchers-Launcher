@@ -1,11 +1,19 @@
 // Custom ROM-folder source for an added launcher (Launchers □ menu → "Assign games"): folders (＋ with the browser, ✕ = remove) → file type
 // (system template OR custom extensions) → launch arguments (`{rom}`) → save. Saving is the `set-custom-game-source` IPC (main normalizes +
-// validates); the games show up in the Games panel's "OTHER" source. Load order: AFTER settings-dir-browse.js, BEFORE settings-launchers.js.
-// Background: docs/dev/launchers/README.md#custom-rom-folders
+// validates); the games show up in the Games panel's "OTHER" source. Background: docs/dev/launchers/README.md#custom-rom-folders
+
+import { navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
+import { refreshCustomGameSourceIds } from '../games-panel/games-panel-sources.js';
+import { currentTag, tr } from '../i18n/i18n.js';
+import { openKeyboard } from '../keyboard.js';
+import { showStatus } from '../toast.js';
+import { $, esc, ignoreError } from '../util.js';
+import { createDirBrowser } from './settings-dir-browse.js';
+import { subviewHint } from './settings-subview-kit.js';
 
 // System templates for the file-type step (the most common emulator formats). The name is a system/brand name (not translated); the
 // extension list shows in the row too.
-const ROM_EXT_PRESETS = [
+export const ROM_EXT_PRESETS = [
     { label: 'Nintendo Switch', exts: ['.nsp', '.xci', '.nro'] },
     { label: 'Nintendo 3DS', exts: ['.3ds', '.cci', '.cia'] },
     { label: 'Nintendo DS', exts: ['.nds'] },
@@ -22,7 +30,7 @@ const ROM_EXT_PRESETS = [
 ];
 
 // Typed extension text → normalized list (`iso` → `.iso`, lowercase, deduped). Pure.
-function parseRomExts(text) {
+export function parseRomExts(text) {
     const out = [];
     for (const raw of String(text || '').split(/[\s,;]+/)) {
         if (!raw) continue;
@@ -38,7 +46,7 @@ function parseRomExts(text) {
  * @param {() => void} o.scroll scrolls the focused row into view
  * @param {(gp: any) => void} o.onClose the flow closed (○ on the first step / after saving)
  */
-function createLauncherRomsFlow({ isActive, scroll, onClose }) {
+export function createLauncherRomsFlow({ isActive, scroll, onClose }) {
     const ui = { content: 'settingsContent', title: 'settingsPanelTitle', hint: 'settingsPanelHint' };
     /** @type {null | { step: string, launcher: { id: string, name: string }, dirs: string[], exts: string[], argsTemplate: string, focus: number }} */
     let st = null;
@@ -223,8 +231,4 @@ function createLauncherRomsFlow({ isActive, scroll, onClose }) {
         // Only for the renderer-smoke test: draws one step directly (without IPC).
         _show: (state) => { st = state; render(); },
     };
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { ROM_EXT_PRESETS, parseRomExts });
 }

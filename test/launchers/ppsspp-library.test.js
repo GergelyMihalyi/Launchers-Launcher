@@ -1,9 +1,8 @@
 'use strict';
 
-// Test coverage of `lib/launchers/ppsspp-library.js`: `.pbp` header offset extraction (`buildFakePbp`),
-// the two-level ISO9660 (`PSP_GAME/`) traversal (`buildPspIso`), and CSO block decoding
-// (`buildFakeCso` — compresses the ISO fixture with zlib raw deflate, and the decoded content
-// must be byte-identical). The PARAM.SFO parser is in `test/launchers/shared/param-sfo.test.js`,
+// Test coverage of `lib/launchers/ppsspp-library.js`: the two-level ISO9660 (`PSP_GAME/`) traversal (`buildPspIso`), and a `.cso`
+// through the shared reader (`buildFakeCso` compresses the ISO fixture; the CSO formats themselves: test/launchers/shared/cso-reader.test.js). The
+// PARAM.SFO parser is in `test/launchers/shared/param-sfo.test.js`, the `.pbp` reader in `test/launchers/shared/pbp-reader.test.js`,
 // the shared fixtures in `test/helpers/fixtures.js`.
 
 const test = require('node:test');
@@ -11,16 +10,14 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { tmpDir, withTempHome, writeFile } = require('../helpers/fs.js');
-const { buildFakeIso, buildFakeParamSfo } = require('../helpers/fixtures.js');
-const zlib = require('zlib');
+const { buildFakeIso, buildFakeParamSfo, buildFakePbp, buildFakeCso } = require('../helpers/fixtures.js');
 const {
     parsePinnedPaths, parseRecentFiles, parsePlayTime, readGameDirs,
-    extractPbpMeta, extractDiscMeta, ppssppGameLabel, ppssppGameId, findInstalledGames,
-    recentFromGames, ppssppCoverPath, resolvePpssppCover, ensurePpssppCover,
+    extractDiscMeta, ppssppGameId, findInstalledGames,
+    ppssppCoverPath, resolvePpssppCover, ensurePpssppCover,
     ppssppGameArgs,
 } = require('../../lib/launchers/ppsspp-library.js');
-
-const SECTOR = 2048;
+const { scanRecentFor } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
 
 // A PSP UMD image: `PSP_GAME/PARAM.SFO` + optional `PSP_GAME/ICON0.PNG` (the PSP counterpart of
 // the PS3 `PS3_GAME/` pattern); `noPspGame` -> an empty `PSP_GAME` folder.
@@ -31,52 +28,6 @@ function buildPspIso({ paramSfo, icon0, noMagic = false, noPspGame = false } = {
         if (icon0) game['ICON0.PNG'] = icon0;
     }
     return buildFakeIso({ PSP_GAME: game }, { noMagic });
-}
-
-// Builds a CSO from an ISO buffer (raw deflate, the real `.cso` format, see the lib's header
-// comment) — the same content, just compressed, so the byte-identity of the decoding
-// can be checked.
-function buildFakeCso(isoBuf, blockSize = SECTOR) {
-    const numBlocks = Math.ceil(isoBuf.length / blockSize);
-    const blocks = [];
-    for (let i = 0; i < numBlocks; i++) {
-        const start = i * blockSize;
-        let block = isoBuf.subarray(start, Math.min(start + blockSize, isoBuf.length));
-        if (block.length < blockSize) {
-            const padded = Buffer.alloc(blockSize);
-            block.copy(padded);
-            block = padded;
-        }
-        blocks.push(zlib.deflateRawSync(block));
-    }
-    const headerSize = 24;
-    let offset = headerSize + (numBlocks + 1) * 4;
-    const offsets = [];
-    for (let i = 0; i < numBlocks; i++) { offsets.push(offset); offset += blocks[i].length; }
-    offsets.push(offset);
-    const header = Buffer.alloc(headerSize);
-    Buffer.from('CISO', 'ascii').copy(header, 0);
-    header.writeUInt32LE(headerSize, 4);
-    header.writeBigUInt64LE(BigInt(isoBuf.length), 8);
-    header.writeUInt32LE(blockSize, 16);
-    header[20] = 1; // version
-    header[21] = 0; // align
-    const indexBuf = Buffer.alloc((numBlocks + 1) * 4);
-    offsets.forEach((o, i) => indexBuf.writeUInt32LE(o, i * 4));
-    return Buffer.concat([header, indexBuf, ...blocks]);
-}
-
-function buildFakePbp({ paramSfo, icon0 }) {
-    const header = Buffer.alloc(40);
-    Buffer.from([0x00, 0x50, 0x42, 0x50]).copy(header, 0); // "\0PBP"
-    header.writeUInt32LE(0x00010001, 4);
-    const iconBuf = icon0 || Buffer.alloc(0);
-    const sfoStart = 40;
-    const iconStart = sfoStart + paramSfo.length;
-    const end = iconStart + iconBuf.length;
-    const offsets = [sfoStart, iconStart, end, end, end, end, end, end];
-    offsets.forEach((o, i) => header.writeUInt32LE(o, 8 + i * 4));
-    return Buffer.concat([header, paramSfo, iconBuf]);
 }
 
 function writeTempFile(name, buf) {
@@ -121,6 +72,11 @@ test('readGameDirs — only the folders that actually exist, deduped', () => {
     assert.deepEqual(readGameDirs(configRoot), [romsDir]);
 });
 
+test('readGameDirs — the game folder\'s system folders (extraDirs) join the list, also without ppsspp.ini; missing ones dropped', () => {
+    const sysDir = tmpDir('gl-ppsspp-sys-');
+    assert.deepEqual(readGameDirs(tmpDir('gl-ppsspp-cfg-'), [sysDir, '/does/not/exist', sysDir]), [sysDir]);
+});
+
 test('readGameDirs — missing ppsspp.ini -> empty list, does not throw', () => {
     assert.deepEqual(readGameDirs(tmpDir('gl-ppsspp-empty-')), []);
 });
@@ -159,21 +115,6 @@ test('readGameDirs — the parent folder of [Recent] is a source too (portal pat
     assert.deepEqual(readGameDirs(configRoot), [romsDir]);
 });
 
-test('extractPbpMeta — the embedded PARAM.SFO + ICON0.PNG extracted', () => {
-    const sfo = buildFakeParamSfo({ DISC_ID: 'NPUH10086', TITLE: 'Homebrew Test' });
-    const icon = Buffer.from('fake-icon-bytes');
-    const pbpPath = writeTempFile('EBOOT.PBP', buildFakePbp({ paramSfo: sfo, icon0: icon }));
-    const meta = extractPbpMeta(pbpPath);
-    assert.equal(meta.sfo.DISC_ID, 'NPUH10086');
-    assert.equal(meta.sfo.TITLE, 'Homebrew Test');
-    assert.ok(meta.icon.equals(icon));
-});
-
-test('extractPbpMeta — bad magic -> null', () => {
-    const p = writeTempFile('bad.pbp', Buffer.from('not-a-pbp-file'));
-    assert.equal(extractPbpMeta(p), null);
-});
-
 test('extractDiscMeta — .iso: PSP_GAME/PARAM.SFO + PSP_GAME/ICON0.PNG with a two-level ISO9660 traversal', () => {
     const sfo = buildFakeParamSfo({ DISC_ID: 'ULES00789', TITLE: 'Dragon Ball Z Shin Budokai 2' });
     const icon = Buffer.from('fake-icon-bytes-iso');
@@ -208,10 +149,6 @@ test('extractDiscMeta — .cso: the CSO block decoding gives a byte-identical re
 
 test('extractDiscMeta — unknown extension -> null', () => {
     assert.equal(extractDiscMeta('/tmp/whatever.txt'), null);
-});
-
-test('ppssppGameLabel — extension stripped, _/. -> space', () => {
-    assert.equal(ppssppGameLabel('Some_Game.Name.iso'), 'Some Game Name');
 });
 
 test('ppssppGameId — DISC_ID if present; otherwise a path-hash substitute', () => {
@@ -260,7 +197,8 @@ test('findInstalledGames — no pinned folder, empty PSP/GAME -> empty list, doe
     assert.deepEqual(findInstalledGames(configRoot), []);
 });
 
-test('recentFromGames — only the entries with lastPlayedAt, in descending order', () => {
+// "Recently played" = the descriptor's derived `recent` over the scanned rows' `[PlayTime]` (lib/launchers/emulator-sources/).
+test('scanRecentFor(ppsspp) — only the entries with lastPlayedAt, in descending order', () => {
     const configRoot = tmpDir('gl-ppsspp-recent-cfg-');
     fs.mkdirSync(path.join(configRoot, 'PSP', 'SYSTEM'), { recursive: true });
     const romsDir = tmpDir('gl-ppsspp-recent-roms-');
@@ -275,7 +213,7 @@ test('recentFromGames — only the entries with lastPlayedAt, in descending orde
         'ULES00789 = 100,1000',
         'ULUS10001 = 200,2000',
     ].join('\r\n'));
-    const recent = recentFromGames(findInstalledGames(configRoot), 3);
+    const recent = scanRecentFor('ppsspp', findInstalledGames(configRoot), 3);
     assert.equal(recent.length, 2);
     assert.equal(recent[0].name, 'Game B'); // 2000 > 1000
     assert.equal(recent[0].kind, 'ppsspp');
@@ -306,7 +244,7 @@ test('ensurePpssppCover — missing id or empty icon -> null', () => {
     assert.equal(ensurePpssppCover('X', null), null);
 });
 
-// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources.js).
+// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources/).
 test('ppssppGameArgs — flatpak run PPSSPP --fullscreen <discPath>', () => {
     assert.deepEqual(ppssppGameArgs('/roms/psp/game.iso'), [
         'run', 'org.ppsspp.PPSSPP', '--fullscreen', '/roms/psp/game.iso',

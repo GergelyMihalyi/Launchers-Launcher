@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createLauncherVariantHandlers } = require('../../lib/ipc/launcher-variant-ipc.js');
 const { createLauncherManageHandlers } = require('../../lib/ipc/launcher-manage-ipc.js');
-const realLib = require('../../lib/launcher-list.js');
+const realLib = require('../../lib/launcher-list/launcher-list.js');
 const { fakeDeps } = require('../helpers/launcher-list-deps.js');
 
 const createLauncherVariantHandlersFor = (deps) => createLauncherVariantHandlers({
@@ -83,6 +83,22 @@ for (const installed of ['both', 'native', false]) {
     });
 }
 
+test('repairLauncherVariants — an added launcher with a Flathub-renamed app id is rewritten (no detection needed)', async () => {
+    const deps = dualDeps('both');
+    deps.launcherCatalog.push({
+        id: 'jellyfin', cmd: 'flatpak', args: ['run', 'org.jellyfin.JellyfinDesktop'],
+        renamedFrom: ['com.github.iwalton3.jellyfin-media-player'],
+    });
+    deps.customLaunchers.push({ id: 'jellyfin', name: 'JF', hint: '', icon: '', cmd: 'flatpak', args: ['run', 'com.github.iwalton3.jellyfin-media-player'], custom: true });
+    const handlers = createLauncherVariantHandlersFor(deps);
+    await handlers.repairLauncherVariants();
+    assert.deepEqual(deps.customLaunchers[1].args, ['run', 'org.jellyfin.JellyfinDesktop']);
+    assert.equal(deps.customLaunchers[0].cmd, 'steam'); // the rest untouched
+    assert.equal(deps.reloadCalls.length, 1);
+    assert.equal(deps.sent.filter((m) => m.channel === 'launchers-changed').length, 1);
+    assert.ok(deps.logs.some((l) => /renamed on Flathub/.test(l)), deps.logs.join('\n'));
+});
+
 // --- Manually specified native launcher ---
 function pathDeps({ installed = false, active = true, executableOk = true } = {}) {
     const deps = dualDeps(installed);
@@ -91,6 +107,7 @@ function pathDeps({ installed = false, active = true, executableOk = true } = {}
         readLauncherPaths: () => ({ ...paths }),
         writeLauncherPath: (id, p) => { if (p) paths[id] = p; else delete paths[id]; },
         checkLauncherExecutable: () => (executableOk ? { ok: true } : { ok: false, reason: 'not executable' }),
+        makeAppImageExecutable: () => false,
         findLauncherExecutables: (dir) => ({ guess: false, items: [{ path: `${dir}/steam`, name: 'steam' }] }),
         detectLauncherInstall: async () => ({ installed, nativeCmd: null }),
     });

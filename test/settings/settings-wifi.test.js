@@ -5,9 +5,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { requireRenderer } = require('../helpers/renderer-env.js');
 
-globalThis.SETTINGS_VIEWS = {};
-const { wifiNavRows, wifiState, wifiRowKey, wifiFocusIndex, wifiRetryWithPassword } = require('../../renderer/settings/settings-wifi.js');
+const { wifiNavRows, wifiState, wifiRowKey, wifiFocusIndex, wifiRetryWithPassword } = requireRenderer('settings/settings-wifi.js');
 
 const net = (ssid, active = false) => ({ ssid, signal: 80, active, saved: true });
 

@@ -6,11 +6,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { requireRenderer } = require('../helpers/renderer-env.js');
 const {
     GAME_SOURCES, SOURCE_FILTER_LABELS, EMULATOR_SOURCES, EMULATOR_SOURCE_BY_ID,
     EMULATOR_SOURCE_BY_TYPE, LAUNCHER_ID_TO_GAMES_SOURCE, HEROIC_SOURCE_PRIORITY, pickHeroicSource,
     gameRowKey, gameListRowFromApi,
-} = require('../../renderer/games-panel/games-panel-sources.js');
+    launcherGameCounts,
+} = requireRenderer('games-panel/games-panel-sources.js');
 
 test('GAME_SOURCES — every entry has id/label/launch, and launch gives a valid shape', () => {
     assert.ok(GAME_SOURCES.length >= 2);
@@ -64,7 +66,7 @@ test('gameListRowFromApi — does not drop a SINGLE field of list-games (source-
 // openGamesPanelForLauncher) reads this table — every entry must point only to a source id
 // that the games-panel filter model actually knows.
 test('LAUNCHER_ID_TO_GAMES_SOURCE — every value is a valid source filter ("retro" or a GAME_SOURCES id or a list-type launcher)', () => {
-    const { EMULATOR_REGISTRY } = require('../../launcher-registry.js');
+    const { EMULATOR_REGISTRY } = require('../../shared/launcher-registry.js');
     const knownFilters = new Set(['retro', ...EMULATOR_REGISTRY.map((e) => e.id)]);
     for (const s of GAME_SOURCES) knownFilters.add(s.id);
     assert.ok(Object.keys(LAUNCHER_ID_TO_GAMES_SOURCE).length > 0);
@@ -129,7 +131,7 @@ test('EMULATOR_SOURCES — the network-downloading launchers (ryujinx/pcsx2/dolp
 
 // Custom ROM-folder source: the rows of `list-custom-games` → `custom-game` rows.
 test('customGameRowsFromApi — badge = the launcher name in uppercase, a game of a launcher that is no longer added is dropped', () => {
-    const { customGameRowsFromApi, EMULATOR_SOURCE_BY_TYPE } = require('../../renderer/games-panel/games-panel-sources.js');
+    const { customGameRowsFromApi, EMULATOR_SOURCE_BY_TYPE } = requireRenderer('games-panel/games-panel-sources.js');
     const rows = customGameRowsFromApi([
         { id: 'p:1', launcherId: 'custom-citron', name: 'Zelda', path: '/r/z.nsp', cover: null },
         { id: 'p:2', launcherId: 'torolt', name: 'X', path: '/r/x.nsp', cover: null },
@@ -139,4 +141,15 @@ test('customGameRowsFromApi — badge = the launcher name in uppercase, a game o
     assert.deepEqual(src.launch(rows[0]), { kind: 'custom', params: { launcherId: 'custom-citron', path: '/r/z.nsp' } });
     assert.equal(`${src.keyPrefix}-${rows[0][src.idField]}`, 'custom-game-p:1', 'the favorite key = the recent key of main');
     assert.deepEqual(customGameRowsFromApi(null, []), []);
+});
+
+test('launcherGameCounts — Steam / Heroic (all three stores) / Lutris from list-games, RetroArch = the systems\' sum, emulators, custom', () => {
+    const c = launcherGameCounts({
+        games: [{ source: 'steam' }, { source: 'steam' }, { source: 'gog' }, { source: 'legendary' }, { source: 'lutris' }],
+        retroSystems: [{ count: 10 }, { count: 5 }],
+        emulators: { pcsx2: 3 },
+        custom: [{ launcherId: 'custom-x' }, { launcherId: 'custom-x' }],
+    });
+    assert.deepEqual(c, { pcsx2: 3, steam: 2, heroic: 2, lutris: 1, retroarch: 15, 'custom-x': 2 });
+    assert.deepEqual(launcherGameCounts({}), { steam: 0, heroic: 0, lutris: 0, retroarch: 0 });
 });

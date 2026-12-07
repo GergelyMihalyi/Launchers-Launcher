@@ -1,6 +1,6 @@
 'use strict';
 
-// lib/prefs.js — reader/writer of the `theme` + `feedback` config keys (on top of lib/config.js).
+// lib/prefs.js — the validated preference readers/writers (on top of lib/config/config.js).
 // XDG_CONFIG_HOME is pointed at a temp directory BEFORE the `require` (like config.test.js).
 
 const test = require('node:test');
@@ -10,32 +10,8 @@ const path = require('path');
 const { tmpDir, useTempConfigHome, writeRawConfigKey } = require('./helpers/fs.js');
 
 const { reset } = useTempConfigHome('gl-prefs-');
-const config = require('../lib/config.js');
+const config = require('../lib/config/config.js');
 const prefs = require('../lib/prefs.js');
-
-test('getTheme — neon is returned for a missing key', () => {
-    reset();
-    assert.deepEqual(prefs.getTheme(), { theme: 'neon' });
-});
-
-test('setTheme — saves and returns a valid id; unknown -> neon', () => {
-    reset();
-    assert.deepEqual(prefs.setTheme('nintendo'), { theme: 'nintendo' });
-    assert.deepEqual(prefs.getTheme(), { theme: 'nintendo' });
-    assert.deepEqual(prefs.setTheme('no-such-theme'), { theme: 'neon' });
-    assert.deepEqual(prefs.getTheme(), { theme: 'neon' });
-});
-
-test('getTheme — a saved value outside the manifest falls back to neon too', () => {
-    reset();
-    config.set('theme', { theme: 'some-old-theme' });
-    assert.deepEqual(prefs.getTheme(), { theme: 'neon' });
-});
-
-test('THEME_IDS — from the manifest, contains neon', () => {
-    assert.ok(prefs.THEME_IDS.includes('neon'));
-    assert.ok(prefs.THEME_IDS.length >= 5);
-});
 
 test('getFeedback — missing key: sound/rumble/motion ON, contrast OFF', () => {
     reset();
@@ -52,23 +28,6 @@ test('setFeedback — field merge, boolean only; the other fields stay', () => {
     // a non-boolean value does not overwrite
     assert.deepEqual(prefs.setFeedback({ sound: 'igen' }),
         { sound: false, rumble: true, motion: true, contrast: true, slowRepeat: false, screenReader: false });
-});
-
-test('getRecentGamesUi — missing key: all 3 bars ON', () => {
-    reset();
-    assert.deepEqual(prefs.getRecentGamesUi(),
-        { continueBar: true, gamesPanelRecent: true, launcherRecent: true });
-});
-
-test('setRecentGamesUi — field merge, boolean only; the other fields stay', () => {
-    reset();
-    assert.deepEqual(prefs.setRecentGamesUi({ continueBar: false }),
-        { continueBar: false, gamesPanelRecent: true, launcherRecent: true });
-    assert.deepEqual(prefs.setRecentGamesUi({ launcherRecent: false }),
-        { continueBar: false, gamesPanelRecent: true, launcherRecent: false });
-    // a non-boolean value does not overwrite
-    assert.deepEqual(prefs.setRecentGamesUi({ gamesPanelRecent: 'igen' }),
-        { continueBar: false, gamesPanelRecent: true, launcherRecent: false });
 });
 
 test('getMainController — missing key / invalid MAC -> null', () => {
@@ -139,73 +98,6 @@ test('getUiScale / setUiScale — whitelist, default normal', () => {
     assert.equal(prefs.getUiScale(), 'normal');
     writeRawConfigKey(config.CONFIG_FILE, 'uiScale', ['array']);
     assert.equal(prefs.getUiScale(), 'normal');
-});
-
-test('getBackground / setBackground — per-theme map, none default, builtin whitelist, custom path', () => {
-    reset();
-    assert.deepEqual(prefs.getBackground('neon'), { type: 'none' });
-    assert.deepEqual(prefs.getBackgroundMap(), {});
-
-    const builtinId = prefs.backgroundManifest[0].id;
-    assert.deepEqual(prefs.setBackground('neon', { type: 'builtin', id: builtinId }), { type: 'builtin', id: builtinId });
-    assert.deepEqual(prefs.getBackground('neon'), { type: 'builtin', id: builtinId });
-    // other theme untouched
-    assert.deepEqual(prefs.getBackground('nord'), { type: 'none' });
-
-    // separate per theme
-    prefs.setBackground('nord', { type: 'custom', path: '/home/x/Pictures/a.jpg' });
-    assert.deepEqual(prefs.getBackground('nord'), { type: 'custom', path: '/home/x/Pictures/a.jpg' });
-    assert.deepEqual(prefs.getBackground('neon'), { type: 'builtin', id: builtinId });
-    assert.deepEqual(prefs.getBackgroundMap(), {
-        neon: { type: 'builtin', id: builtinId },
-        nord: { type: 'custom', path: '/home/x/Pictures/a.jpg' },
-    });
-
-    // unknown builtin id / empty path / wrong type -> none (and deletes the key)
-    assert.deepEqual(prefs.setBackground('neon', { type: 'builtin', id: 'no-such' }), { type: 'none' });
-    assert.deepEqual(prefs.getBackground('neon'), { type: 'none' });
-    assert.deepEqual(prefs.getBackgroundMap(), { nord: { type: 'custom', path: '/home/x/Pictures/a.jpg' } });
-
-    // explicit 'none' -> deletes the theme's key
-    assert.deepEqual(prefs.setBackground('nord', { type: 'none' }), { type: 'none' });
-    assert.deepEqual(prefs.getBackgroundMap(), {});
-
-    // a saved value broken by hand -> empty map (no throw)
-    writeRawConfigKey(config.CONFIG_FILE, 'background', ['array']);
-    assert.deepEqual(prefs.getBackgroundMap(), {});
-    assert.deepEqual(prefs.getBackground('neon'), { type: 'none' });
-});
-
-test('listBuiltinBackgrounds — the data/backgrounds.json manifest', () => {
-    assert.ok(Array.isArray(prefs.listBuiltinBackgrounds()));
-    assert.ok(prefs.listBuiltinBackgrounds().length > 0);
-});
-
-test('listCustomBackgrounds — missing ~/Pictures/launchers-launcher/ folder: empty list, does not throw', () => {
-    const homeDir = tmpDir('gl-prefs-home-');
-    assert.deepEqual(prefs.listCustomBackgrounds(homeDir), []);
-});
-
-test('listCustomBackgrounds — returns only files with an image extension, in name order, with an absolute path', () => {
-    const homeDir = tmpDir('gl-prefs-home-');
-    const dir = path.join(homeDir, 'Pictures', 'launchers-launcher');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'b.png'), '');
-    fs.writeFileSync(path.join(dir, 'a.JPG'), ''); // case-insensitive extension
-    fs.writeFileSync(path.join(dir, 'c.webp'), '');
-    fs.writeFileSync(path.join(dir, 'readme.txt'), ''); // not an image -> skipped
-    assert.deepEqual(prefs.listCustomBackgrounds(homeDir), [
-        { name: 'a.JPG', path: path.join(dir, 'a.JPG') },
-        { name: 'b.png', path: path.join(dir, 'b.png') },
-        { name: 'c.webp', path: path.join(dir, 'c.webp') },
-    ]);
-});
-
-test('listCustomBackgrounds — a non-ENOENT error (e.g. a file in place of the folder) is rethrown', () => {
-    const homeDir = tmpDir('gl-prefs-home-');
-    fs.mkdirSync(path.join(homeDir, 'Pictures'), { recursive: true });
-    fs.writeFileSync(path.join(homeDir, 'Pictures', 'launchers-launcher'), ''); // a file, not a folder
-    assert.throws(() => prefs.listCustomBackgrounds(homeDir));
 });
 
 test('getControllerAutostart — true for a missing key (default behavior)', () => {

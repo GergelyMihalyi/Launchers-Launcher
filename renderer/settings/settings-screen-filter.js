@@ -1,7 +1,11 @@
-// Settings → Display and audio → "Brightness" + "Night mode": a SOFTWARE filter — two `pointer-events: none` layers on top of the launcher
-// window (above the screensaver, below the fatal error overlay; styles/07-screen-overlays.css), the monitor panel does not dim, it has no effect
+// Settings → Appearance → "Brightness" + "Night mode": a SOFTWARE filter — two `pointer-events: none` layers on top of the launcher window
+// (above the screensaver, below the fatal error overlay; styles/07-screen-overlays.css), the monitor panel does not dim, it has no effect
 // on a launched game. DDC/CI is deliberately not used (the monitors did not answer reliably). `screenDim` — a black layer; `nightMode` — an
-// orange layer with `mix-blend-mode: multiply`. Load order: AFTER settings-toggle.js, BEFORE ipc.js.
+// orange layer with `mix-blend-mode: multiply`.
+
+import { $ } from '../util.js';
+import { createPrefSelectSubview } from './settings-toggle.js';
+import { SETTINGS_VIEWS } from './settings.js';
 
 const NIGHT_MODE_ALPHA = [0, 0.3, 0.55]; // off / mild / strong
 
@@ -25,8 +29,7 @@ SETTINGS_VIEWS['screen-dim'] = createPrefSelectSubview({
         { id: 60, labelKey: 'sv.bright40' },
     ],
     defaultValue: 0,
-    get: () => window.launcher.getScreenDim(),
-    set: (v) => window.launcher.setScreenDim(v),
+    pref: 'screenDim',
     apply: (v) => applyScreenDim(v),
 });
 
@@ -39,7 +42,6 @@ SETTINGS_VIEWS['night-mode'] = createPrefSelectSubview({
         { id: 2, labelKey: 'sv.nightStrong' },
     ],
     defaultValue: 0,
-    get: () => window.launcher.getNightMode(),
-    set: (v) => window.launcher.setNightMode(v),
+    pref: 'nightMode',
     apply: (v) => applyNightMode(v),
 });

@@ -1,12 +1,14 @@
 'use strict';
 
-// lib/recent/usage.js — the `usage`/`recentGames` bookkeeping + decorating the launcher payload.
+// lib/recent/usage.js — the `usage`/`recentGames` bookkeeping + the launcher payload's `running` flag.
 // The `createUsage()` factory gets an injectable `config` + fetch thunks; here we test it with an
 // in-memory fake config (no disk, no real library).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createUsage, DERIVED_RECENT_TTL_MS, MAX_SESSION_MS, mergeRecentGameLists } = require('../../lib/recent/usage.js');
+const {
+    createUsage, DERIVED_RECENT_TTL_MS, MAX_SESSION_MS, mergeRecentGameLists, withOwnLaunchTimes,
+} = require('../../lib/recent/usage.js');
 
 function fakeConfig(initial = {}) {
     const store = JSON.parse(JSON.stringify(initial));
@@ -20,59 +22,25 @@ function fakeConfig(initial = {}) {
     };
 }
 
-test('decorateLaunchers — usage/running/recentGames for every launcher', () => {
-    const config = fakeConfig({
-        usage: { steam: { count: 3, lastLaunchedAt: '2026-01-01T00:00:00.000Z' } },
-        recentGames: { heroic: [{ key: 'heroic-game-x', name: 'X' }] },
-    });
-    const u = createUsage({ config, fetchSteamRecent: () => [{ key: 's1' }], fetchRetroarchRecent: () => [] });
-    const out = u.decorateLaunchers(
-        [{ id: 'steam' }, { id: 'heroic' }, { id: 'retroarch' }],
-        new Set(['heroic']),
-    );
-    assert.deepEqual(out[0].usage, { count: 3, lastLaunchedAt: '2026-01-01T00:00:00.000Z' });
-    assert.equal(out[0].running, false);
-    assert.deepEqual(out[0].recentGames, [{ key: 's1' }]);      // steam: derived
-    assert.equal(out[1].running, true);
-    assert.deepEqual(out[1].recentGames, [{ key: 'heroic-game-x', name: 'X' }]); // heroic: stored
-    assert.equal(out[2].usage, null);
-    assert.deepEqual(out[2].recentGames, []);                   // retroarch: derived (empty)
+test('decorateLaunchers — `running` for every launcher, from the runningIds Set', () => {
+    const u = createUsage({ config: fakeConfig({}), fetchSteamRecent: () => [], fetchRetroarchRecent: () => [] });
+    const out = u.decorateLaunchers([{ id: 'steam' }, { id: 'heroic' }], new Set(['heroic']));
+    assert.deepEqual(out, [{ id: 'steam', running: false }, { id: 'heroic', running: true }]);
 });
 
-test('decorateLaunchers — pcsx2 is a derived source too (like steam/retroarch)', () => {
-    const config = fakeConfig({});
+test('globalRecentGames — the derived sources (steam / pcsx2 / rpcs3 / duckstation …) + the stored recentGames, newest first', () => {
+    const at = (d) => `2026-0${d}-01T00:00:00.000Z`;
+    const config = fakeConfig({ recentGames: { heroic: [{ key: 'heroic-game-x', name: 'X', lastLaunchedAt: at(5) }] } });
     const u = createUsage({
-        config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => [],
+        config, fetchSteamRecent: () => [{ key: 's1', lastLaunchedAt: at(1) }], fetchRetroarchRecent: () => [],
         emulatorFetchers: {
-            pcsx2: () => [{ key: 'pcsx2-game-SCUS-97472' }],
+            pcsx2: () => [{ key: 'pcsx2-game-SCUS-97472', lastLaunchedAt: at(4) }],
+            rpcs3: () => [{ key: 'rpcs3-game-BCES00510', lastLaunchedAt: at(3) }],
+            duckstation: () => [{ key: 'duckstation-game-SLUS-00821', lastLaunchedAt: at(2) }],
         },
     });
-    const out = u.decorateLaunchers([{ id: 'pcsx2' }], new Set());
-    assert.deepEqual(out[0].recentGames, [{ key: 'pcsx2-game-SCUS-97472' }]);
-});
-
-test('decorateLaunchers — rpcs3 is a derived source too (like steam/retroarch/pcsx2)', () => {
-    const config = fakeConfig({});
-    const u = createUsage({
-        config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => [],
-        emulatorFetchers: {
-            rpcs3: () => [{ key: 'rpcs3-game-BCES00510' }],
-        },
-    });
-    const out = u.decorateLaunchers([{ id: 'rpcs3' }], new Set());
-    assert.deepEqual(out[0].recentGames, [{ key: 'rpcs3-game-BCES00510' }]);
-});
-
-test('decorateLaunchers — duckstation is a derived source too (like steam/retroarch/pcsx2/rpcs3/ppsspp)', () => {
-    const config = fakeConfig({});
-    const u = createUsage({
-        config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => [],
-        emulatorFetchers: {
-            duckstation: () => [{ key: 'duckstation-game-SLUS-00821' }],
-        },
-    });
-    const out = u.decorateLaunchers([{ id: 'duckstation' }], new Set());
-    assert.deepEqual(out[0].recentGames, [{ key: 'duckstation-game-SLUS-00821' }]);
+    assert.deepEqual(u.globalRecentGames(10).map((g) => g.key),
+        ['heroic-game-x', 'pcsx2-game-SCUS-97472', 'rpcs3-game-BCES00510', 'duckstation-game-SLUS-00821', 's1']);
 });
 
 test('recordUsage — increment + timestamp, another id untouched', () => {
@@ -91,6 +59,17 @@ test('recordUsage — preserves the playtime fields (spread ...prev)', () => {
     assert.equal(config.store.usage.steam.count, 2);
     assert.equal(config.store.usage.steam.totalMs, 999);
     assert.equal(config.store.usage.steam.lastSessionMs, 111);
+});
+
+test('recordUsage — the shown name is kept in the entry; a later launch without one keeps it', () => {
+    const config = fakeConfig({});
+    const u = createUsage({ config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => [] });
+    u.recordUsage('pcsx2-game-SLUS-21548', 'Okami');
+    u.recordUsage('pcsx2-game-SLUS-21548');
+    assert.equal(config.store.usage['pcsx2-game-SLUS-21548'].name, 'Okami');
+    assert.equal(config.store.usage['pcsx2-game-SLUS-21548'].count, 2);
+    u.recordUsage('lutris', '');
+    assert.equal('name' in config.store.usage.lutris, false);
 });
 
 test('recordUsageDuration — additive totalMs + lastSessionMs, count/lastLaunchedAt untouched', () => {
@@ -224,6 +203,50 @@ test('globalRecentGames — mixes in EVERY stored (non-derived) recentGames sour
     );
 });
 
+// `nativeRecent` (Ryujinx, Cemu): the launch-time list is still booked AND their own bookkeeping is merged in at read time.
+test('nativeRecent — recordRecentGame still books, globalRecentGames merges both lists (the newer of a game wins)', () => {
+    const config = fakeConfig({
+        usage: { 'ryujinx-game-0100F2C0115B6000': { lastLaunchedAt: '2026-12-03T21:10:55.000Z' } },
+        recentGames: { ryujinx: [
+            { key: 'ryujinx-game-p:0e4d97d5a4720540', name: 'No title id', lastLaunchedAt: '2026-12-01T10:00:00.000Z' },
+            { key: 'ryujinx-game-0100F2C0115B6000', name: 'TotK', lastLaunchedAt: '2026-12-03T21:10:55.000Z' },
+        ] },
+    });
+    const u = createUsage({
+        config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => [],
+        emulatorFetchers: {
+            // a later own record (Ryujinx wrote it at the start) + a game played OUTSIDE the launcher
+            ryujinx: () => [
+                { key: 'ryujinx-game-0100F2C0115B6000', name: 'TotK', lastLaunchedAt: '2026-12-03T21:11:06.000Z' },
+                { key: 'ryujinx-game-01008CF01BAAC000', name: 'EoW', lastLaunchedAt: '2026-12-02T19:12:15.000Z' },
+            ],
+            cemu: () => [{ key: 'cemu-game-0005000010143600', name: 'WW', lastLaunchedAt: '2026-09-14T07:40:00.000Z' }],
+        },
+    });
+    assert.deepEqual(u.globalRecentGames(10).map((g) => [g.key, g.lastLaunchedAt]), [
+        ['ryujinx-game-0100F2C0115B6000', '2026-12-03T21:11:06.000Z'],
+        ['ryujinx-game-01008CF01BAAC000', '2026-12-02T19:12:15.000Z'],
+        ['ryujinx-game-p:0e4d97d5a4720540', '2026-12-01T10:00:00.000Z'],
+        ['cemu-game-0005000010143600', '2026-09-14T07:40:00.000Z'],
+    ]);
+    assert.equal(u.recordRecentGame({ launcherId: 'cemu', key: 'cemu-game-x', name: 'X', kind: 'cemu', params: {} }), true);
+    assert.equal(config.store.recentGames.cemu[0].key, 'cemu-game-x');
+});
+
+test('nativeRecent — a closed session invalidates its read-time list (the appId convention)', () => {
+    let calls = 0;
+    const u = createUsage({
+        config: fakeConfig({}), fetchSteamRecent: () => [], fetchRetroarchRecent: () => [],
+        emulatorFetchers: { ryujinx: () => { calls++; return []; } },
+    });
+    u.derivedRecentGames('ryujinx');
+    u.derivedRecentGames('ryujinx');
+    assert.equal(calls, 1);
+    u.invalidateDerivedRecent('ryujinx-game-0100F2C0115B6000');
+    u.derivedRecentGames('ryujinx');
+    assert.equal(calls, 2);
+});
+
 test('mergeRecentGameLists — the extracted core of globalRecentGames, can be called on its own (for the main.js Lutris merge)', () => {
     const lists = [
         [{ key: 'a', name: 'A', lastLaunchedAt: '2026-01-01T00:00:00.000Z' }],
@@ -245,27 +268,64 @@ test('globalRecentGames — an entry without lastLaunchedAt goes to the end of t
     assert.deepEqual(u.globalRecentGames(5).map((g) => g.key), ['s', 'h']);
 });
 
-test('toggleFavoriteGame — pin (to the front) + unpin, getFavoriteGames filters out the key-less', () => {
-    const config = fakeConfig({ favoriteGames: [{ key: 'a', name: 'A' }, { bad: 1 }] });
-    const u = createUsage({ config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => [] });
-
-    assert.deepEqual(u.getFavoriteGames().map((f) => f.key), ['a']); // the one without a key is filtered out
-
-    const r1 = u.toggleFavoriteGame({ key: 'steam-game-620', name: 'Portal 2', cover: '/c.png', kind: 'steam', params: { appid: '620' } });
-    assert.equal(r1.favorited, true);
-    assert.deepEqual(r1.list.map((f) => f.key), ['steam-game-620', 'a']); // the new one to the front
-    assert.equal(config.store.favoriteGames[0].cover, '/c.png');
-
-    const r2 = u.toggleFavoriteGame({ key: 'steam-game-620' });
-    assert.equal(r2.favorited, false);
-    assert.deepEqual(r2.list.map((f) => f.key), ['a']);
+test('globalRecentGames — our own launch time is the floor of a derived entry (a force-closed RecompLauncher session never booked)', () => {
+    // Real case (2026-12-05): HeyListen played today through RecompLauncher, closed with PS + Select → its `last_played` stayed at the
+    // day before, and the fresher RetroArch / Steam / Heroic games pushed it out of the list.
+    const u = createUsage({
+        config: fakeConfig({
+            usage: {
+                'recomplauncher-game-heylisten': { count: 8, lastLaunchedAt: '2026-12-05T14:30:31.499Z' },
+                'steam-game-1': { count: 1, lastLaunchedAt: '2026-11-01T00:00:00.000Z' }, // older than Steam's own → Steam's stays
+            },
+            recentGames: { heroic: [{ key: 'heroic-game-x', name: 'X', lastLaunchedAt: '2026-12-04T21:25:38.761Z' }] },
+        }),
+        fetchSteamRecent: () => [{ key: 'steam-game-1', name: 'S', lastLaunchedAt: '2026-12-04T17:41:26.000Z' }],
+        fetchRetroarchRecent: () => [{ key: 'retroarch:snes:A', name: 'A', lastLaunchedAt: '2026-12-05T09:02:02.745Z' }],
+        emulatorFetchers: {
+            recomplauncher: () => [
+                { key: 'recomplauncher-game-heylisten', name: 'HeyListen', lastLaunchedAt: '2026-12-04T11:08:31.000Z' },
+                { key: 'recomplauncher-game-totk', name: 'TotK', lastLaunchedAt: '2026-12-03T21:46:27.000Z' },
+            ],
+        },
+    });
+    const out = u.globalRecentGames(3);
+    assert.deepEqual(out.map((g) => g.key), ['recomplauncher-game-heylisten', 'retroarch:snes:A', 'heroic-game-x']);
+    assert.equal(out[0].lastLaunchedAt, '2026-12-05T14:30:31.499Z');
+    assert.equal(u.globalRecentGames(5).find((g) => g.key === 'steam-game-1').lastLaunchedAt, '2026-12-04T17:41:26.000Z');
 });
 
-test('toggleFavoriteGame — no key → no-op', () => {
-    const config = fakeConfig({});
-    const u = createUsage({ config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => [] });
-    assert.deepEqual(u.toggleFavoriteGame({ name: 'x' }), { favorited: false, list: [] });
-    assert.equal(config.store.favoriteGames, undefined);
+test('withOwnLaunchTimes — the fresher time wins; no / older / broken own launch leaves the entry (the same object)', () => {
+    const e = (key, at) => ({ key, name: key, lastLaunchedAt: at });
+    const stale = e('a-game-1', '2026-01-01T00:00:00.000Z');
+    const fresh = e('a-game-2', '2026-06-01T00:00:00.000Z');
+    const noTime = { key: 'a-game-3', name: 'N' };
+    const unknown = e('a-game-4', '2026-01-01T00:00:00.000Z');
+    const broken = e('a-game-5', '2026-01-01T00:00:00.000Z');
+    const usageMap = {
+        'a-game-1': { lastLaunchedAt: '2026-03-01T00:00:00.000Z' },
+        'a-game-2': { lastLaunchedAt: '2026-03-01T00:00:00.000Z' },
+        'a-game-3': { lastLaunchedAt: '2026-03-01T00:00:00.000Z' },
+        'a-game-5': { lastLaunchedAt: 'not a date', count: 2 },
+    };
+    const out = withOwnLaunchTimes([stale, fresh, noTime, unknown, broken, null], usageMap);
+    assert.equal(out[0].lastLaunchedAt, '2026-03-01T00:00:00.000Z');
+    assert.equal(stale.lastLaunchedAt, '2026-01-01T00:00:00.000Z', 'the cached entry is not mutated');
+    assert.equal(out[1], fresh);
+    assert.equal(out[2].lastLaunchedAt, '2026-03-01T00:00:00.000Z');
+    assert.equal(out[3], unknown);
+    assert.equal(out[4], broken);
+    assert.equal(out[5], null);
+    assert.deepEqual(withOwnLaunchTimes(undefined, usageMap), []);
+    assert.deepEqual(withOwnLaunchTimes([stale], null), [stale]);
+    // a prototype key is not an own launch
+    assert.equal(withOwnLaunchTimes([e('constructor', '2026-01-01T00:00:00.000Z')], {})[0].lastLaunchedAt, '2026-01-01T00:00:00.000Z');
+});
+
+test('createUsage — exposes the favorites (lib/recent/favorite-games.js) on the same object', () => {
+    const u = createUsage({ config: fakeConfig({ favoriteGames: [{ key: 'a', name: 'A' }] }), fetchSteamRecent: () => [], fetchRetroarchRecent: () => [] });
+    assert.deepEqual(u.getFavoriteGames().map((f) => f.key), ['a']);
+    assert.equal(typeof u.toggleFavoriteGame, 'function');
+    assert.equal(typeof u.setFavoriteOrder, 'function');
 });
 
 test('derivedRecentGames — TTL cache: the second time it does not call fetch again', () => {
@@ -355,7 +415,7 @@ test('invalidateDerivedRecent — the appId conventions of spawnGame are merged 
     assert.equal(retroCalls, 2);
 });
 
-test('invalidateDerivedRecent — a non-derived/unknown appId (e.g. Heroic/Ryujinx) invalidates NOTHING', () => {
+test('invalidateDerivedRecent — an appId without a read-time list (e.g. Heroic/Dolphin) invalidates NOTHING', () => {
     let steamCalls = 0;
     const u = createUsage({
         config: fakeConfig({}),
@@ -366,6 +426,7 @@ test('invalidateDerivedRecent — a non-derived/unknown appId (e.g. Heroic/Ryuji
     assert.equal(steamCalls, 1);
 
     u.invalidateDerivedRecent('heroic-game-SomeGame');
+    u.invalidateDerivedRecent('dolphin-game-SMNP77');
     u.invalidateDerivedRecent(null);
     u.derivedRecentGames('steam');
     assert.equal(steamCalls, 1, 'none of the non-derived appIds affects the steam cache');
@@ -468,22 +529,6 @@ test('derivedRecentGames — backgroundSources: fetch error → empty list, does
     assert.deepEqual(u.derivedRecentGames('rpcs3'), []);
     await tick(20);
     assert.deepEqual(u.derivedRecentGames('rpcs3'), []);
-});
-
-// A favorite coming from the renderer goes into the config filtered by type + size.
-test('toggleFavoriteGame — non-string / too long key: no-op; params keeps only primitive values', () => {
-    const u = createUsage({ config: fakeConfig({}), fetchSteamRecent: () => [], fetchRetroarchRecent: () => [] });
-    assert.equal(u.toggleFavoriteGame({ key: { evil: true } }).favorited, false);
-    assert.equal(u.toggleFavoriteGame({ key: 'x'.repeat(301) }).favorited, false);
-    const r = u.toggleFavoriteGame({
-        key: 'melonds-game-A2SE', name: 42, cover: ['not a string'], kind: 'melonds',
-        params: { path: '/r/a.nds', gamecode: 'A2SE', archiveEntry: null, n: 1, nested: { x: 1 }, fn: [1] },
-    });
-    assert.equal(r.favorited, true);
-    assert.deepEqual(r.list[0], {
-        key: 'melonds-game-A2SE', name: 'melonds-game-A2SE', cover: null, kind: 'melonds',
-        params: { path: '/r/a.nds', gamecode: 'A2SE', archiveEntry: null, n: 1 },
-    });
 });
 
 test('todayPlaytimeMs — session lengths accumulate onto today; a record with an old date starts from 0', () => {

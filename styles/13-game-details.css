@@ -1,0 +1,190 @@
+/* styles/13-game-details.css — The game details view (renderer/games-panel/games-panel-details.js, #gamesDetailsOverlay): the cover,
+   the facts, the offline metadata, the feature / action rows and the Steam launch-option line.
+   The styles/NN-*.css files load in NUMERIC ORDER in index.html (test/contracts/css-links.test.js). */
+
+/* Game details view (renderer/games-panel/games-panel-details.js) — ABOVE the Games panel (because of the DOM order: same z-index, later
+   in the markup). The `.settings-panel` base rule is only extended narrowed by this id (many popups share the base). The cover follows the
+   2/3 ratio of the Games grid. */
+#gamesDetailsOverlay .settings-panel {
+    width: min(92vw, 47.5rem);
+}
+
+#gamesDetailsOverlay .settings-list {
+    flex: 0 1 auto;
+}
+
+.game-details {
+    display: flex;
+    gap: 1.4em;
+    align-items: flex-start;
+}
+
+.game-details-cover {
+    flex: 0 0 clamp(150px, 22vh, 320px);
+    aspect-ratio: 2 / 3;
+    border-radius: var(--card-radius, 6px);
+    overflow: hidden;
+    background: var(--bg);
+    border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+    display: flex;
+    flex-basis: 14.875rem;
+}
+
+.game-details-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.game-details-noart,
+.game-details-cover .recent-game-noart {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0.8em;
+    font-size: 1rem;
+    color: var(--dim);
+}
+
+.game-details-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9em;
+}
+
+.game-details-source {
+    color: var(--dim);
+    font-size: 0.9rem;
+}
+
+.game-details-pin {
+    color: var(--accent);
+    margin-left: 0.6em;
+}
+
+.game-details-facts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.5em 1.2em;
+    margin: 0;
+    font-size: 0.95rem;
+}
+
+.game-details-facts dt {
+    color: var(--dim);
+}
+
+.game-details-facts dd {
+    margin: 0;
+    color: var(--text);
+    min-width: 0;
+}
+
+.game-details-path {
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+}
+
+/* A picture's file under its origin ("Cover: downloaded from …" + the path) */
+.game-details-sub {
+    display: block;
+    color: var(--dim);
+}
+
+.game-details-note {
+    color: var(--dim);
+}
+
+/* A Proton value row (games-panel-proton.js — the Wayland monitor, the FSR4 version): indented under the switch it needs. */
+#gamesDetailsContent .proton-value-row .settings-row-label {
+    padding-left: 1.4em;
+}
+
+/* The "Advanced" heading in the details rows (games-panel-details.js `gameDetailsActionsHtml`): a separator line above it. */
+.game-details-actions .game-details-group {
+    margin-top: 0.6em;
+    padding-top: 0.8em;
+    border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+}
+
+/* The Steam launch option handed out by ✕ (games-panel-steam-env.js): readable enough to type when the clipboard refused it. */
+.steam-env-note {
+    padding: 0 0.2em 0.4em;
+}
+
+.steam-env-line {
+    margin: 0.4em 0;
+    padding: 0.4em 0.6em;
+    border-radius: 0.4em;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    color: var(--text);
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+}
+
+.game-details-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4em;
+    margin-top: 1.2em;
+}
+
+/* Game details: offline metadata — description (max 7 lines) + the Steam "hero" image as a blurred background. */
+.game-details-desc {
+    margin-top: 1em;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--text);
+    opacity: 0.85;
+    display: -webkit-box;
+    -webkit-line-clamp: 7;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    white-space: pre-line;
+}
+
+.game-details-hero {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: blur(clamp(10px, 1.6vh, 28px)) saturate(1.1);
+    opacity: 0.22;
+    pointer-events: none;
+    z-index: 0;
+}
+
+#gamesDetailsContent {
+    position: relative;
+}
+
+#gamesDetailsContent > .game-details,
+#gamesDetailsContent > .game-details-actions {
+    position: relative;
+    z-index: 1;
+}
+
+/* The details card: the cover, facts and description stay put, only the rows scroll (user request 2026-12-03 —
+   games-panel-details.js `scrollGameDetailsFocus`). The cover picker / Proton list draw into the same box without
+   `.game-details-actions` and keep the plain scrolling list. */
+#gamesDetailsContent:has(> .game-details-actions) {
+    overflow: hidden;
+}
+
+#gamesDetailsContent > .game-details {
+    flex: none;
+}
+
+#gamesDetailsContent > .game-details-actions {
+    flex: 1 1 auto;
+    min-height: 6em;
+    overflow-y: auto;
+    margin-top: 0.4em;
+    padding: 0.2em 0.3em 0.2em 0;
+}

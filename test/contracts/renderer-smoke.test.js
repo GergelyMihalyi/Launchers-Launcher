@@ -1,15 +1,17 @@
 'use strict';
 
 // Renderer smoke: the renderer/*.js files are split into classic <script src>s that share
-// ONE global lexical scope (no type="module"). This test exists because there is no GUI:
-// the sandbox has no Electron window, so a load error would not be caught otherwise. It checks:
-//   1. every renderer/*.js referenced in index.html exists,
+// ONE global lexical scope, plus ES modules (renderer/sidebar/, its entry a `type="module"` <script>) bundled with their import / export
+// syntax stripped. This test exists because there is no GUI:
+// the sandbox has no Electron window, so a load error would not be caught otherwise. It checks, for the entry page (index.html —
+// test/helpers/entry-pages.js):
+//   1. every renderer/*.js referenced in the page exists,
 //   2. the files concatenated in order are syntactically valid (new vm.Script),
 //   3. no conflicting top-level `let`/`const` declarations between two files (in the
 //      concatenated source this gives a SyntaxError — exactly what we want to catch),
 //   4. the bundle ACTUALLY RUNS in a minimal DOM stub (top level of every file + controller-id.js),
-//      and the main render functions (renderCards / layoutCarousel / renderRecentBar /
-//      renderGamesPanel / renderThemeList / renderCategoryList / renderControllerStatus)
+//      and the main render functions (the sidebar home screen / renderGamesPanel / renderCategoryList /
+//      renderControllerStatus …)
 //      DO NOT THROW on fake data (the runtime `undefined.map` / bad property reference
 //      class). `ipc.js` + `main.js` (top-level IPC wiring + DOM event binding) are
 //      INTENTIONALLY left out of the run — test 3 covers them syntactically.
@@ -20,118 +22,63 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const root = path.join(__dirname, '..', '..');
-const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const { root, ENTRY_PAGES } = require('../helpers/entry-pages.js');
+const { stubDocument, stubLauncher, browserGlobals } = require('../helpers/dom-stub.js');
 
-// The <script src="renderer/..."> references, in HTML order. `renderer/boot/` (the boot
-// scripts that run before the first paint, using `window.launcher` and the DOM in a top-level IIFE)
-// is NOT part of the bundle — `test/contracts/csp.test.js` guards those.
-const scripts = [...html.matchAll(/<script\s+src="(renderer\/(?!boot\/)[^"]+)"><\/script>/g)].map((m) => m[1]);
+/** A renderer file's source for the one-scope bundle: an ES module (`page.modules`) loses its `import` lines and `export` keywords — the
+ * names are project-unique, so in one scope they resolve exactly as the imports do (a conflict is still a SyntaxError). */
+function bundleSource(page, rel) {
+    const src = fs.readFileSync(path.join(root, rel), 'utf8');
+    if (!page.modules.has(rel)) return src;
+    return src.replace(/^import\s[^;]*?from\s+'[^']+';$/gm, '').replace(/^export (?=(?:async\s+)?function|const|let|class)/gm, '');
+}
 
-test('index.html references renderer/*.js files', () => {
-    assert.ok(scripts.length >= 10, `only ${scripts.length} renderer/*.js references`);
-});
+// The entry page is one bundle: its <script src="renderer/..."> references in HTML order. `renderer/boot/` is NOT part of the bundle — `test/contracts/csp.test.js` guards those.
+for (const page of ENTRY_PAGES) {
+    test(`${page.file} references renderer/*.js files`, () => {
+        assert.ok(page.scripts.length >= 10, `only ${page.scripts.length} renderer/*.js references`);
+    });
 
-test('every referenced renderer/*.js exists', () => {
-    for (const rel of scripts) {
-        assert.ok(fs.existsSync(path.join(root, rel)), `missing: ${rel}`);
-    }
-});
+    test(`${page.file}: every referenced renderer/*.js exists`, () => {
+        for (const rel of page.scripts) {
+            assert.ok(fs.existsSync(path.join(root, rel)), `missing: ${rel}`);
+        }
+    });
 
-test('the renderer/*.js files concatenated in order are syntactically valid (no conflicting top-level declaration)', () => {
-    const parts = scripts.map((rel) => `// ==== ${rel} ====\n` + fs.readFileSync(path.join(root, rel), 'utf8'));
-    const bundle = parts.join('\n;\n');
-    assert.doesNotThrow(() => new vm.Script(bundle, { filename: 'renderer-bundle.js' }));
-});
+    test(`${page.file}: the renderer/*.js files concatenated in order are syntactically valid (no conflicting top-level declaration)`, () => {
+        const parts = page.scripts.map((rel) => `// ==== ${rel} ====\n` + bundleSource(page, rel));
+        const bundle = parts.join('\n;\n');
+        assert.doesNotThrow(() => new vm.Script(bundle, { filename: 'renderer-bundle.js' }));
+    });
+}
 
 // --------------------------------------------------------------------------
 // 4. Run in a minimal DOM stub
 // --------------------------------------------------------------------------
 
-// A stub element that permits everything: the render functions build innerHTML + call a few DOM
-// APIs (classList/dataset/addEventListener/querySelector), but there is no layout. Every
-// method is a no-op or returns another stub; getter/setter properties never throw.
-function stubEl() {
-    const el = {
-        style: {}, dataset: {}, attributes: {}, hidden: false,
-        classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
-        _html: '', _text: '',
-        appendChild(c) { return c; }, append() {}, prepend() {}, insertBefore(c) { return c; },
-        removeChild(c) { return c; }, remove() {}, replaceWith() {}, replaceChildren() {},
-        addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
-        setAttribute(k, v) { this.attributes[k] = String(v); },
-        getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; },
-        removeAttribute(k) { delete this.attributes[k]; },
-        hasAttribute(k) { return k in this.attributes; },
-        querySelector() { return stubEl(); },
-        querySelectorAll() { return []; },
-        getElementsByClassName() { return []; },
-        closest() { return null; }, matches() { return false; }, contains() { return false; },
-        cloneNode() { return stubEl(); },
-        focus() {}, blur() {}, click() {}, scrollIntoView() {},
-        getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; },
-        animate() { return { finished: Promise.resolve(), cancel() {}, onfinish: null }; },
-        offsetWidth: 100, offsetHeight: 100, offsetTop: 0, offsetLeft: 0, clientWidth: 100, clientHeight: 100,
-    };
-    Object.defineProperty(el, 'innerHTML', { get() { return el._html; }, set(v) { el._html = String(v); } });
-    Object.defineProperty(el, 'textContent', { get() { return el._text; }, set(v) { el._text = String(v); } });
-    Object.defineProperty(el, 'firstChild', { get() { return null; } });
-    Object.defineProperty(el, 'parentNode', { get() { return null; } });
-    return el;
-}
-
 function makeContext() {
-    const byId = {};
-    const doc = {
-        readyState: 'complete', hidden: false, visibilityState: 'visible',
-        documentElement: stubEl(), body: stubEl(), head: stubEl(),
-        getElementById(id) { return (byId[id] || (byId[id] = stubEl())); },
-        // The carousel collects the `.card`s with querySelectorAll AFTER rendering — give it
-        // 4 stub cards so the layoutCarousel spacing math also runs (not just the n===0 branch).
-        querySelector() { return stubEl(); },
-        querySelectorAll(sel) { return sel === '.card' ? [stubEl(), stubEl(), stubEl(), stubEl()] : []; },
-        createElement() { return stubEl(); },
-        createElementNS() { return stubEl(); },
-        createDocumentFragment() { return stubEl(); },
-        createTextNode() { return stubEl(); },
-        addEventListener() {}, removeEventListener() {},
-        hasFocus() { return true; },
-        fonts: { ready: Promise.resolve(), load: () => Promise.resolve(), add() {} },
-    };
-    const launcherProxy = new Proxy({}, {
-        get: () => (...args) => {
-            // on*(cb) registration -> no-op; everything else -> a harmless resolved Promise
-            if (typeof args[args.length - 1] === 'function') return undefined;
-            return Promise.resolve(undefined);
-        },
-    });
     const ctx = {
         console,
-        addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
         setTimeout: () => 0, clearTimeout: () => {},
         setInterval: () => 0, clearInterval: () => {},
-        requestAnimationFrame: () => 0, cancelAnimationFrame: () => {},
         queueMicrotask: (fn) => Promise.resolve().then(fn),
         Promise, Date, Math, JSON, Array, Object, String, Number, Boolean, RegExp, Map, Set, Symbol, Error,
         parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent,
-        document: doc,
-        navigator: { getGamepads: () => [], language: 'hu', userAgent: 'node', vibrate() {} },
-        location: { reload() {}, href: 'file:///index.html' },
         performance: { now: () => Date.now() },
-        getComputedStyle: () => ({ width: '480px', getPropertyValue: () => '' }),
-        AudioContext: function () { return { createOscillator: () => ({ connect() {}, start() {}, stop() {}, frequency: { value: 0 } }), createGain: () => ({ connect() {}, gain: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} } }), destination: {}, currentTime: 0, resume() {} }; },
+        ...browserGlobals(),
+        document: stubDocument(),
     };
     ctx.window = ctx;
     ctx.globalThis = ctx;
     ctx.self = ctx;
-    ctx.window.launcher = launcherProxy;
+    ctx.window.launcher = stubLauncher();
     return ctx;
 }
 
 // The driver appended to the END of the bundle: it runs in the same lexical scope, so it can set
-// the `let` globals (launchers / THEMES / gamesPanelRows / ...) and call the render
+// the `let` globals (launchers / gamesPanelRows / ...) and call the render
 // functions by bare name. It puts the result in the context-global `__smoke`.
-const DRIVER = `
+const DRIVER_TEMPLATE = `
 ;(function () {
     var results = [];
     function run(label, fn) {
@@ -149,23 +96,7 @@ const DRIVER = `
           usage: null, running: false, recentGames: [] }
     ];
 
-    run('renderCards', function () { launchers = FAKE; renderCards(); });
-    run('refreshRunningState', function () { launchers = FAKE.map((l) => ({ ...l, running: true })); refreshRunningState(); });
-    run('layoutCarousel', function () { layoutCarousel(); });
-    run('renderRecentBar (on a card)', function () { recentBarFocus = -1; renderRecentBar(); });
-    run('renderRecentBar (in the bar)', function () { recentBarFocus = 0; renderRecentBar(); });
-    run('renderContinueBar (empty)', function () { continueGames = []; continueFocus = -1; renderContinueBar(); });
-    run('renderContinueBar (with items)', function () {
-        continueGames = [
-            { key: 'steam-game-620', name: 'Portal 2', cover: '/c/620.png', kind: 'steam', params: { appid: '620' } },
-            { key: 'retroarch:NES:Metroid', name: 'Metroid', cover: null, kind: 'retroarch', params: { system: 'NES', path: '/m.nes' } }
-        ];
-        continueFocus = 0;
-        renderContinueBar();
-    });
-    run('updateCarouselPeek', function () { updateCarouselPeek(); });
-    run('updateFocus', function () { updateFocus(1); });
-
+    HOME_DRIVER
     run('renderGamesPanel (empty)', function () { renderGamesPanel(); });
     run('renderGamesPanel (grid + retro)', function () {
         gamesPanelLoadOk = true;
@@ -271,6 +202,54 @@ const DRIVER = `
         gamesPanelQuery = '';
         gamesPanelSystem = null;
     });
+    // The △ filter: ALL / RETRO chip / drill-down under a facet filter (+ before main's data arrives), the popup's rows, ◀▶ / ✕.
+    run('renderGamesPanel + the △ filter popup (platform / genre / players / not played yet)', function () {
+        function pad(idx) { var b = []; b[idx] = { pressed: true }; return { buttons: b, axes: [0, 0] }; }
+        gamesPanelSystem = null;
+        gamesPanelLoadOk = true;
+        gamesPanelFocusIndex = 0;
+        gamesPanelRows = [
+            { type: 'game', source: 'steam', name: 'Portal 2', cover: null, appid: '620' },
+            { type: 'retro-system', system: 'Nintendo - SNES', count: 2 }
+        ];
+        gamesPanelRetroUnified = retroGroupsToUnifiedRows([
+            { system: 'Nintendo - SNES', games: [{ label: 'Super Mario World', path: '/a.sfc', cover: null }, { label: 'Zelda', path: '/b.sfc', cover: null }] }
+        ]);
+        gamesFacetData = null;
+        gamesFacetFilter = { platform: 'snes', genre: '', players: 0, unplayed: false };
+        gamesPanelSource = 'all';
+        renderGamesPanel(); // no data yet: the loader
+        gamesFacetData = { keys: { 'steam-game-620': { platform: 'pc', genres: ['puzzle'], players: 2 } },
+            retro: { 'Nintendo - SNES': { platform: 'snes', games: { 'Super Mario World': { genres: ['platformer'], players: 2, played: true } } } } };
+        renderGamesPanel();
+        if (gamesPanelVisibleRows.length !== 2) throw new Error('ALL + snes: ' + gamesPanelVisibleRows.length);
+        gamesPanelSource = 'retro';
+        renderGamesPanel();
+        gamesFacetFilter = { platform: '', genre: 'platformer', players: 2, unplayed: true };
+        renderGamesPanel(); // nothing left: the empty note
+        if (gamesPanelVisibleRows.length !== 0) throw new Error('played platformer stayed');
+        gamesPanelSource = 'all';
+        gamesFacetFilter = FACET_FILTER_NONE;
+        gamesFilter.open();
+        if (gamesFilterRows.length < 5) throw new Error('filter rows: ' + gamesFilterRows.length);
+        gamesFilter.states = {};
+        handleGamesFilterInput(pad(BTN.left)); // platform: already "any" — stays
+        handleGamesFilterInput({ buttons: [], axes: [0, 0] });
+        handleGamesFilterInput(pad(BTN.cross)); // ✕ steps on (wrapping)
+        if (!gamesFacetFilter.platform) throw new Error('✕ did not step the platform');
+        gamesFilter.close();
+        gamesPanelSystem = 'Nintendo - SNES';
+        gamesPanelSystemGames = [{ label: 'Super Mario World' }, { label: 'Zelda' }];
+        gamesFacetFilter = { platform: 'pc', genre: '', players: 0, unplayed: true };
+        renderGamesPanelSystemList(); // the drill-down ignores the platform: Zelda is not played
+        if (systemGamesView().length !== 1) throw new Error('drill-down: ' + systemGamesView().length);
+        gamesFilter.open();
+        gamesFilter.close();
+        gamesFacetFilter = FACET_FILTER_NONE;
+        gamesPanelSystem = null;
+        gamesPanelRetroUnified = null;
+        gamesPanelRows = [];
+    });
     run('keyboard: in live mode ○ keeps the text, in non-live mode CANCEL; Start = DONE', function () {
         function pad(idx) { var b = []; b[idx] = { pressed: true }; return { buttons: b, axes: [0, 0] }; }
         var got = null;
@@ -295,20 +274,11 @@ const DRIVER = `
         closeKeyboard();
     });
 
-    run('renderThemeList', function () {
-        THEMES = [{ id: 'neon', label: 'Neon', swatch: ['#0a0a12', '#141422', '#00e5ff'] },
-                  { id: 'win31', label: 'Windows 3.1', swatch: ['#008080', '#c0c0c0', '#000080'], motion: 'off' }];
-        renderThemeList();
-    });
     run('renderCategoryList', function () { renderCategoryList(); renderCategoryItems(); });
     // Regression: applyLanguageEverywhere() (settings-language.js) called the pre-menu-refactor
     // renderSettingsMenu() (a nonexistent function) - with the Settings panel OPEN this crashed
-    // the renderer on EVERY language switch (#fatalOverlay). renderBottomBar/applyStaticLabels
-    // live in main.js (which is intentionally left out of this bundle), so we give them a
-    // harmless local stub, for this run only.
+    // the renderer on EVERY language switch (#fatalOverlay).
     run('applyLanguageEverywhere (settings open, items zone) - renderSettingsMenu() crash regression', function () {
-        if (typeof renderBottomBar === 'undefined') globalThis.renderBottomBar = function () {};
-        if (typeof applyStaticLabels === 'undefined') globalThis.applyStaticLabels = function () {};
         settingsPanel.open();
         settingsView = null;
         settingsZone = 'items';
@@ -317,9 +287,8 @@ const DRIVER = `
         settingsPanel.reset();
         settingsZone = 'categories';
     });
-    run('renderFeedbackView / renderRecentGamesUiView / renderOutputBehaviorView (createMultiToggleSubview)', function () {
-        renderFeedbackView();
-        renderRecentGamesUiView();
+    run('renderFeedbackViews / renderOutputBehaviorView (createMultiToggleSubview)', function () {
+        renderFeedbackViews();
         renderOutputBehaviorView();
     });
     run('renderWizStep (launchers step)', function () {
@@ -359,15 +328,15 @@ const DRIVER = `
         });
         renderChangelog({ pending: true, heading: '', lines: [] });
     });
-    run('renderCardMenu (root + accent)', function () {
-        launchers = FAKE;
+    run('renderCardMenu (actions + root + accent + category)', function () {
+        launchers = FAKE.map((l) => ({ ...l, category: 'launcher' }));
+        customSections = [{ id: 'section-a', name: 'Retro', icon: 'heart' }];
+        cardMenuCatalog = [{ id: 'steam', dual: true }];
         cardMenuLauncherId = 'steam';
         cardMenuFocus = 0;
+        for (const page of ['actions', 'root', 'accent', 'category']) { cardMenuPage = page; renderCardMenu(); }
         cardMenuPage = 'root';
-        renderCardMenu();
-        cardMenuPage = 'accent';
-        renderCardMenu();
-        cardMenuPage = 'root';
+        customSections = [];
     });
     run('renderQuickPowerMenu (armed + plain sor)', function () {
         // createArmedActionList (renderer/util.js) keeps the state in the qpList closure —
@@ -382,12 +351,12 @@ const DRIVER = `
         renderQuickPowerMenu();
         qpList.reset();
     });
-    run('renderPowerView (armed row) — the createArmedActionList caller on the settings-system.js side', function () {
+    run('powerView (armed row) — the list subview armed rows on the settings-system.js side', function () {
         settingsView = 'power';
-        powerList.reset();
-        powerList.select(); // 1st ✕ on the "poweroff" row -> arms
-        renderPowerView();
-        powerList.reset();
+        powerView.open();
+        powerView.armed.select(); // 1st ✕ on the "poweroff" row -> arms
+        powerView.render();
+        powerView.armed.reset();
         settingsView = null;
     });
     run('renderStartupOutput + "Keep it?" countdown', function () {
@@ -416,7 +385,9 @@ const DRIVER = `
         saveBackupState = { ok: false };
         saveBackupRunning = false;
         renderSaveBackupView();
-        renderControlsHelpView();
+        settingsView = 'controls';
+        controlsHelpView.open();
+        settingsView = null;
     });
     run('renderUpdateView + dependency section (D6: in progress / error / outdated + vulnerability)', function () {
         updateStatus = { state: 'up-to-date' };
@@ -427,30 +398,31 @@ const DRIVER = `
         }
         depHealth = null;
     });
-    run('renderLogList (D4: levels, filters, empty filter result)', function () {
-        logLines = [
+    run('logView (D4: levels, filters, empty filter result, query error)', function () {
+        settingsView = 'log';
+        logView.setData({ ok: true, items: [
             { text: '[t] start', level: 'info' }, { text: '[t] WARN x', level: 'warn' }, { text: '[t] ERROR y', level: 'error' },
-        ];
-        for (const f of ['all', 'warn', 'error']) { logFilter = f; focusNewestLogLine(); renderLogList(); }
-        logLines = [{ text: '[t] ok', level: 'info' }];
+        ] });
+        for (const f of ['all', 'warn', 'error']) { logFilter = f; logView.setFocus(Infinity); }
+        logView.setData({ ok: true, items: [{ text: '[t] ok', level: 'info' }] });
         logFilter = 'error';
-        renderLogList();
+        logView.render();
+        logView.setData({ ok: false, items: [] });
         logFilter = 'all';
+        settingsView = null;
     });
-    run('renderConfigBackupsView (dynamic rows, armed + empty branch)', function () {
+    run('configBackupsView (dynamic rows, armed + empty branch)', function () {
         settingsView = 'config-backups';
-        configBackups = [];
-        renderConfigBackupsView();
-        configBackups = [
+        configBackupsView.setData({ ok: true, items: [] });
+        configBackupsView.setData({ ok: true, items: [
             { name: 'config.json.pre-restore', kind: 'pre-restore', date: '2026-09-24', size: 3000 },
             { name: 'config.json.bak-2026-09-23', kind: 'daily', date: '2026-09-23', size: 2900 },
-        ];
-        configBackupList.reset();
-        configBackupList.moveFocus(1, false);
-        configBackupList.select(); // 1st ✕ -> arms (the 2nd ✕ would call IPC)
-        renderConfigBackupsView();
-        configBackupList.reset();
-        configBackups = [];
+        ] });
+        configBackupsView.armed.reset();
+        configBackupsView.armed.moveFocus(1, false);
+        configBackupsView.armed.select(); // 1st ✕ -> arms (the 2nd ✕ would call IPC)
+        configBackupsView.render();
+        configBackupsView.armed.reset();
         settingsView = null;
     });
     run('renderLaunchersList (+ add-wizard row)', function () {
@@ -495,31 +467,16 @@ const DRIVER = `
         flow.reset();
         settingsView = null;
     });
-    run('renderStats', function () {
-        statsRows = [
+    run('statsView', function () {
+        settingsView = 'stats';
+        statsView.setData({ rows: [
             { key: 'steam', kind: 'launcher', name: 'Steam', count: 4, totalMs: 7200000, lastSessionMs: 1800000, lastLaunchedAt: '2026-01-02T00:00:00.000Z' },
             { key: 'steam-game-620', kind: 'steam', name: 'Portal 2', count: 2, totalMs: 5400000, lastSessionMs: 2700000, lastLaunchedAt: null },
             { key: 'retroarch-game', kind: 'retroarch', name: null, count: 1, totalMs: 600000, lastSessionMs: 600000, lastLaunchedAt: null }
-        ];
-        buildStatsSections();
-        renderStats();
-    });
-    run('renderStats (empty)', function () { statsRows = []; buildStatsSections(); renderStats(); });
-    run('renderBackgroundView', function () {
-        settingsView = 'background';
-        THEMES = [{ id: 'neon', label: 'Neon', swatch: ['#0a0a12', '#141422', '#00e5ff'] }];
-        currentTheme = 'neon';
-        bgSetMap({ neon: { type: 'builtin', id: 'aurora' } });
-        bgViewTheme = 'neon';
-        bgBuiltins = [{ id: 'aurora', label: 'Aurora', swatch: ['#0a1a33', '#1c6e8c'] }];
-        bgCustoms = [{ name: 'foto.jpg', path: '/home/x/Pictures/launchers-launcher/foto.jpg' }];
-        bgFocusIndex = 1;
-        renderBackgroundView();
-        applyBackgroundForTheme('neon');
-        applyBackground({ type: 'custom', path: '/home/x/Pictures/launchers-launcher/foto.jpg' });
-        applyBackground({ type: 'none' });
+        ] });
         settingsView = null;
     });
+    run('statsView (empty)', function () { settingsView = 'stats'; statsView.setData({ rows: [] }); settingsView = null; });
     run('renderBtDeviceList (paired + scan + found)', function () {
         settingsView = 'bt-controller';
         btState.controller.list = [{ mac: 'AA:BB:CC:DD:EE:01', name: 'DualSense', connected: true, type: 'dualsense', battery: 80 }];
@@ -535,6 +492,28 @@ const DRIVER = `
         renderBtDeviceList('controller');
         settingsView = null;
     });
+    run('BT pairing questions (code comparison: block + ✕ answers; PIN: keyboard; a left subview declines)', function () {
+        settingsView = 'bt-controller';
+        const st = btState.controller;
+        st.list = [];
+        st.found = [{ mac: 'AA:BB:CC:DD:EE:99', name: 'Old Pad', icon: 'input-gaming' }];
+        st.busyMac = 'AA:BB:CC:DD:EE:99';
+        onBtPairRequest({ kind: 'controller', mac: 'AA:BB:CC:DD:EE:99', type: 'confirm', code: '004213' });
+        if (!$('settingsContent').innerHTML.includes('004213')) throw new Error('the code to compare is not shown');
+        const pad = { buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === BTN.cross, value: 0 })), axes: [0, 0, 0, 0] };
+        st.buttonStates = {};
+        handleBtDeviceInput(pad, 'controller');
+        if (st.prompt) throw new Error('✕ did not answer the comparison');
+        onBtPairRequest({ kind: 'controller', mac: 'AA:BB:CC:DD:EE:99', type: 'pin', code: null });
+        if (!keyboardPanel.isOpen()) throw new Error('the PIN keyboard did not open');
+        onBtPairRequest({ kind: 'controller', mac: 'AA:BB:CC:DD:EE:99', type: 'cancel' });
+        if (keyboardPanel.isOpen() || st.prompt) throw new Error('a BlueZ cancel did not close the PIN keyboard');
+        settingsView = null;
+        onBtPairRequest({ kind: 'controller', mac: 'AA:BB:CC:DD:EE:99', type: 'passkey' }); // left: declined, nothing opens
+        if (keyboardPanel.isOpen()) throw new Error('a question after leaving opened the keyboard');
+        st.busyMac = null;
+        st.found = [];
+    });
     run('renderControllerStatus (empty)', function () { renderControllerStatus(); });
     run('renderControllerStatus (chip)', function () {
         ctrlBtItems = [{ connected: true, type: 'dualsense', battery: 12, mac: 'AA:BB', name: 'DualSense' }];
@@ -548,35 +527,166 @@ const DRIVER = `
 })();
 `;
 
-test('the renderer bundle runs in a DOM stub, the render functions do not throw on fake data', () => {
-    // controller-id.js (a separate <script src> in the browser) BEFORE renderer/*.js —
-    // controller-labels / controller-status get the `classifyController` / `CONTROLLER_SYMBOLS`
-    // globals from it; launcher-registry.js likewise (the `EMULATOR_REGISTRY` of
-    // games-panel-sources.js). ipc.js + main.js are LEFT OUT (top-level IPC / DOM binding).
-    const files = [
-        'controller-id.js', 'launcher-registry.js',
-        ...scripts.filter((s) => s !== 'renderer/ipc.js' && s !== 'renderer/main.js'),
-    ];
-    const bundle = files
-        .map((rel) => `// ==== ${rel} ====\n` + fs.readFileSync(path.join(root, rel), 'utf8'))
-        .join('\n;\n') + DRIVER;
 
-    const ctx = makeContext();
-    vm.createContext(ctx);
+// The home-screen part of the driver (`HOME_DRIVER` in DRIVER_TEMPLATE). The rest of the driver is the shared infra.
+const HOME_DRIVER = `
+    run('sidebar: init, every section, the menu (open / step / activate / custom section / close), L2/R2, ○ back', function () {
+        launchers = FAKE;
+        homeView.init();
+        customSections = [{ id: 'section-a', name: 'Retro', icon: 'heart' }];
+        launchers = FAKE.map((l, i) => ({ ...l, category: ['launcher', 'emulator', 'section-a'][i] }));
+        for (const id of sidebarSectionIds()) { sbState.section = id; homeView.render(); }
+        sbState.section = 'games';
+        openSidebarMenu();
+        sidebarMenuMove(1, false);
+        sidebarMenuActivate();
+        if (sbState.section !== 'launchers' || sbState.menuOpen) throw new Error('the menu did not open the launchers section');
+        openSidebarMenu();
+        sbState.menuFocus = sidebarItems().findIndex((it) => it.id === 'section-a');
+        sidebarMenuAlt();
+        renderSectionPopup();
+        secPopup.page = 'icon';
+        renderSectionPopup();
+        sectionPopup.reset();
+        sbState.menuFocus = sidebarItems().findIndex((it) => it.id === 'add');
+        sidebarMenuActivate();
+        if (typeof keyboardPanel !== 'undefined') keyboardPanel.reset();
+        sectionPopup.reset();
+        closeSidebarMenu();
+        sidebarSwitchSection(1);
+        sidebarBack();
+        sidebarBack();
+        sbState.section = 'launchers';
+        homeView.render();
+        sidebarViewFor('launchers').move(1, 0);
+        sidebarViewFor('launchers').move(0, 1);
+        homeView.renderHints();
+        homeView.refreshRunning();
+        homeView.applyStaticLabels();
+        sbState.section = 'games';
+        homeView.render();
+    });
+    run('sidebar: games view — running game, recent games with / without details, the info + buttons zone', function () {
+        launchers = FAKE;
+        sbState.section = 'games';
+        sbRecentGames = [
+            { key: 'steam-game-620', name: 'Portal 2', cover: '/c/620.png', kind: 'steam', params: { appid: '620' }, lastLaunchedAt: '2026-01-02T00:00:00.000Z' },
+            { key: 'retroarch:NES:Metroid', name: 'Metroid', cover: null, kind: 'retroarch', params: { system: 'NES', path: '/m.nes' } },
+        ];
+        sbDetailsCache.set('steam-game-620', { ok: true, native: { playtimeMs: 3600000, lastPlayedAt: 1758000000000, label: 'Steam' },
+            metadata: { description: 'Portals.', developer: 'Valve', hero: '/h/620.jpg', genres: ['Puzzle'], year: 2011,
+                achievements: { achieved: 38, total: 52 }, screenshots: { count: 26, thumbs: ['/s/1.jpg', '/s/2.jpg', '/s/3.jpg'] } } });
+        activeSessionInfo = { appId: 'steam', name: 'Hades', cover: null };
+        sbGamesView.state.focus = 0; sbGamesView.state.zone = 'strip';
+        homeView.render();
+        sbGamesView.move(1, 0); homeView.render();
+        sbGamesView.move(0, 1); homeView.render();
+        sbGamesView.move(1, 0); homeView.render();
+        sbGamesView.hints();
+        sbGamesView.backdrop();
+        sbGamesView.move(0, -1);
+        sbGamesView.move(1, 0); homeView.render(); // the details-less game (a debounced fetch is scheduled — the stub setTimeout drops it)
+        sbGamesView.move(1, 0); homeView.render(); // "All games"
+        activeSessionInfo = null;
+        sbRecentGames = [];
+        sbDetailsCache.clear();
+    });
+    run('sidebar: favorites view — empty, then a pinned game (strip, details, buttons)', function () {
+        launchers = FAKE;
+        gamesPanelFavorites = [];
+        sbState.section = 'favorites';
+        homeView.render();
+        sbFavoritesView.hints();
+        gamesPanelFavorites = [{ key: 'steam-game-620', name: 'Portal 2', cover: '/c/620.png', kind: 'steam', params: { appid: '620' } }];
+        homeView.onFavoritesChanged();
+        sbFavoritesView.move(0, 1); homeView.render();
+        sbFavoritesView.move(0, -1);
+        sbFavoritesView.move(1, 0); homeView.render(); // "All games"
+        sbFavoritesView.backdrop();
+        gamesPanelFavorites = [];
+        sbState.section = 'games';
+        homeView.render();
+    });
+    run('sidebar: favorites manual order — held □ picks up, ◀▶ moves past a hidden game, ✕ drops, ○ cancels, L2/R2 locked', function () {
+        var fav = function (k) { return { key: k, name: k.toUpperCase(), cover: null, kind: 'steam', params: { appid: k } }; };
+        var keys = function () { return sbFavoritesView.tiles().filter(function (t) { return t.type === 'game'; }).map(function (t) { return t.entry.key; }).join(','); };
+        gamesPanelFavorites = [fav('a'), fav('h'), fav('b'), fav('c')];
+        gamesHiddenGames = new Set(['h']);
+        sbState.section = 'favorites';
+        sbState.menuOpen = false;
+        sbFavoritesView.state.focus = 0; sbFavoritesView.state.zone = 'strip';
+        homeView.render();
+        if (!sbFavoritesView.squareHold()) throw new Error('held □ did not pick the game up');
+        if (!sbFavoritesView.locked()) throw new Error('the view is not locked while moving');
+        if (sbFavoritesView.hints().length !== 3) throw new Error('the moving hints are not the only ones');
+        sbFavoritesView.move(1, 0); homeView.render();
+        if (keys() !== 'b,a,c' || sbFavoritesView.selected().entry.key !== 'a') throw new Error('step 1: ' + keys());
+        sbFavoritesView.move(0, 1); // ▲▼ do nothing while moving
+        if (sbFavoritesView.state.zone !== 'strip') throw new Error('▼ left the strip while moving');
+        var b = []; b[BTN.l2] = { pressed: true };
+        homeView.handleInput({ buttons: b, axes: [0, 0] });
+        homeView.handleInput({ buttons: [], axes: [0, 0] });
+        if (sbState.section !== 'favorites') throw new Error('L2 switched the section while moving');
+        sbFavoritesView.move(1, 0);
+        if (sbFavoritesView.move(1, 0) !== null) throw new Error('moved past the last favorite');
+        sbFavoritesView.activate(); // ✕ = drop + save
+        if (sbFavoritesView.locked()) throw new Error('✕ did not drop');
+        if (gamesPanelFavorites.map(function (f) { return f.key; }).join(',') !== 'b,h,c,a') throw new Error('dropped order: ' + gamesPanelFavorites.map(function (f) { return f.key; }));
+        gamesPanelFavorites = [fav('a'), fav('b'), fav('c')];
+        gamesHiddenGames = new Set();
+        sbFavoritesView.state.focus = 1;
+        sbFavoritesView.squareHold();
+        sbFavoritesView.move(-1, 0);
+        sidebarBack(); // ○ = cancel
+        if (sbFavoritesView.locked() || sbState.menuOpen || keys() !== 'a,b,c' || sbFavoritesView.selected().entry.key !== 'b') throw new Error('○ did not cancel: ' + keys());
+        sbFavoritesView.state.focus = 3; // "All games" — nothing to pick up
+        if (sbFavoritesView.squareHold() !== false) throw new Error('picked up the All games tile');
+        sbGamesView.state.focus = 0;
+        if (sbGamesView.squareHold) throw new Error('the recent strip got a move');
+        gamesPanelFavorites = [];
+        sbState.section = 'games';
+        homeView.render();
+    });
+    run('sidebar: keyboard fallback + gamepad frame', function () {
+        sidebarKey({ key: 'ArrowLeft' });
+        sidebarKey({ key: 'ArrowDown' });
+        sidebarKey({ key: 'Escape' });
+        var b = []; b[BTN.r2] = { pressed: true };
+        homeView.handleInput({ buttons: b, axes: [0, 0] });
+        homeView.handleInput({ buttons: [], axes: [0, 0] });
+    });
+`;
 
-    assert.doesNotThrow(
-        () => vm.runInContext(bundle, ctx, { filename: 'renderer-smoke-bundle.js' }),
-        'the top-level run of the bundle threw',
-    );
+for (const page of ENTRY_PAGES) {
+    test(`${page.file}: the renderer bundle runs in a DOM stub, the render functions do not throw on fake data`, () => {
+        // The page's shared/*.js (separate <script src>s in the browser, e.g. `classifyController`, `EMULATOR_REGISTRY`, `gameKey`) BEFORE
+        // renderer/*.js. ipc.js + main.js are LEFT OUT (top-level IPC / DOM binding).
+        const files = [
+            ...page.shared,
+            ...page.scripts.filter((s) => s !== 'renderer/ipc.js' && s !== 'renderer/main.js'),
+        ];
+        const driver = DRIVER_TEMPLATE.replace('    HOME_DRIVER\n', HOME_DRIVER);
+        const bundle = files
+            .map((rel) => `// ==== ${rel} ====\n` + bundleSource(page, rel))
+            .join('\n;\n') + driver;
 
-    const results = ctx.__smoke;
-    assert.ok(Array.isArray(results) && results.length > 0, 'the driver did not run');
-    const failed = results.filter((r) => !r.ok);
-    assert.equal(
-        failed.length, 0,
-        'render function(s) threw:\n' + failed.map((r) => `  • ${r.label}\n${r.err}`).join('\n'),
-    );
-});
+        const ctx = makeContext();
+        vm.createContext(ctx);
+
+        assert.doesNotThrow(
+            () => vm.runInContext(bundle, ctx, { filename: 'renderer-smoke-bundle.js' }),
+            'the top-level run of the bundle threw',
+        );
+
+        const results = ctx.__smoke;
+        assert.ok(Array.isArray(results) && results.length > 0, 'the driver did not run');
+        const failed = results.filter((r) => !r.ok);
+        assert.equal(
+            failed.length, 0,
+            'render function(s) threw:\n' + failed.map((r) => `  • ${r.label}\n${r.err}`).join('\n'),
+        );
+    });
+}
 
 // The controller-driven pop-ups go through the shared `createOverlay` factory — so the
 // entering edge state + the closing `syncEdge` are mandatory. A manual `.visible` is only allowed on
@@ -584,7 +694,7 @@ test('the renderer bundle runs in a DOM stub, the render functions do not throw 
 test('an interactive overlay only gets .visible through createOverlay', () => {
     const allowed = new Set(['renderer/util.js', 'renderer/overlays.js', 'renderer/home/idle.js']);
     const offenders = [];
-    for (const rel of scripts) {
+    for (const rel of [...new Set(ENTRY_PAGES.flatMap((p) => p.scripts))]) {
         const src = fs.readFileSync(path.join(root, rel), 'utf8');
         if (/classList\.(add|remove|toggle)\('visible'/.test(src) && !allowed.has(rel)) offenders.push(rel);
     }

@@ -8,7 +8,7 @@ const { tmpDir, withTempHome } = require('../../helpers/fs.js');
 
 const {
     coverCacheDir, coverPath, resolveCachedCover, writeCoverAtomic, sanitizeCoverId,
-    ensureCoversForEntries,
+    ensureCoversForEntries, createCoverStore,
 } = require('../../../lib/launchers/shared/cover-cache.js');
 
 test('coverCacheDir / coverPath — gives the ~/.local/share/launchers-launcher/covers/<launcherId>/<id>.<ext> pattern', () => {
@@ -145,4 +145,52 @@ test('ensureCoversForEntries — a throw of download() is logged, not rethrown',
 test('ensureCoversForEntries — missing download / non-array entries -> 0, does not throw', async () => {
     assert.equal(await ensureCoversForEntries([{ key: 'a', cover: null }], fixedCfg()), 0);
     assert.equal(await ensureCoversForEntries(null, { ...fixedCfg(), download: async () => true }), 0);
+});
+
+// createCoverStore — one launcher's path / resolve / local / downloader (the emulator libraries' `<x>CoverPath`, `resolve<X>Cover`,
+// `ensure<X>Cover(s)`).
+test('createCoverStore — path + resolve on the launcher\'s folder; local writes the produced bytes once, then reuses the file', () => {
+    withTempHome(() => {
+        const store = createCoverStore('demo', 'png');
+        assert.equal(store.path('AB-1'), coverPath('demo', 'AB-1', 'png'));
+        assert.equal(store.resolve('AB-1'), null);
+        let made = 0;
+        const produce = () => { made += 1; return Buffer.from('png'); };
+        assert.equal(store.local('AB-1', produce), store.path('AB-1'));
+        assert.equal(store.local('AB-1', produce), store.path('AB-1'));
+        assert.equal(made, 1, 'an existing cover is not produced again');
+        assert.equal(store.resolve('AB-1'), store.path('AB-1'));
+        assert.equal(store.local(null, produce), null);
+        assert.equal(store.local('X', () => null), null);
+        assert.equal(store.local('Y', () => Buffer.alloc(0)), null);
+        assert.equal(store.local('Z', () => { throw new Error('bad icon'); }), null);
+        assert.equal(fs.existsSync(store.path('Z')), false);
+    });
+});
+
+test('createCoverStore — downloader: by `params[keyField]` from `url(key)`; `fetch` gets the call options; `needsName`', async () => {
+    await withTempHome(async () => {
+        const store = createCoverStore('demo', 'jpg');
+        const urls = [];
+        const download = async (url, dest) => {
+            urls.push(url);
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+            fs.writeFileSync(dest, 'x');
+            return true;
+        };
+        const ensure = store.downloader({ keyField: 'serial', label: 'Demo', url: (k) => `https://x/${k}.jpg` });
+        const entries = [{ params: { serial: 'S1' } }, { params: {} }, { cover: '/had', params: { serial: 'S2' } }];
+        assert.equal(await ensure(entries, { download }), 1);
+        assert.deepEqual(urls, ['https://x/S1.jpg']);
+        assert.equal(entries[0].cover, store.path('S1'));
+        assert.equal(await ensure(entries, {}), 0, 'no download → nothing');
+
+        const seen = [];
+        const byName = store.downloader({
+            keyField: 'serial', label: 'Demo', needsName: true,
+            fetch: async (e, dest, opts) => { seen.push([e.name, opts.extra]); return false; },
+        });
+        await byName([{ params: { serial: 'N1' } }, { name: 'Game', params: { serial: 'N2' } }], { download, extra: 42 });
+        assert.deepEqual(seen, [['Game', 42]]);
+    });
 });

@@ -10,10 +10,11 @@ const fs = require('fs');
 const path = require('path');
 const { tmpDir, withTempHome, mkdirp } = require('../helpers/fs.js');
 const {
-    readGameDirs, isLikelyUpdateOrDlc, extractTitleIdFromName, findSidecarInfo,
+    readGameDirs, isLikelyUpdateOrDlc,
     ryujinxGameLabel, findInstalledGames, ryujinxCoverPath, resolveRyujinxCover,
     nlibIconUrl, ensureRyujinxCovers,
     ryujinxGameArgs,
+    parseTimespanMs, parseGameMetadata, readGameMetadata, readPlaytime, readKnownTitles, recentFromGames,
 } = require('../../lib/launchers/ryujinx-library.js');
 
 test('readGameDirs — deduped union of game_dirs + autoload_dirs, only existing folders', () => {
@@ -24,6 +25,11 @@ test('readGameDirs — deduped union of game_dirs + autoload_dirs, only existing
         autoload_dirs: [gamesDir, '/other/does/not/exist'],
     }));
     assert.deepEqual(readGameDirs(root), [gamesDir]);
+});
+
+test('readGameDirs — the game folder\'s system folders (extraDirs) join the list, also without Config.json; missing ones dropped', () => {
+    const sysDir = tmpDir('gl-ryujinx-sys-');
+    assert.deepEqual(readGameDirs(tmpDir('gl-ryujinx-cfg-'), [sysDir, '/does/not/exist', sysDir]), [sysDir]);
 });
 
 test('readGameDirs — an empty list for a missing/bad Config.json, does not throw', () => {
@@ -39,36 +45,6 @@ test('isLikelyUpdateOrDlc — update/dlc/patch/upd substring match (without a se
     assert.equal(isLikelyUpdateOrDlc('mariokart8deluxeupd17.nsp'), true); // "upd" without a separator
     assert.equal(isLikelyUpdateOrDlc('Super Mario Odyssey [0100000000010000][v0].nsp'), false);
     assert.equal(isLikelyUpdateOrDlc('mariokart8deluxe.nsp'), false);
-});
-
-test('extractTitleIdFromName — 16 hex digit [...] pattern, null if unknown', () => {
-    assert.equal(
-        extractTitleIdFromName('The Legend of Zelda Tears of the Kingdom [0100f2c0115b6000][v0].xci'),
-        '0100F2C0115B6000',
-    );
-    assert.equal(extractTitleIdFromName('v-metroid_dread.xci'), null);
-});
-
-test('findSidecarInfo — reads the "Title :" + "Title ID :" lines of the scene NFO (plain AND dot-padded formatting)', () => {
-    const dir = tmpDir('gl-ry-nfo-');
-    fs.writeFileSync(path.join(dir, 'v-metroid_dread.nfo'), [
-        '  |       Title : Metroid Dread                                             |',
-        '  |       Genre : Action / Adventure          Title ID : 010093801237C000   |',
-    ].join('\n'));
-    assert.deepEqual(findSidecarInfo(dir), { titleId: '010093801237C000', title: 'Metroid Dread' });
-});
-
-test('findSidecarInfo — dot-padded "Title ID..............:" format (NiiNTENDO sample)', () => {
-    const dir = tmpDir('gl-ry-nfo-');
-    fs.writeFileSync(path.join(dir, 'n-tlozeow.nfo'), 'Title ID..............: 01008CF01BAAC000\n');
-    assert.deepEqual(findSidecarInfo(dir), { titleId: '01008CF01BAAC000', title: null });
-});
-
-test('findSidecarInfo — no .nfo/.txt or nothing in them -> { titleId: null, title: null }', () => {
-    const dir = tmpDir('gl-ry-nfo-');
-    assert.deepEqual(findSidecarInfo(dir), { titleId: null, title: null });
-    fs.writeFileSync(path.join(dir, 'readme.nfo'), 'nothing useful in this file');
-    assert.deepEqual(findSidecarInfo(dir), { titleId: null, title: null });
 });
 
 test('ryujinxGameLabel — strips the extension/bracket/version tag/NSW scene tag', () => {
@@ -137,6 +113,29 @@ test('findInstalledGames — walks game_dirs, skips Update/DLC-suspect files, us
     assert.match(party.id, /^p:[0-9a-f]{16}$/); // path-hash substitute, not a real title id
 });
 
+test('findInstalledGames — an ID-less ROM gets the ID of Ryujinx\'s own title for it; a ROM named only by its file gets Ryujinx\'s title', () => {
+    const configRoot = tmpDir('gl-ry-cfg-');
+    const gamesDir = tmpDir('gl-ry-games-');
+    fs.writeFileSync(path.join(configRoot, 'Config.json'), JSON.stringify({ game_dirs: [gamesDir] }));
+    const party = path.join(gamesDir, 'Super Mario Party Jamboree');
+    mkdirp(party);
+    fs.writeFileSync(path.join(party, 'Super Mario Party Jamboree.xci'), 'x');
+    const totk = 'The Legend of Zelda Tears of the Kingdom [0100F2C0115B6000][v0].xci';
+    fs.writeFileSync(path.join(gamesDir, totk), 'x');
+    // a second copy under another name may not take an ID another ROM already holds
+    fs.writeFileSync(path.join(gamesDir, 'The Legend of Zelda Tears of the Kingdom.xci'), 'x');
+    writeMeta(configRoot, '0100965017338000', { title: 'Super Mario Party™ Jamboree', timespan_played: '00:00:00', last_played_utc: null });
+    writeMeta(configRoot, '0100f2c0115b6000', { title: 'The Legend of Zelda: Tears of the Kingdom', timespan_played: '00:00:00' });
+
+    const games = findInstalledGames(configRoot);
+    const byPath = new Map(games.map((g) => [path.basename(g.path), g]));
+    assert.equal(byPath.get('Super Mario Party Jamboree.xci').titleId, '0100965017338000');
+    assert.equal(byPath.get('Super Mario Party Jamboree.xci').id, '0100965017338000');
+    assert.equal(byPath.get('Super Mario Party Jamboree.xci').name, 'Super Mario Party Jamboree');
+    assert.equal(byPath.get(totk).name, 'The Legend of Zelda: Tears of the Kingdom');
+    assert.equal(byPath.get('The Legend of Zelda Tears of the Kingdom.xci').titleId, null);
+});
+
 test('findInstalledGames — an empty list for empty/missing game_dirs', () => {
     const configRoot = tmpDir('gl-ry-cfg-');
     assert.deepEqual(findInstalledGames(configRoot), []);
@@ -187,9 +186,85 @@ test('ensureRyujinxCovers — a failed download does not set the cover, does not
     }, 'gl-ry-home-');
 });
 
-// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources.js).
+// The launch argument list (the descriptor's `launch.args`, lib/launchers/emulator-sources/).
 test('ryujinxGameArgs — flatpak run Ryujinx <romPath>', () => {
     assert.deepEqual(ryujinxGameArgs('/roms/switch/game.xci'), [
         'run', 'io.github.ryubing.Ryujinx', '/roms/switch/game.xci',
     ]);
+});
+
+// --- Ryujinx's own play bookkeeping (`games/<title id>/gui/metadata.json`, the shape found on the machine, Ryubing 1.3.3) ---
+
+test('parseTimespanMs — the .NET TimeSpan "c" form, with days and 7-digit fractions; anything else → 0', () => {
+    assert.equal(parseTimespanMs('04:03:18.6603685'), ((4 * 60 + 3) * 60 + 18) * 1000 + 660);
+    assert.equal(parseTimespanMs('00:00:32'), 32000);
+    assert.equal(parseTimespanMs('1.02:03:04.5'), (((24 + 2) * 60 + 3) * 60 + 4) * 1000 + 500);
+    for (const bad of ['', null, undefined, 'abc', '12:00', '-00:01:00']) assert.equal(parseTimespanMs(bad), 0, String(bad));
+});
+
+test('parseGameMetadata — playtime + last start; never played / broken → null', () => {
+    assert.deepEqual(parseGameMetadata(JSON.stringify({
+        title: 'TotK', favorite: false, timespan_played: '00:14:26.9259259', last_played_utc: '2026-12-02T19:12:15.3063147Z',
+    })), { playtimeMs: 866925, lastPlayedAt: Date.parse('2026-12-02T19:12:15.306Z') });
+    assert.equal(parseGameMetadata(JSON.stringify({ title: 'X', timespan_played: '00:00:00', last_played_utc: null })), null);
+    assert.deepEqual(parseGameMetadata(JSON.stringify({ timespan_played: '00:00:00', last_played_utc: '2026-02-21T11:46:32Z' })),
+        { playtimeMs: 0, lastPlayedAt: Date.parse('2026-02-21T11:46:32Z') });
+    assert.equal(parseGameMetadata('{ broken'), null);
+    assert.equal(parseGameMetadata('null'), null);
+});
+
+function writeMeta(root, titleId, meta) {
+    const dir = path.join(root, 'games', titleId, 'gui');
+    mkdirp(dir);
+    fs.writeFileSync(path.join(dir, 'metadata.json'), JSON.stringify(meta));
+}
+
+test('readPlaytime / readGameMetadata — the lowercase folders, keyed by the UPPERCASE title id; missing → empty / null', () => {
+    const root = tmpDir('gl-ry-meta-');
+    writeMeta(root, '0100f2c0115b6000', { timespan_played: '04:03:18', last_played_utc: '2026-12-03T21:11:06.799348Z' });
+    writeMeta(root, '0100000000010000', { timespan_played: '00:00:00', last_played_utc: null });
+    mkdirp(path.join(root, 'games', 'not-a-title-id', 'gui'));
+    const map = readPlaytime(root);
+    assert.deepEqual([...map.keys()], ['0100F2C0115B6000']);
+    assert.equal(map.get('0100F2C0115B6000').playtimeMs, 14598000);
+    assert.deepEqual(readGameMetadata(root, '0100F2C0115B6000'), map.get('0100F2C0115B6000'));
+    assert.equal(readGameMetadata(root, '0100000000010000'), null);
+    assert.equal(readGameMetadata(root, null), null);
+    assert.equal(readGameMetadata(root, 'p:abc'), null);
+    assert.equal(readGameMetadata(root, '../../etc/passwd'), null);
+    assert.equal(readPlaytime(path.join(root, 'nope')).size, 0);
+});
+
+test('readKnownTitles — every listed game\'s title by UPPERCASE title id, ®/™ dropped; no title / broken / no folder → left out', () => {
+    const root = tmpDir('gl-ry-meta-');
+    writeMeta(root, '0100317013770000', { title: 'Mario + Rabbids® Sparks of Hope', timespan_played: '00:00:00' });
+    writeMeta(root, '0100000000010000', { timespan_played: '00:00:00' });
+    mkdirp(path.join(root, 'games', '01009bf0072d4000', 'gui'));
+    fs.writeFileSync(path.join(root, 'games', '01009bf0072d4000', 'gui', 'metadata.json'), '{ broken');
+    writeMeta(root, 'not-a-title-id', { title: 'X' });
+    assert.deepEqual([...readKnownTitles(root)], [['0100317013770000', 'Mario + Rabbids Sparks of Hope']]);
+    assert.equal(readKnownTitles(path.join(root, 'nope')).size, 0);
+});
+
+test('recentFromGames — the scanned rows with a last start, newest first, launch params of the row; a `p:` row never', () => {
+    const rows = [
+        { id: '0100F2C0115B6000', name: 'TotK', path: '/r/totk.xci', titleId: '0100F2C0115B6000', cover: '/c/totk.jpg' },
+        { id: '01008CF01BAAC000', name: 'EoW', path: '/r/eow.xci', titleId: '01008CF01BAAC000', cover: null },
+        { id: 'p:0e4d97d5a4720540', name: 'Unknown', path: '/r/x.xci', titleId: null, cover: null },
+        { id: '0100152000022000', name: 'MK8', path: '/r/mk8.xci', titleId: '0100152000022000', cover: null },
+    ];
+    const playtime = new Map([
+        ['0100F2C0115B6000', { playtimeMs: 1, lastPlayedAt: Date.parse('2026-12-03T21:11:06Z') }],
+        ['01008CF01BAAC000', { playtimeMs: 1, lastPlayedAt: Date.parse('2026-12-02T19:12:15Z') }],
+        ['0100152000022000', { playtimeMs: 5, lastPlayedAt: null }],
+        ['01007EF00011E000', { playtimeMs: 1, lastPlayedAt: Date.parse('2026-12-04T00:00:00Z') }], // not scanned → no path → out
+    ]);
+    const out = withTempHome(() => recentFromGames(rows, playtime, 3), 'gl-ry-home-');
+    assert.deepEqual(out.map((e) => [e.key, e.lastLaunchedAt]), [
+        ['ryujinx-game-0100F2C0115B6000', '2026-12-03T21:11:06.000Z'],
+        ['ryujinx-game-01008CF01BAAC000', '2026-12-02T19:12:15.000Z'],
+    ]);
+    assert.deepEqual(out[0].params, { path: '/r/totk.xci', titleId: '0100F2C0115B6000' });
+    assert.equal(out[0].kind, 'ryujinx');
+    assert.equal(out[0].cover, '/c/totk.jpg');
 });

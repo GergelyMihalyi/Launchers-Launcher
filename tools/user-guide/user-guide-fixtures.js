@@ -51,6 +51,21 @@ function writeCover(id, title) {
     return file;
 }
 
+// 16:9 landscape art (the sidebar layout's selected game + its backdrop; the screenshot thumbnails): the same palette as the cover.
+function writeWide(id, title, variant = 0) {
+    const h1 = (hue(title, 7) + variant * 50) % 360;
+    const h2 = (h1 + 60) % 360;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="hsl(${h1},60%,38%)"/><stop offset="1" stop-color="hsl(${h2},70%,12%)"/></linearGradient></defs>
+<rect width="960" height="540" fill="url(#g)"/>
+<circle cx="${700 - variant * 120}" cy="150" r="190" fill="#fff" fill-opacity=".12"/>
+<path d="M0 420 L240 300 L420 380 L640 250 L960 400 L960 540 L0 540 Z" fill="#000" fill-opacity=".35"/></svg>`;
+    const file = path.join(coverDir, `${id}-wide${variant}.svg`);
+    fs.writeFileSync(file, svg);
+    return file;
+}
+
 const TITLES = [
     'Stardust Expedition', 'Neon Drift', 'The Last Lighthouse', 'Iron Bird', 'Crystal Cave',
     'Moonlight Courier', 'Pixel Knights', 'Deep Sea Rescue', 'Misty Valley', 'Rocket Garden',
@@ -68,7 +83,10 @@ const heroicGames = TITLES.slice(16).map((name, i) => ({
 
 const recent = (g) => ({ key: `steam-game-${g.appid}`, name: g.name, cover: g.cover, kind: 'steam', params: { appid: g.appid } });
 
-const launchers = base.launchers.map((l, i) => ({
+// The e2e launchers + two media players from the catalog (the sidebar layout's Multimedia grid).
+const catalog = require('../../data/launcher-catalog.json');
+const media = ['kodi', 'spotify'].map((id) => ({ ...catalog.find((c) => c.id === id), custom: true, usage: null }));
+const launchers = [...base.launchers, ...media].map((l, i) => ({
     ...l,
     running: false,
     recentGames: i === 0 ? steamGames.slice(0, 3).map(recent) : [],
@@ -94,12 +112,16 @@ const lastPlayed = (d) => new Date(Date.UTC(2026, 8, d, 19, 30)).toISOString();
 
 const INVOKE = {
     ...base.INVOKE,
-    getLanguage: 'en',
+    // The preference keys over the generic `getPref(key)`: the e2e set, but the guide is in English.
+    getPref: (key) => (key === 'language' ? 'en' : base.INVOKE.getPref(key)),
     getLaunchers: launchers,
     getContinueGames: steamGames.slice(0, 3).map((g, i) => ({ ...recent(g), lastLaunchedAt: lastPlayed(27 - i) })),
     getFavoriteGames: [recent(steamGames[1])],
+    // Every sample Steam game has the env wrapper in its launch option (the details view shows "Steam launch option: set").
+    getSteamEnvGames: { ok: true, games: steamGames.map((g) => String(g.appid)) },
+    getSteamEnvGame: (key) => (String(key).startsWith('steam-game-')
+        ? { ok: true, available: true, supported: true, wrapped: true, seen: true, option: '' } : { ok: true, available: false }),
     listGames: ok([...steamGames, ...heroicGames]),
-    listGamesRecent: ok(steamGames.slice(0, 3).map((g, i) => ({ ...recent(g), lastLaunchedAt: lastPlayed(27 - i) }))),
     listRetroarchSystems: ok(RETRO_ALL.map((g) => ({ system: g.system, count: g.games.length }))),
     listRetroarchAllGames: ok(RETRO_ALL),
     listRetroarchGames: ok(RETRO_ALL[0].games),
@@ -107,19 +129,27 @@ const INVOKE = {
         pcsx2: ok(TITLES.slice(4, 10).map((name, i) => ({ id: `SLUS-2${i}`, name, path: `/ps2/${i}.iso`, serial: `SLUS-2${i}`, cover: writeCover(`ps2-${i}`, name) }))),
         melonds: ok(TITLES.slice(10, 14).map((name, i) => ({ id: `NDS${i}`, name, path: `/nds/${i}.nds`, gamecode: `A${i}`, cover: writeCover(`nds-${i}`, name) }))),
     }[source] || ok([])),
-    getGameDetails: {
+    // The first recent game has the full metadata (the sidebar games view: landscape art, genres, year, achievements, screenshots).
+    getGameDetails: (entry) => ({
         ok: true,
         launcher: { count: 12, totalMs: 14 * 3600000 + 20 * 60000, lastLaunchedAt: lastPlayed(27) },
         native: { playtimeMs: 21 * 3600000, lastPlayedAt: Date.UTC(2026, 8, 27, 19, 30), label: 'Steam' },
         file: null,
         cover: { override: null, suggestion: '~/Pictures/launchers-launcher/covers/steam/2000.png' },
-    },
+        ...(entry && entry.key === `steam-game-${steamGames[0].appid}` ? { metadata: {
+            developer: 'Comet Forge', genres: ['Adventure', 'Exploration'], year: 2024,
+            description: 'Pilot a tiny ship through a living nebula, map forgotten stations and bring the lost crew home before the stars go out.',
+            hero: writeWide('hero-0', steamGames[0].name),
+            achievements: { achieved: 31, total: 48 },
+            screenshots: { count: 17, thumbs: [1, 2, 3].map((v) => writeWide('shot-0', steamGames[0].name, v)) },
+        } } : {}),
+    }),
     getUsageStats: ok([
         { key: 'steam', kind: 'launcher', name: 'Steam', count: 42, totalMs: 61 * 3600000, lastSessionMs: 2 * 3600000, lastLaunchedAt: lastPlayed(27) },
         { key: 'retroarch', kind: 'launcher', name: 'RetroArch', count: 17, totalMs: 9 * 3600000, lastSessionMs: 40 * 60000, lastLaunchedAt: lastPlayed(24) },
     ]),
     listBtDevices: ok([
-        { mac: 'AA:BB:CC:DD:EE:01', name: 'DualSense Wireless Controller', connected: true, battery: 80, type: 'dualsense' },
+        { mac: 'AA:BB:CC:DD:EE:01', name: 'Left pad', btName: 'DualSense Wireless Controller', customName: true, connected: true, battery: 80, type: 'dualsense' },
         { mac: 'AA:BB:CC:DD:EE:02', name: 'Xbox Wireless Controller', connected: false, battery: null, type: 'xbox' },
     ]),
     listWifi: { ok: true, device: true, radio: true, items: [

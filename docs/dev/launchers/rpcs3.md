@@ -17,7 +17,7 @@ local `ICON0.PNG`.
   (`[LastPlayed]` / `[Playtime]`, `<TITLE_ID>=<value>`; `LastPlayed` is local time without a zone, `Date.parse`
   reads it as local — enough for ordering). Derived like Steam/RetroArch/PCSX2 (in `DERIVED_RECENT_LAUNCHER_IDS`).
 - **Launch:** `"%RPCS3_GAMEID%:<TITLE_ID>"` (`rpcs3GameArgs`; the documented boot-by-title-id form, RPCS3 resolves
-  the path from its own `games.yml`), `rpcs3LaunchSpec` chooses native vs flatpak. **⚠️ Deliberately no
+  the path from its own `games.yml`), `rpcs3LaunchSpec` chooses native vs flatpak — the descriptor's id-form `launch` (registry `idLaunch`). **⚠️ Deliberately no
   `--no-gui`:** (verified 2026-09-14) with it, after the game closed RPCS3 brought back its own classic
   (not controller-navigable) main window and the user got stuck. RPCS3's controller-friendly **"Big Picture Mode"**
   (2024+ handheld-experience UI) is enabled by a persisted setting inside RPCS3 ("Automatically open Big Picture

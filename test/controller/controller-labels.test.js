@@ -1,15 +1,13 @@
 'use strict';
 
-// renderer/controller/controller-labels.js — button labels matching the active controller type.
-// A classic <script> in the browser (`controllerSymbols` is a global of controller-id.js);
-// here we require controller-id.js first (it sets globalThis.controllerSymbols),
-// then the module. module.exports guard at the bottom of the file.
+// renderer/controller/controller-labels.js — button labels matching the active controller type (`controllerSymbols` is a global of
+// shared/controller-id.js, which test/helpers/renderer-env.js loads first, as index.html does).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { requireRenderer } = require('../helpers/renderer-env.js');
 
-require('../../controller-id.js'); // globalThis.controllerSymbols
-const labels = require('../../renderer/controller/controller-labels.js');
+const labels = requireRenderer('controller/controller-labels.js');
 const {
     activeControllerType, btnIcon, btnGlyph, setMainControllerType, noteActivePadType, setControllerTypeChangeHandler,
 } = labels;

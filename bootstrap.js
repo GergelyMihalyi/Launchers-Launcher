@@ -9,16 +9,13 @@
 // Background: docs/dev/install-update.md#self-update-and-rollback
 
 const { app } = require('electron');
-const path = require('path');
-const os = require('os');
-const { createLogger } = require('./lib/exec.js');
+const { appLog } = require('./lib/log/app-log.js');
 const selfUpdate = require('./lib/update/self-update.js');
-const { fatalPolicy } = require('./lib/fatal-policy.js');
+const { fatalPolicy } = require('./lib/startup/fatal-policy.js');
 const { STARTUP_FATAL_GRACE_MS } = require('./lib/timings.js');
 
-const LOG_FILE = path.join(os.homedir(), '.local', 'share', 'launchers-launcher.log');
-const LOG_MAX_BYTES = 2 * 1024 * 1024;
-const log = createLogger(LOG_FILE, LOG_MAX_BYTES);
+// The SAME logger instance main.js uses (one rotation count for the one file).
+const log = appLog();
 
 // `performPendingRollback` is async (waits on git) — a SECOND error arriving while the first one is
 // still being handled must not start a parallel rollback attempt.
@@ -39,7 +36,7 @@ function cleanupBeforeExit() {
 
 function onFatalError(source, err) {
     // Once startup is over, an unhandled rejection does NOT take the kiosk down (a forgotten `.catch` must not
-    // restart the launcher hours later) — it is only logged + counted (lib/fatal-policy.js).
+    // restart the launcher hours later) — it is only logged + counted (lib/startup/fatal-policy.js).
     // `uncaughtException` and the startup window stay fatal.
     if (!fatalPolicy.isFatal(source)) {
         fatalPolicy.noteNonFatal(err);

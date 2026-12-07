@@ -15,7 +15,7 @@ The launcher is a kiosk program for your own machine; it deliberately runs some 
   `package.json` changed. Whoever can push to that repository's default branch can run code on every machine that
   updates from it. A failed start rolls back to the previous commit.
 - **`install.sh` / `get-launchers-launcher.sh`** (`curl … | bash`) run shell code, and install packages with `sudo` after one confirmation.
-- **Settings → Startup → Close apps on TV mode** can hold `cmd` lines that run through `bash -lc` when TV mode starts. They are
+- **Settings → Couch mode → Close apps on Couch mode** can hold `cmd` lines that run through `bash -lc` when Couch mode starts. They are
   read from a sidecar file that the launcher writes with mode `0600`; the script refuses it if it is not owned by the user or
   is writable by others.
 - **Custom launchers** run the command you add. The renderer cannot add an arbitrary command: the main process only accepts

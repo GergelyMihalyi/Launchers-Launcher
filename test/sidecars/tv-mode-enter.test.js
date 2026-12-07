@@ -54,6 +54,29 @@ test('serialize — an entry containing a newline/CR is dropped (protecting the 
     assert.equal(body, 'native ok\n');
 });
 
+test('serialize — a hand-edited native entry passes the UI\'s rule: patterns / options / protected names dropped, long names cut to 15', () => {
+    const body = tv.serialize({
+        closeNative: ['.*', '-9', 'fire fox', 'bash', 'plasmashell', 'akonadi_birthdays', '  soffice.bin  '],
+    });
+    assert.equal(body, 'native akonadi_birthda\nnative soffice.bin\n');
+});
+
+test('nativeProcessName — plain names (cut to the kernel\'s 15-char comm); invalid vs protected', () => {
+    assert.deepEqual(tv.nativeProcessName(' firefox '), { name: 'firefox' });
+    assert.deepEqual(tv.nativeProcessName('Telegram'), { name: 'Telegram' });
+    assert.deepEqual(tv.nativeProcessName('g++'), { name: 'g++' });
+    assert.deepEqual(tv.nativeProcessName('kwin_wayland_wrapper'), { error: 'protected' }, 'cut to kwin_wayland_wr — protected');
+    assert.deepEqual(tv.nativeProcessName('launchers-launcher-watcher.sh'), { error: 'protected' });
+    assert.deepEqual(tv.nativeProcessName('MainThread'), { error: 'protected' }, 'every Node 24 process has this comm');
+    for (const bad of ['', '   ', '.*', '^fire', '-TERM', 'a b', 'a/b', 'x|y', '$(id)', 42, null, 'x'.repeat(300)]) {
+        assert.deepEqual(tv.nativeProcessName(bad), { error: 'invalid' }, String(bad));
+    }
+    for (const name of tv.PROTECTED_PROCESS_NAMES) {
+        assert.ok(name.length <= tv.COMM_MAX, `${name}: a protected name is a 15-char comm`);
+        assert.deepEqual(tv.nativeProcessName(name), { error: 'protected' }, name);
+    }
+});
+
 test('writeSidecar / readSidecar — round trip in the temp HOME', () => {
     const written = tv.writeSidecar({ closeNative: ['firefox'], preCommands: ['x'] });
     assert.equal(written, 'native firefox\ncmd x\n');

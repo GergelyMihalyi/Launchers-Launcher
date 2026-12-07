@@ -4,21 +4,27 @@
    the action buttons (accent/accent2). */
 .btn-view,
 .btn-start {
-    background: rgba(255, 255, 255, 0.08);
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
     color: var(--dim);
     border: 1px solid var(--dim);
 }
 
-/* TV-mode exit (hold Circle for 5 s) feedback */
+/* The "hold ○ to exit TV mode" bar (#exitProgress, renderer/overlays.js): a flat rounded card in the hint row's place (bottom right) with
+   a rounded track — the label like the uppercase section labels, the fill red. While it shows, the home hint row steps back (same spot). */
 .exit-progress {
     position: fixed;
-    bottom: 24px;
-    right: 24px;
+    bottom: 2.25rem;
+    right: 5rem;
     z-index: 60;
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
-    gap: 6px;
+    align-items: stretch;
+    gap: 0.75rem;
+    padding: 1rem 1.375rem 1.125rem;
+    border: 1px solid var(--sb-line);
+    border-radius: 1rem;
+    background: var(--surface);
+    box-shadow: 0 1.25rem 3.75rem color-mix(in srgb, var(--shadow) 55%, transparent);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.15s;
@@ -29,44 +35,66 @@
 }
 
 .exit-progress-label {
-    font-size: 0.65rem;
-    letter-spacing: 0.2em;
-    color: var(--accent2);
+    font-family: var(--font-body);
+    font-size: 1.0625rem;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    color: var(--sb-text-3);
     text-transform: uppercase;
 }
 
 .exit-progress-track {
-    width: clamp(200px, 26vh, 460px);
-    height: clamp(4px, 0.5vh, 10px);
-    background: rgba(255, 61, 110, 0.15);
+    width: 22rem;
+    height: 0.625rem;
+    border-radius: 0.3125rem;
+    background: color-mix(in srgb, var(--ink) 12%, transparent);
     overflow: hidden;
 }
 
 .exit-progress-fill {
     height: 100%;
     width: 0%;
+    border-radius: 0.3125rem;
     background: var(--accent2);
-    box-shadow: var(--focus-shadow-danger);
 }
 
+body:has(#exitProgress.visible) .sb-hints {
+    opacity: 0;
+}
+
+/* The "Shutting down" screen after the hold (#exitLabel, renderer/overlays.js showExitLabel): a dimmed, blurred scrim with a centred title
+   in the display font under a red power badge — the badge is a ::before, the icon an inline SVG in the menu icons' line style
+   (#ff6b6b = --accent2). */
 .exit-label {
     position: fixed;
     inset: 0;
     z-index: 220;
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 1.75rem;
     font-family: var(--font-display);
-    font-size: clamp(2rem, 6vw, 4rem);
-    font-weight: 900;
-    letter-spacing: 0.3em;
-    text-transform: uppercase;
-    color: var(--accent2);
-    text-shadow: var(--focus-shadow-danger);
-    background: rgba(4, 4, 10, 0.6);
+    font-size: 3rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: var(--text);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: blur(1.25rem);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.2s;
+}
+
+.exit-label::before {
+    content: '';
+    width: 6rem;
+    height: 6rem;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent2) 14%, transparent)
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ff6b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.36 6.64a9 9 0 1 1-12.73 0M12 2v10'/%3E%3C/svg%3E")
+        center / 2.75rem no-repeat;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent2) 35%, transparent);
 }
 
 .exit-label.visible {
@@ -84,8 +112,8 @@
     align-items: center;
     gap: 0.75em;
     padding: 0.65em 1.25em;
-    background: rgba(13, 13, 26, 0.85);
-    border: 1px solid rgba(0, 229, 255, 0.2);
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent);
     border-radius: 4px;
     opacity: 0;
     pointer-events: none;
@@ -106,15 +134,15 @@
 .volume-track {
     width: clamp(160px, 21vh, 380px);
     height: clamp(6px, 0.7vh, 14px);
-    background: rgba(0, 229, 255, 0.15);
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
     overflow: hidden;
     border-radius: 3px;
 }
 
+/* No shadow: --focus-shadow is a solid ring in the sidebar UI, it made the bar ~5 px longer than the value (a stub at 0%). */
 .volume-fill {
     height: 100%;
     background: var(--accent);
-    box-shadow: var(--focus-shadow);
     transition: width 0.1s ease;
 }
 
@@ -145,8 +173,7 @@
     opacity: 1;
 }
 
-/* The position/rotation comes from attractTick() of renderer/home/idle.js (inline transform, like the carousel cards - a class would not
-   work because of the higher specificity of the theme CSS). */
+/* The position/rotation comes from attractTick() of renderer/home/idle.js (inline transform). */
 .attract-icon {
     position: absolute;
     top: 0;

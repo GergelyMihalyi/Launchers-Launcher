@@ -1,54 +1,61 @@
-// Settings → Audio output subview. Load order: after settings.js.
+// Settings → Audio output subview + the live refresh of an audio-device list on screen (shared with the startup-output subview).
 
-let audioSinks = [];
-let audioFocusIndex = 0;
-let audioButtonStates = {};
+import { currentTag, tr } from '../i18n/i18n.js';
+import { esc, ignoreError } from '../util.js';
+import { createListSubview } from './settings-list-subview.js';
+import { SETTINGS_VIEWS, closeSettings, settingsView } from './settings.js';
+
+// The audio devices change while a list of them is on screen: the TV's HDMI sink only appears once the TV woke — seconds after a monitor
+// switch / the CEC power-on, or when it is switched on with its own remote — and it was missing until the view was opened again. An open
+// list asks again every SINK_REFRESH_MS and calls `onChange` only when the devices (or the default one) changed; it stops by itself once
+// `settingsView` is no longer `viewId`. Background: docs/dev/renderer/settings.md#notable-sub-views
+const SINK_REFRESH_MS = 2000;
+let sinkRefreshTimer = null;
+
+function sinkListKey(sinks) {
+    return (sinks || []).map((s) => `${s.name}${s.isDefault ? ' *' : ''}`).join('\n');
+}
+
+function stopSinkRefresh() {
+    if (sinkRefreshTimer) clearInterval(sinkRefreshTimer);
+    sinkRefreshTimer = null;
+}
+
+export function startSinkRefresh(viewId, currentSinks, onChange) {
+    stopSinkRefresh();
+    sinkRefreshTimer = setInterval(() => {
+        if (settingsView !== viewId) { stopSinkRefresh(); return; }
+        if (document.hidden) return; // the launcher is hidden (a game in front) — nobody sees the list
+        window.launcher.listAudioSinks().then((res) => {
+            if (settingsView !== viewId || !res || !res.ok) return;
+            const items = res.items || [];
+            if (sinkListKey(items) !== sinkListKey(currentSinks())) onChange(items);
+        }).catch(ignoreError);
+    }, SINK_REFRESH_MS);
+}
+
+// ✕ = make it the default output and close the panel; the list follows the devices live (the focus stays on its sink).
+const audioView = createListSubview({
+    id: 'audio-sink',
+    titleKey: 'sv.audioTitle',
+    errorKey: 'sv.sinksFailed',
+    load: () => window.launcher.listAudioSinks(),
+    initialFocus: (sinks) => sinks.findIndex((s) => s.isDefault),
+    keyOf: (sink) => sink.name,
+    empty: 'sv.noSinks',
+    rowHtml: (sink) => `${esc(sink.description)}${sink.isDefault ? ` ${currentTag(tr('sv.active'))}` : ''}`,
+    onSelect: (sink, ctx) => {
+        if (!sink) return;
+        window.launcher.setAudioSink(sink.name);
+        closeSettings(ctx.gp);
+    },
+});
 
 async function openAudioSinkView() {
-    // The X that entered here from the menu may still be held at the moment of entry - our own edge watching is set to that, otherwise it would
-    // select again right after the list loads.
-    audioButtonStates = { cross: true };
-    setSubviewFrame({ title: tr('sv.audioTitle'), hint: 'hint.select', skeleton: true });
-    const res = await window.launcher.listAudioSinks();
-    if (settingsView !== 'audio-sink') return; // left the subview meanwhile
-    if (!res.ok) { renderSubviewError(tr('sv.sinksFailed')); return; }
-    audioSinks = res.items;
-    audioFocusIndex = Math.max(0, audioSinks.findIndex((s) => s.isDefault));
-    renderAudioList();
+    await audioView.open();
+    const res = audioView.data();
+    if (settingsView !== 'audio-sink' || !res || !res.ok) return; // left meanwhile / the query failed
+    startSinkRefresh('audio-sink', () => audioView.rows(), (items) => audioView.setData({ ok: true, items }));
 }
 
-function renderAudioList() {
-    const listEl = $('settingsContent');
-    if (!audioSinks.length) {
-        listEl.innerHTML = emptyState(tr('sv.noSinks'));
-        return;
-    }
-    listEl.innerHTML = audioSinks.map((sink, i) => `
-        <div class="settings-item ${i === audioFocusIndex ? 'focused' : ''}">
-            ${esc(sink.description)}${sink.isDefault ? ` ${currentTag(tr('sv.active'))}` : ''}
-        </div>
-    `).join('');
-    scrollSettingsFocusIntoView();
-}
-
-function selectAudioSink(gp) {
-    const sink = audioSinks[audioFocusIndex];
-    if (!sink) return;
-    window.launcher.setAudioSink(sink.name);
-    closeSettings(gp);
-}
-
-// Subview ○/PS = back to the menu (not close); `backToSettingsMenu(gp)` syncs the menu's edge state with the still held button.
-function handleAudioSinkInput(gp) {
-    navList(gp, audioButtonStates, {
-        count: audioSinks.length,
-        move: (d, repeated) => {
-            audioFocusIndex = stepIndex(audioFocusIndex, d, audioSinks.length, repeated);
-            renderAudioList();
-        },
-        onSelect: () => selectAudioSink(gp),
-        onBack: () => backToSettingsMenu(gp),
-    });
-}
-
-SETTINGS_VIEWS['audio-sink'] = { open: openAudioSinkView, handle: handleAudioSinkInput };
+SETTINGS_VIEWS['audio-sink'] = { open: openAudioSinkView, handle: audioView.handle };

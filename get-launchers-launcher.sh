@@ -5,7 +5,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/GergelyMihalyi/Launchers-Launcher/main/get-launchers-launcher.sh | bash
 #
 # 1) if `git` is missing, installs it after a confirmation (apt-get / dnf / pacman, sudo);
-# 2) clones the repo into ~/launchers-launcher (if already there: `git pull --ff-only`);
+# 2) asks for the install folder (default: ~/launchers-launcher; `LAUNCHERS_LAUNCHER_DIR=<folder>`
+#    skips the question, `--yes` takes the default) and clones the repo there (if already there:
+#    `git pull --ff-only`);
 # 3) runs ./install.sh — extra flags (e.g. `--yes`) are passed on to it:
 #      curl -fsSL …/get-launchers-launcher.sh | bash -s -- --yes
 #
@@ -14,7 +16,7 @@
 set -euo pipefail
 
 REPO_URL="${LAUNCHERS_LAUNCHER_REPO:-https://github.com/GergelyMihalyi/Launchers-Launcher.git}"
-DEST="$HOME/launchers-launcher"
+DEFAULT_DEST="$HOME/launchers-launcher"
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -53,6 +55,29 @@ install_git() {
 }
 
 command -v git >/dev/null 2>&1 || install_git
+
+# --- install folder -------------------------------------------------------------
+# Any folder the user can write (the self-update pulls into it as the user). Its path ends up in the
+# .desktop entry and the systemd units — install.sh rejects spaces / special characters, so check it here
+# too, before the clone.
+DEST="${LAUNCHERS_LAUNCHER_DIR:-}"
+if [ -z "$DEST" ] && [ "$ASSUME_YES" = 0 ] && [ -n "$TTY" ]; then
+    read -r -p "Install folder [$DEFAULT_DEST]: " DEST <"$TTY" || DEST=
+fi
+DEST="${DEST:-$DEFAULT_DEST}"
+case "$DEST" in
+    \~)    DEST="$HOME" ;;
+    \~/*)  DEST="$HOME/${DEST#\~/}" ;;
+    /*)    ;;
+    *)     DEST="$PWD/$DEST" ;;
+esac
+DEST="${DEST%/}"
+case "$DEST" in
+    *[[:space:]]*|*[%\|\&\\\"\'\$\`]*)
+        die "the install folder must not contain a space or a special character: $DEST" ;;
+esac
+mkdir -p "$(dirname "$DEST")" || die "cannot create the parent folder of $DEST"
+[ -w "$(dirname "$DEST")" ] || die "the folder is not writable by you: $(dirname "$DEST") — choose one under your home"
 
 if [ -d "$DEST/.git" ]; then
     say "already cloned: $DEST — updating (git pull --ff-only)"

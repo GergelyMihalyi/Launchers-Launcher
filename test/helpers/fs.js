@@ -55,7 +55,7 @@ function withTempHome(fn, prefix = 'gl-home-') {
 }
 
 /**
- * `XDG_CONFIG_HOME` to a temp folder — must be called BEFORE `require`-ing `lib/config.js`.
+ * `XDG_CONFIG_HOME` to a temp folder — must be called BEFORE `require`-ing `lib/config/config.js`.
  * `reset()` deletes the config folder (a clean slate between tests).
  */
 function useTempConfigHome(prefix = 'gl-xdg-') {
@@ -70,8 +70,8 @@ function useTempConfigHome(prefix = 'gl-xdg-') {
 /**
  * Simulates a config.json broken BY HAND: writes the key to the file without a type check
  * (`config.set` already rejects a known key with the wrong type). Temp + rename: because of the new
- * inode the stat-signature cache of `lib/config.js` surely rereads.
- * @param {string} configFile the `require('lib/config.js').CONFIG_FILE`
+ * inode the stat-signature cache of `lib/config/config.js` surely rereads.
+ * @param {string} configFile the `require('lib/config/config.js').CONFIG_FILE`
  */
 function writeRawConfigKey(configFile, key, value) {
     let all = {};

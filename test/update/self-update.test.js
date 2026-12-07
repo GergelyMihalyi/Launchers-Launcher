@@ -4,7 +4,7 @@
 // rollback mechanism (`isValidRollbackTarget` pure, `performPendingRollback` with side
 // effects — tested below with a real temp git repo + temp XDG_CONFIG_HOME).
 // XDG_CONFIG_HOME is pointed at a temp directory before the `performPendingRollback` tests
-// (like test/prefs.test.js) — self-update.js requires lib/config.js only AT THE MOMENT of
+// (like test/prefs.test.js) — self-update.js requires lib/config/config.js only AT THE MOMENT of
 // the call (lazily), so it can also be set at the top of this file.
 
 const test = require('node:test');
@@ -20,7 +20,7 @@ const {
     parsePorcelainCount, touchesPackageManifest, deriveUpdateStatus,
     isValidRollbackTarget, performPendingRollback, checkForUpdate, applyUpdate, NPM_INSTALL_ARGS,
 } = require('../../lib/update/self-update.js');
-const config = require('../../lib/config.js');
+const config = require('../../lib/config/config.js');
 
 test('parsePorcelainCount — the number of non-empty lines', () => {
     assert.equal(parsePorcelainCount(' M a.js\n?? b.js\n'), 2);

@@ -11,6 +11,14 @@
     box-shadow: none;
 }
 
+/* The title shows the system's name inside a RetroArch drill-down — a long name ("Nintendo - Super Nintendo Entertainment System") stays on
+   one line. */
+#gamesPanelTitle {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* Live search bar: under the chip row, STICKY — what we search for stays visible even when scrolling a long result list. A fixed, full
    background (paints over the cells). */
 .games-search {
@@ -34,10 +42,10 @@
     flex: 0 0 auto;
     margin-bottom: 0.6em;
     padding: 0.45em 0.8em;
-    border: 1px solid #ffb454;
+    border: 1px solid var(--warn);
     border-radius: 4px;
     background: var(--surface);
-    color: #ffb454;
+    color: var(--warn);
     font-size: 0.8rem;
     word-break: break-all;
 }
@@ -63,6 +71,36 @@
     color: var(--dim);
 }
 
+/* The △ filter's bar (games-panel-facets.js `gamesFacetBarHtml`): the search bar's look with a dimmer frame. With a search too, the two
+   stack in ONE sticky block (two sticky bars at `top: 0` would overlap). */
+.games-facet-bar {
+    border-color: var(--dim);
+}
+
+.games-bars {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3em;
+    flex: 0 0 auto;
+}
+
+.games-bars > .games-search {
+    position: static;
+}
+
+/* The filter popup's per-value game count (games-panel-filter.js) */
+#gamesFilterOverlay .games-facet-count {
+    flex: none;
+    min-width: 2.5em;
+    text-align: right;
+    font-size: 0.8em;
+    opacity: 0.7;
+    font-variant-numeric: tabular-nums;
+}
+
 /* Under the docked keyboard the panel's bottom padding is the measured keyboard height (--kb-h, set by `openGamesSearch` of
    renderer/games-panel/games-panel-search.js), so the list stays ABOVE the keyboard. The panel's own hint row is hidden then (the keyboard
    has its own hint). */
@@ -74,29 +112,49 @@
     display: none;
 }
 
-/* Source filter chip row above the grid. L2/R2 switches; the active chip is highlighted, there is no separate focus cursor. */
+/* A little air between the Games panel's rows / covers (and their focus ring) and the scrollbar. */
+#gamesPanelContent {
+    padding-right: 0.75rem;
+}
+
+/* Source filter chip row above the grid (KEDVENCEK / STEAM / HEROIC …): flat pills, the active one filled with the accent like the primary
+   button / the game tag. L2/R2 switches; there is no separate focus cursor. */
 .games-filter {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4em;
+    gap: 0.625rem;
     flex: 0 0 auto;
-    padding-bottom: 2px;
+    margin-bottom: 1rem;
 }
 
 .games-filter-chip {
-    font-size: 0.62rem;
-    font-weight: 700;
-    letter-spacing: 0.12em;
-    padding: 0.35em 0.85em;
-    border: 1px solid var(--dim);
+    font-family: var(--font-body);
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    padding: 0.5rem 1.125rem;
+    border: 1px solid color-mix(in srgb, var(--ink) 20%, transparent);
     border-radius: 999px;
-    color: var(--dim);
+    background: color-mix(in srgb, var(--ink) 5%, transparent);
+    color: var(--sb-text-2);
 }
 
 .games-filter-chip.active {
     border-color: var(--accent);
-    background: rgba(0, 229, 255, 0.12);
-    color: var(--accent);
+    background: var(--accent);
+    color: var(--sb-on-accent);
+}
+
+/* Search v2 (games-panel-chips.js `gamesFilterHtml`): the match count of every chip while a search is active; a chip without a match is
+   dimmed — it can still be stepped to with L2 / R2. */
+.games-filter-count {
+    margin-left: 0.5em;
+    opacity: 0.75;
+    font-variant-numeric: tabular-nums;
+}
+
+.games-filter-chip.no-match {
+    opacity: 0.35;
 }
 
 .games-grid {
@@ -107,7 +165,7 @@
            the sections' total height exceeded the available room (the cards existed in the DOM, but nothing of them showed because of the 0 high
            container — reproduced in production). With `flex: 0 0 auto` the grid takes its own natural height on equal terms with its siblings,
            and `#gamesPanelContent` (`.settings-list`, `overflow-y: auto`) scrolls if it does not fit. */
-    --cover-w: clamp(120px, 15vh, 200px);
+    --cover-w: 10.125rem;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--cover-w), 1fr));
     grid-auto-rows: auto;
@@ -203,6 +261,73 @@
     color: #fff;
 }
 
+/* The cover badges (renderer/games-panel/games-panel-badges.js `gameCoverBadges`): one row at the bottom right, above the title
+   gradient — Proton, the overlay, the frame-generation duck (rightmost); the title leaves room for them. Also used by the sidebar strip
+   tiles (styles/sidebar/03-sidebar-games.css). `.cover-badges img` — the cover rule `.game-cell img` (full size) must not win over it. */
+.cover-badges {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    pointer-events: none;
+}
+
+.cover-badges img {
+    display: block;
+    width: 1.15rem;
+    height: 1.15rem;
+    object-fit: contain;
+}
+
+/* Lossless Scaling's logo (Steam cache, 640×360): only its left part is the duck (x 0–300, y 30–330 → a square); transparent, so a
+   dark outline keeps it readable on a bright cover. MangoHud's icon is our transparent copy (lib/mangohud/mangohud-icon.js). */
+.cover-badges img.fg-logo {
+    object-view-box: inset(8.333% 53.125% 8.333% 0);
+}
+
+.cover-badges img.fg-logo,
+.cover-badges img.mh-badge {
+    filter: drop-shadow(0 0 0.08rem rgba(0, 0, 0, 0.95)) drop-shadow(0 0.05rem 0.15rem rgba(0, 0, 0, 0.7));
+}
+
+/* Proton's logo (the Steam cache's Proton header.jpg, 460×215, a white logo on opaque dark grey): the logo square x 15–134, y 48–167,
+   its grey keyed out by the index.html `#protonLogoKey` filter → a transparent white logo, outlined like the duck. */
+.cover-badges img.proton-logo {
+    object-view-box: inset(22.326% 70.87% 22.326% 3.261%);
+    object-fit: cover;
+    filter: url(#protonLogoKey) drop-shadow(0 0 0.08rem rgba(0, 0, 0, 0.95)) drop-shadow(0 0.05rem 0.15rem rgba(0, 0, 0, 0.7));
+}
+
+/* MangoHud's original icon when its background could not be removed: a rounded tile. */
+.cover-badges img.mh-tile {
+    border-radius: 22%;
+    filter: none;
+    box-shadow: 0 0.05rem 0.2rem rgba(0, 0, 0, 0.7);
+}
+
+/* The hidden <svg> that only holds filter definitions (index.html). */
+.svg-defs {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+}
+
+.game-cell:has(.cover-badges) .game-cell-title {
+    padding-right: 1.75rem;
+}
+
+.game-cell:has(.cover-badges img:nth-child(2)) .game-cell-title {
+    padding-right: 3.1rem;
+}
+
+.game-cell:has(.cover-badges img:nth-child(3)) .game-cell-title {
+    padding-right: 4.45rem;
+}
+
 /* "★ Pinned" badge on the games-grid cell. Top-right corner. */
 .game-cell-pin {
     position: absolute;
@@ -216,136 +341,18 @@
     color: var(--accent);
 }
 
-/* "Recently played" SUMMARY row at the TOP of the games panel's root view (max 10 items, from every launcher) — reuses the
-   .recent-game/.recent-game-noart pattern (see above, the quick-launch bar) with a smaller size clamp, so all 10 fit in one row across the
-   panel width, without scrolling. */
-.games-recent-row {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: clamp(6px, 1vh, 12px);
-    padding-bottom: clamp(10px, 1.6vh, 20px);
-}
-
-.games-recent-row .recent-game {
-    width: clamp(38px, 5.2vh, 72px);
-    height: clamp(57px, 7.8vh, 108px);
-    opacity: 0.55;
-}
-
-.games-recent-row.row-focused .recent-game {
-    opacity: 0.8;
-}
-
 .btn-triangle {
-    background: rgba(0, 229, 255, 0.15);
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
     color: var(--accent);
     border: 1px solid var(--accent);
 }
 
 .btn-square {
-    background: rgba(255, 61, 110, 0.15);
+    background: color-mix(in srgb, var(--accent2) 15%, transparent);
     color: var(--accent2);
     border: 1px solid var(--accent2);
 }
 
-
-/* Game details view (renderer/games-panel/games-panel-details.js) — ABOVE the Games panel (because of the DOM order: same z-index, later
-   in the markup). The `.settings-panel` base rule is only extended narrowed by this id (many popups share the base). The cover follows the
-   2/3 ratio of the Games grid. */
-#gamesDetailsOverlay .settings-panel {
-    width: min(92vw, clamp(760px, 70.4vh, 1180px));
-}
-
-#gamesDetailsOverlay .settings-list {
-    flex: 0 1 auto;
-}
-
-.game-details {
-    display: flex;
-    gap: 1.4em;
-    align-items: flex-start;
-}
-
-.game-details-cover {
-    flex: 0 0 clamp(150px, 22vh, 320px);
-    aspect-ratio: 2 / 3;
-    border-radius: var(--card-radius, 6px);
-    overflow: hidden;
-    background: var(--bg);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    display: flex;
-}
-
-.game-details-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-}
-
-.game-details-noart,
-.game-details-cover .recent-game-noart {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    padding: 0.8em;
-    font-size: 1rem;
-    color: var(--dim);
-}
-
-.game-details-info {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.9em;
-}
-
-.game-details-source {
-    color: var(--dim);
-    font-size: 0.9rem;
-}
-
-.game-details-pin {
-    color: var(--accent);
-    margin-left: 0.6em;
-}
-
-.game-details-facts {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 0.5em 1.2em;
-    margin: 0;
-    font-size: 0.95rem;
-}
-
-.game-details-facts dt {
-    color: var(--dim);
-}
-
-.game-details-facts dd {
-    margin: 0;
-    color: var(--text);
-    min-width: 0;
-}
-
-.game-details-path {
-    overflow-wrap: anywhere;
-    font-size: 0.85rem;
-}
-
-.game-details-note {
-    color: var(--dim);
-}
-
-.game-details-actions {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4em;
-    margin-top: 1.2em;
-}
 
 /* Individually hidden game — only visible (dimmed) with "show hidden games". */
 .game-cell-hidden {
@@ -365,40 +372,4 @@
     color: var(--bg, #000);
     background: var(--accent);
     border-radius: 3px;
-}
-
-/* Game details: offline metadata — description (max 7 lines) + the Steam "hero" image as a blurred background. */
-.game-details-desc {
-    margin-top: 1em;
-    font-size: 0.85rem;
-    line-height: 1.5;
-    color: var(--text);
-    opacity: 0.85;
-    display: -webkit-box;
-    -webkit-line-clamp: 7;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    white-space: pre-line;
-}
-
-.game-details-hero {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    filter: blur(clamp(10px, 1.6vh, 28px)) saturate(1.1);
-    opacity: 0.22;
-    pointer-events: none;
-    z-index: 0;
-}
-
-#gamesDetailsContent {
-    position: relative;
-}
-
-#gamesDetailsContent > .game-details,
-#gamesDetailsContent > .game-details-actions {
-    position: relative;
-    z-index: 1;
 }

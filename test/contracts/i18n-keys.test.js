@@ -33,8 +33,8 @@ function sources(dir) {
         .map((rel) => ({ file: `${dir}/${rel}`, src: stripComments(fs.readFileSync(path.join(abs, rel), 'utf8')) }));
 }
 
-// Plus the shared (main + renderer) files of the repo root (the `subheadKey`s of launcher-registry.js).
-const shared = ['launcher-registry.js', 'controller-id.js']
+// Plus the shared (main + renderer) files of shared/ (the `subheadKey`s of launcher-registry.js).
+const shared = ['shared/launcher-registry.js', 'shared/controller-id.js']
     .map((rel) => ({ file: rel, src: stripComments(fs.readFileSync(path.join(root, rel), 'utf8')) }));
 const files = [...sources('renderer'), ...sources('lib'), ...shared];
 const keys = new Set(Object.keys(I18N.hu));
@@ -72,7 +72,7 @@ test('the key of every tr(\'…\') call exists (regardless of the prefix)', () =
 });
 
 test('the Settings categories and menu items have a group.* / menu.* key', () => {
-    const src = stripComments(fs.readFileSync(path.join(root, 'renderer', 'settings', 'settings.js'), 'utf8'));
+    const src = stripComments(fs.readFileSync(path.join(root, 'renderer', 'settings', 'settings-menu.js'), 'utf8'));
     const block = (name) => {
         const m = src.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
         assert.ok(m, `${name} not found`);

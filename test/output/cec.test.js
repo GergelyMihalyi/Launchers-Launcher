@@ -1,10 +1,10 @@
 'use strict';
 
-// The `parseCecAdapter()` parser of lib/output/cec.js — on recorded `cec-ctl` (no args) output.
+// The pure parts of lib/output/cec.js — `parseCecAdapter()` / `parsePowerStatus()` on recorded `cec-ctl` output.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseCecAdapter, hasCecDevice, cecTarget } = require('../../lib/output/cec.js');
+const { parseCecAdapter, hasCecDevice, cecTarget, parsePowerStatus } = require('../../lib/output/cec.js');
 
 // Real `cec-ctl` output (on the author's machine, shortened).
 const CEC_CTL = `Driver Info:
@@ -51,4 +51,35 @@ test('cecTarget — clamps to 0..15, bad value -> 0', () => {
     assert.equal(cecTarget(3.5), 0);
     assert.equal(cecTarget('5'), 0);
     assert.equal(cecTarget(undefined), 0);
+});
+
+// Real `cec-ctl -s --playback -o PC -t<n> --give-device-power-status` outputs (the author's machine, 2026-12-05).
+const POWER_ON = `Transmit from Playback Device 1 to TV (4 to 0):
+GIVE_DEVICE_POWER_STATUS (0x8f)
+    Received from TV (0):
+    REPORT_POWER_STATUS (0x90):
+	pwr-state: on (0x00)
+	Sequence: 5 Tx Timestamp: 27232.334924s Rx Timestamp: 27233.169676s
+	Approximate response time: 762 ms
+`;
+const POWER_NACK = `Transmit from Playback Device 1 to Recording Device 1 (4 to 1):
+GIVE_DEVICE_POWER_STATUS (0x8f)
+	Sequence: 12 Tx Timestamp: 27236.589073s
+	Tx, Not Acknowledged (1), Max Retries
+`;
+const UNCONFIGURED = 'Adapter is unconfigured, please configure it first.\n';
+
+test('parsePowerStatus — the reported state of a real answer', () => {
+    assert.equal(parsePowerStatus(POWER_ON), 'on');
+    for (const st of ['standby', 'to-on', 'to-standby']) {
+        assert.equal(parsePowerStatus(POWER_ON.replace('pwr-state: on (0x00)', `pwr-state: ${st} (0x01)`)), st);
+    }
+});
+
+test('parsePowerStatus — no answer (not acknowledged, unconfigured adapter), unknown state, bad input -> null', () => {
+    assert.equal(parsePowerStatus(POWER_NACK), null);
+    assert.equal(parsePowerStatus(UNCONFIGURED), null);
+    assert.equal(parsePowerStatus('\tpwr-state: sleepy (0x09)\n'), null);
+    assert.equal(parsePowerStatus(''), null);
+    assert.equal(parsePowerStatus(null), null);
 });

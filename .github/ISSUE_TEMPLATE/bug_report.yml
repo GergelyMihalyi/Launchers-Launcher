@@ -5,7 +5,10 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks! The log helps most. **Look through it before attaching** — it can contain file paths and Wi-Fi names.
+        Thanks! The **bug report package** helps most: Settings → System → Diagnostics → *Save a bug report package* (the first
+        row) writes `~/launchers-launcher-bug-report-<date>.zip` with the log, the diagnostics and the filtered settings, your home
+        folder, computer name and Bluetooth addresses taken out. **Look through it before attaching** — the log can still name
+        games, Wi-Fi networks and folders.
         Security problems: please use the private reporting described in SECURITY.md instead.
   - type: input
     id: version
@@ -39,6 +42,5 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Log
-      description: "Settings → System → Log → □ (export), or `~/.local/share/launchers-launcher.log`. Paste the relevant lines or attach the file."
-      render: text
+      label: Bug report package or log
+      description: "Drop the `launchers-launcher-bug-report-….zip` here (Settings → System → Diagnostics, first row). Without the launcher running: paste the relevant lines of `~/.local/share/launchers-launcher.log`."

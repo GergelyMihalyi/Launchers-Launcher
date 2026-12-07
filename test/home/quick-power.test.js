@@ -1,16 +1,10 @@
 'use strict';
 
-// The pure helpers of the Start menu quick settings — renderer/home/quick-power.js is a
-// classic <script> in the browser, here via the guarded module.exports.
+// The pure helpers of the Start menu quick settings — renderer/home/quick-power.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-// A createOverlay/createArmedActionList call runs at the top of the module (globals of util.js in
-// the browser): here we only check the pure helpers, so empty stubs are enough.
-Object.assign(globalThis, {
-    createOverlay: () => ({ isOpen: () => false, open() {}, close() {}, states: {} }),
-    createArmedActionList: () => ({}),
-});
-const { QP_ROWS, QP_SLEEP_STEPS, qpNext } = require('../../renderer/home/quick-power.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { QP_ROWS, QP_SLEEP_STEPS, qpNext } = requireRenderer('home/quick-power.js');
 
 test('qpNext — cycles, for an unknown value it lands on the first', () => {
     assert.equal(qpNext(QP_SLEEP_STEPS, 0), 30);

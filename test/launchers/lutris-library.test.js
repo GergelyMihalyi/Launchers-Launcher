@@ -4,7 +4,7 @@
 // The output of the `lutris --list-games --installed --json` CLI is tested on the pure parsers
 // with a fixture string (the format actually queried on the machine) — `findInstalledGames`
 // (execFileAsync) is only covered on the error branch (nonexistent command -> empty list, no throw),
-// like the non-flatpak branch of `isLauncherInstalled` (test/launcher-list.test.js).
+// like the non-flatpak branch of `isLauncherInstalled` (test/launcher-list/launcher-list.test.js).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -8,6 +8,9 @@
 # This template follows the version proven to work on the machine (no PartOf=,
 # WantedBy=default.target). default.target is the user session's default target;
 # After=graphical-session.target is enough for the Wayland timing.
+#
+# LAUNCHERS_LAUNCHER_DIR = the repo folder. install.sh rewrites `%h/launchers-launcher` to the
+# actual install folder when it copies this file (the default is right for ~/launchers-launcher).
 
 [Unit]
 Description=Launchers Launcher Trigger Watcher
@@ -15,6 +18,7 @@ After=graphical-session.target
 
 [Service]
 Type=simple
+Environment=LAUNCHERS_LAUNCHER_DIR=%h/launchers-launcher
 ExecStart=/usr/local/bin/launchers-launcher-watcher.sh
 Restart=always
 RestartSec=3

@@ -11,7 +11,7 @@ const path = require('path');
 const { tmpDir } = require('../helpers/fs.js');
 const crypto = require('crypto');
 const {
-    parseGogInstalled, parseGogLibrary, parseLegendaryInstalled, parseLegendaryLibrary,
+    parseGogInstalled, parseGogLibrary, parseLegendaryInstalled, parseLegendaryLibrary, parseNileInstalled,
     libraryEntriesByName, resolveHeroicCover, findInstalledGames,
 } = require('../../lib/launchers/heroic-library.js');
 
@@ -42,9 +42,23 @@ test('parseGogLibrary — appName -> title map, non-installed/DLC entries (e.g. 
     assert.equal(titles.get('gog-redist'), 'Galaxy Common Redistributables');
 });
 
-test('parseLegendaryInstalled — skips the "__timestamp" key, the other keys are the appName', () => {
-    const data = { abc123: { platform: 'Windows' }, def456: { platform: 'Windows' }, __timestamp: 123 };
+test('parseLegendaryInstalled — the keys of legendary\'s installed.json, DLCs and non-entry values skipped', () => {
+    const data = {
+        abc123: { app_name: 'abc123', title: 'Brotato', is_dlc: false },
+        def456: { app_name: 'def456', title: 'Barony' },
+        dlc789: { app_name: 'dlc789', title: 'Some DLC', is_dlc: true },
+        __timestamp: 123,
+    };
     assert.deepEqual(parseLegendaryInstalled(data).sort(), ['abc123', 'def456']);
+    assert.deepEqual(parseLegendaryInstalled(null), []);
+    assert.deepEqual(parseLegendaryInstalled([]), []);
+});
+
+test('parseNileInstalled — the ids of nile\'s installed.json array', () => {
+    assert.deepEqual(parseNileInstalled([{ id: 'amzn1.a', path: '/g/a' }, { id: 'amzn1.b' }, null, { path: '/x' }]),
+        ['amzn1.a', 'amzn1.b']);
+    assert.deepEqual(parseNileInstalled({}), []);
+    assert.deepEqual(parseNileInstalled(null), []);
 });
 
 test('parseLegendaryLibrary — appName -> title map', () => {
@@ -52,10 +66,12 @@ test('parseLegendaryLibrary — appName -> title map', () => {
     assert.equal(titles.get('abc123'), 'Brotato');
 });
 
-test('findInstalledGames — ignores the "is_installed" field of the cache, only the install-info decides', () => {
+test('findInstalledGames — ignores the "is_installed" field of the cache, only the store tools\' installed lists decide', () => {
     const root = tmpDir('gl-heroic-');
     fs.mkdirSync(path.join(root, 'gog_store'), { recursive: true });
     fs.mkdirSync(path.join(root, 'store_cache'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'legendaryConfig', 'legendary'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'nile_config', 'nile'), { recursive: true });
 
     // GOG: per installed.json only "1669367757" is installed, BUT in the library
     // cache "gog-redist" is also is_installed:true (stale data) — it must not
@@ -70,10 +86,16 @@ test('findInstalledGames — ignores the "is_installed" field of the cache, only
         ],
     }));
 
-    // Epic: per install_info only "e8bbb84be" is installed, the library cache has
-    // several "is_installed:true" candidate entries (stale) — those must not get in either.
+    // Epic: per legendary's installed.json "e8bbb84be" + "1bcd791d5" are installed (the latter missing from
+    // the library cache -> its own title), the library cache has a stale "is_installed:true" entry, and
+    // Heroic's store_cache/legendary_install_info.json (the install dialog's cache, NOT an installed list —
+    // the real bug: only 2 of 13 installed Epic games were listed) names a non-installed game.
+    fs.writeFileSync(path.join(root, 'legendaryConfig', 'legendary', 'installed.json'), JSON.stringify({
+        e8bbb84be: { app_name: 'e8bbb84be', title: 'Brotato', is_dlc: false },
+        '1bcd791d5': { app_name: '1bcd791d5', title: 'Gloomhaven', is_dlc: false },
+    }));
     fs.writeFileSync(path.join(root, 'store_cache', 'legendary_install_info.json'), JSON.stringify({
-        e8bbb84be: { platform: 'Windows' },
+        f00: { game: { app_name: 'f00', title: 'Not Installed' } },
         __timestamp: 123,
     }));
     fs.writeFileSync(path.join(root, 'store_cache', 'legendary_library.json'), JSON.stringify({
@@ -83,11 +105,18 @@ test('findInstalledGames — ignores the "is_installed" field of the cache, only
         ],
     }));
 
-    // Amazon (nile): the store was never used on this "machine" -> no file either.
+    // Amazon: per nile's installed.json one game; nile_install_info.json is ignored the same way.
+    fs.writeFileSync(path.join(root, 'nile_config', 'nile', 'installed.json'), JSON.stringify([{ id: 'amzn1.x', path: '/g/x' }]));
+    fs.writeFileSync(path.join(root, 'store_cache', 'nile_library.json'), JSON.stringify({
+        library: [{ app_name: 'amzn1.x', title: 'Amazon Game' }],
+    }));
+    fs.writeFileSync(path.join(root, 'store_cache', 'nile_install_info.json'), JSON.stringify({ 'amzn1.y': {} }));
 
     const games = findInstalledGames(root);
     assert.deepEqual(games, [
+        { appName: 'amzn1.x', name: 'Amazon Game', runner: 'nile', cover: null },
         { appName: 'e8bbb84be', name: 'Brotato', runner: 'legendary', cover: null },
+        { appName: '1bcd791d5', name: 'Gloomhaven', runner: 'legendary', cover: null },
         { appName: '1669367757', name: 'The First Templar - Special Edition', runner: 'gog', cover: null },
     ]);
 });

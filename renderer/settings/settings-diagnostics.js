@@ -1,10 +1,17 @@
-// Settings → Diagnostics subview (read-only). Collects the existing query IPCs (listMonitors/listAudioSinks/listBtDevices/listLauncherCatalog)
-// on one screen, so on the kiosk machine the user can see without a terminal what the launcher detects. X = manual refresh. Load order:
-// after settings.js.
+// Settings → Diagnostics subview. Collects the existing query IPCs (listMonitors/listAudioSinks/listBtDevices/listLauncherCatalog) on one
+// screen, so on the kiosk machine the user can see without a terminal what the launcher detects. X = manual refresh; the two action rows:
+// the bug-report package (first) and installing the missing commands.
+
+import { navList, stepIndex } from '../controller/controller-edge.js';
+import { currentTag, tr } from '../i18n/i18n.js';
+import { showStatus } from '../toast.js';
+import { $, esc, ignoreError } from '../util.js';
+import { flatSectionItemCount, renderFlatSections, scrollSettingsFocusIntoView, setSubviewFrame } from './settings-subview-kit.js';
+import { SETTINGS_VIEWS, backToSettingsMenu, settingsView } from './settings.js';
 
 let diagSections = [];
 
-// `MARKS` of `lib/startup-timeline.js` → i18n keys (as literals, so test/contracts/i18n-keys.test.js checks them).
+// `MARKS` of `lib/startup/startup-timeline.js` → i18n keys (as literals, so test/contracts/i18n-keys.test.js checks them).
 // The `desktop` field of `get-app-info` (lib/desktop-env.js) → label (a proper noun, not translated).
 const DIAG_DESKTOP_LABELS = { kde: 'KDE Plasma', gnome: 'GNOME', unknown: '?' };
 
@@ -20,10 +27,15 @@ let diagFocusIndex = 0;
 let diagButtonStates = {};
 // Is the install of the missing system packages (`install-host-packages`) running right now — shared by Diagnostics and the wizard's
 // "Done" step.
-let hostInstallRunning = false;
+export let hostInstallRunning = false;
+// The device lists of the last refresh — the bug-report package takes them as they are shown (lib/bug-report/).
+export let diagDevices = null;
+let bugReportRunning = false;
+// The saved package's path stays readable a while.
+const BUG_REPORT_TOAST_MS = 8000;
 
 // The install result → toast (i18n key + parameters + is it an error). Pure — test/settings/settings-diagnostics.test.js.
-function hostInstallToast(res) {
+export function hostInstallToast(res) {
     if (!res) return { key: 'toast.hostInstallFailed', params: { list: '?' }, isError: true };
     if (res.error === 'nothing-missing') return { key: 'toast.hostInstallNothing', params: {}, isError: false };
     if (res.ok) return { key: 'toast.hostInstallOk', params: { list: (res.packages || []).join(', ') }, isError: false };
@@ -35,7 +47,7 @@ function hostInstallToast(res) {
 
 // Installs the packages of the missing commands; the system's polkit dialog asks for the password. `onDone(res)` may redraw with the fresh
 // selftest (`res.selftest`). Never throws.
-async function runHostPackageInstall(onDone) {
+export async function runHostPackageInstall(onDone) {
     if (hostInstallRunning) return;
     hostInstallRunning = true;
     showStatus(tr('toast.hostInstallRunning'));
@@ -50,6 +62,42 @@ async function runHostPackageInstall(onDone) {
     showStatus(tr(t.key, t.params), t.isError);
     if (onDone) onDone(res);
 }
+
+// The bug-report result → toast. Pure — test/settings/settings-diagnostics.test.js.
+export function bugReportToast(res) {
+    if (res && res.ok) return { key: 'toast.bugReportSaved', params: { file: res.file }, isError: false };
+    return { key: 'toast.bugReportFailed', params: {}, isError: true };
+}
+
+// The log + the diagnostics + the filtered settings into one zip in the home folder. Never throws.
+async function runBugReportExport() {
+    if (bugReportRunning) return;
+    bugReportRunning = true;
+    let res = null;
+    try {
+        res = await window.launcher.exportBugReport({ devices: diagDevices });
+    } catch {
+        res = null;
+    }
+    bugReportRunning = false;
+    const t = bugReportToast(res);
+    showStatus(tr(t.key, t.params), t.isError, t.isError ? {} : { ms: BUG_REPORT_TOAST_MS });
+    if (settingsView === 'diagnostics') renderDiagnostics();
+}
+
+// The action rows: the glyph before the text, "is it running" (→ a "…" badge), and what ✕ does.
+const DIAG_ACTIONS = {
+    'bug-report': {
+        icon: '', running: () => bugReportRunning, runningKey: 'sv.diagSaving',
+        run: () => runBugReportExport(),
+    },
+    'install-host-packages': {
+        icon: '＋ ', running: () => hostInstallRunning, runningKey: 'sv.diagInstalling',
+        run: () => runHostPackageInstall(() => {
+            if (settingsView === 'diagnostics') refreshDiagnostics().catch(ignoreError);
+        }),
+    },
+};
 
 async function openDiagnosticsView() {
     // - the user may still hold the entering X.
@@ -73,8 +121,14 @@ async function refreshDiagnostics() {
         window.launcher.getRomAccess({ refresh: true }).catch(() => ({ ok: false, items: [] })),
     ]);
     if (settingsView !== 'diagnostics') return; // left the subview meanwhile
+    diagDevices = { monitors, sinks, headsets, controllers, catalog, romAccess };
 
     diagSections = [
+        {
+            // First, so it is found: what to attach to a GitHub issue.
+            title: tr('sv.diagReport'), ok: true, note: tr('sv.diagReportNote'),
+            items: [{ text: tr('sv.diagBugReport'), action: 'bug-report' }],
+        },
         {
             title: tr('sv.diagVersion'), ok: true, emptyText: tr('sv.diagUnknown'),
             items: appInfo ? [
@@ -84,23 +138,23 @@ async function refreshDiagnostics() {
                 // GPU acceleration — CPU rendering gets a warning badge.
                 {
                     text: tr('sv.diagGpu'),
-                    // 'auto' = turned off up front because of an earlier GPU failure at startup (lib/gpu-fallback.js).
+                    // 'auto' = turned off up front because of an earlier GPU failure at startup (lib/startup/gpu-fallback.js).
                     tag: appInfo.gpu === 'enabled' ? tr('sv.diagGpuOn')
                         : (appInfo.gpuReason === 'auto' ? tr('sv.diagGpuOffAuto') : tr('sv.diagGpuOff')),
                     warn: !!appInfo.gpu && appInfo.gpu !== 'enabled',
                 },
-                // Graphics platform (lib/ozone-platform.js).
+                // Graphics platform (lib/startup/ozone-platform.js).
                 ...(appInfo.ozone ? [{ text: tr('sv.diagOzone'), tag: appInfo.ozone === 'x11' ? 'X11' : 'Wayland' }] : []),
                 // Desktop environment (lib/desktop-env.js).
                 ...(appInfo.desktop ? [{ text: tr('sv.diagDesktop'), tag: DIAG_DESKTOP_LABELS[appInfo.desktop] || appInfo.desktop }] : []),
-                // Non-fatal main-process errors after startup (lib/fatal-policy.js) — details in the Log.
+                // Non-fatal main-process errors after startup (lib/startup/fatal-policy.js) — details in the Log.
                 ...(appInfo.backgroundErrors && appInfo.backgroundErrors.count > 0 ? [{
                     text: tr('sv.diagBackgroundErrors'), tag: String(appInfo.backgroundErrors.count), warn: true,
                 }] : []),
             ] : [],
         },
         {
-            // Startup timeline (lib/startup-timeline.js) — ms since process start; the same goes into the log as a `[startup] …` line.
+            // Startup timeline (lib/startup/startup-timeline.js) — ms since process start; the same goes into the log as a `[startup] …` line.
             title: tr('sv.diagStartup'), ok: true, emptyText: tr('sv.diagUnknown'),
             items: (Array.isArray(timeline) ? timeline : []).map((m) => ({
                 text: tr(STARTUP_MARK_KEYS[m.name] || 'sv.diagUnknown'),
@@ -173,9 +227,10 @@ async function refreshDiagnostics() {
 }
 
 function renderDiagItem(item) {
-    if (item.action) {
-        const tag = hostInstallRunning ? ` ${currentTag(tr('sv.diagInstalling'), { paren: true })}` : '';
-        return `<span class="bt-name">＋ ${esc(item.text)}</span>${tag}`;
+    const action = item.action && DIAG_ACTIONS[item.action];
+    if (action) {
+        const tag = action.running() ? ` ${currentTag(tr(action.runningKey), { paren: true })}` : '';
+        return `<span class="bt-name">${esc(action.icon + item.text)}</span>${tag}`;
     }
     const tag = item.warn
         ? ` <span class="tag-warn">${esc(item.tag || tr('sv.tagNotInstalled'))}</span>`
@@ -207,10 +262,9 @@ function diagItemAt(index) {
 
 function onDiagnosticsSelect() {
     const item = diagItemAt(diagFocusIndex);
-    if (item && item.action === 'install-host-packages') {
-        runHostPackageInstall(() => {
-            if (settingsView === 'diagnostics') refreshDiagnostics().catch(ignoreError);
-        }).catch(ignoreError);
+    const action = item && item.action && DIAG_ACTIONS[item.action];
+    if (action) {
+        action.run().catch(ignoreError);
         if (settingsView === 'diagnostics') renderDiagnostics(); // the "…" badge
         return;
     }
@@ -228,7 +282,3 @@ function handleDiagnosticsInput(gp) {
 }
 
 SETTINGS_VIEWS['diagnostics'] = { open: openDiagnosticsView, handle: handleDiagnosticsInput };
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { hostInstallToast });
-}

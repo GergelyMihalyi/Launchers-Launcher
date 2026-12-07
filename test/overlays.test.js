@@ -1,14 +1,14 @@
 'use strict';
 
 // renderer/overlays.js — the return session-summary decision and the loader screen's
-// cover URL. A classic <script>, module.exports guard at the bottom of the file.
+// cover URL.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fileUrl } = require('../renderer/util.js');
+const { requireRenderer } = require('./helpers/renderer-env.js');
+const { fileUrl } = requireRenderer('util.js');
 
-globalThis.fileUrl = fileUrl; // a global in the browser (renderer/util.js)
-const { sessionSummary, SESSION_SUMMARY_MIN_MS, loadingCoverSrc, playtimeReminderText } = require('../renderer/overlays.js');
+const { sessionSummary, SESSION_SUMMARY_MIN_MS, loadingCoverSrc, playtimeReminderText } = requireRenderer('overlays.js');
 
 const MIN = 60 * 1000;
 

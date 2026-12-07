@@ -4,11 +4,16 @@
 // window; on focus return it counts FROM ZERO (`resolveIdleFocus()` detects the edge). `isIdle`/`stepAxis`/`resolveIdleFocus` are pure
 // (test/home/idle.test.js). Background: docs/dev/renderer/home.md#screensaver
 
-// The idle time is the Settings → Appearance → "Screensaver" picker (`idleTimeout` pref, in minutes, 0 = off) — loaded and refreshed by
-// renderer/ipc.js through `setIdleTimeoutMinutes()`. Default: 3 minutes.
-let idleMs = 3 * 60 * 1000;
+import { lastInputAt, setLastInputAt } from '../gamepad.js';
+import { launchers } from '../state.js';
+import { $, FALLBACK_ICON, formatClock } from '../util.js';
+import { checkIdlePower } from './idle-power.js';
 
-function setIdleTimeoutMinutes(minutes) {
+// The idle time is the Settings → Power and network → "Screensaver" picker (`idleTimeout` pref, in minutes, 0 = off) — loaded and refreshed by
+// renderer/ipc.js through `setIdleTimeoutMinutes()`. Default: 3 minutes.
+export let idleMs = 3 * 60 * 1000;
+
+export function setIdleTimeoutMinutes(minutes) {
     idleMs = minutes > 0 ? minutes * 60 * 1000 : 0;
 }
 
@@ -27,14 +32,14 @@ let attractClockText = '';
 let attractFrameHandle = null;
 let attractLastTs = null;
 
-function isIdle(lastInputAt, now, thresholdMs) {
+export function isIdle(lastInputAt, now, thresholdMs) {
     return now - lastInputAt >= thresholdMs;
 }
 
 // Processes the focus state transition (pure function): returns whether the screensaver logic should RUN this round (`run`), the next
 // round's `hadFocus`, and `lastInputAt` - which is reset to `now` on focus RETURN (`!hadFocus -> hasFocus`), so the time spent in the
 // background (while playing) does not count toward the screensaver time.
-function resolveIdleFocus(hasFocus, hadFocus, now, lastInputAt) {
+export function resolveIdleFocus(hasFocus, hadFocus, now, lastInputAt) {
     if (!hasFocus) return { run: false, hadFocus: false, lastInputAt };
     if (!hadFocus) return { run: true, hadFocus: true, lastInputAt: now };
     return { run: true, hadFocus: true, lastInputAt };
@@ -43,7 +48,7 @@ function resolveIdleFocus(hasFocus, hadFocus, now, lastInputAt) {
 // One axis (x OR y) step + "DVD logo" wall bounce: if the move would take the icon out of [0, boundMax - size], the position is clamped to
 // the bound and the velocity flips sign. Pure function (no DOM/Date.now) - `dt` and the velocity (`v`, px/s) are explicit parameters, so
 // it is deterministically testable.
-function stepAxis(pos, v, dt, size, boundMax) {
+export function stepAxis(pos, v, dt, size, boundMax) {
     let next = pos + v * dt;
     const max = Math.max(0, boundMax - size);
     if (next < 0) { next = 0; v = -v; }
@@ -59,8 +64,7 @@ function randSigned(min, max) {
     return (Math.random() < 0.5 ? -1 : 1) * randRange(min, max);
 }
 
-// The icons of the active (actually launchable) launchers - `launchers` is the global of renderer/home/carousel.js; the "Games" pseudo
-// card (GAMES_CARD) is deliberately left out, since it is not a launcher.
+// The icons of the active (actually launchable) launchers — the `launchers` global of renderer/state.js.
 function spawnAttractIcons() {
     const overlay = $('idleOverlay');
     const w = window.innerWidth;
@@ -88,8 +92,7 @@ function spawnAttractIcons() {
 }
 
 // A discreet, faint clock next to the spinning icons - it BOUNCES too (a static clock would itself be a burn-in risk on OLED), but does
-// NOT spin (readability) and moves slower. Its size is measured after rendering (the font/`vh` clamp decides it), like the carousel's
-// measured card width.
+// NOT spin (readability) and moves slower. Its size is measured after rendering (the font/`vh` clamp decides it).
 function spawnAttractClock(overlay, w, h) {
     const el = document.createElement('div');
     el.className = 'attract-clock';
@@ -162,17 +165,17 @@ function hideIdleOverlay() {
 // here anyway, BUT while the window is hidden requestAnimationFrame (and with it pollGamepad/checkIdle) is paused, so no round would notice
 // the focus loss -> the `blur` event explicitly signals that the first `checkIdle()` on return should count from zero. Wired by
 // renderer/main.js.
-function onLauncherBlur() {
+export function onLauncherBlur() {
     idleHadFocus = false;
     if (idleVisible) hideIdleOverlay();
 }
 
-function checkIdle() {
+export function checkIdle() {
     // The screensaver ONLY counts/starts with a focused window. `document.hasFocus()` covers both the "hidden (game running)" AND the "another
     // window is in front" cases; on focus return `resolveIdleFocus` resets `lastInputAt` to `now` -> a fresh count.
     const f = resolveIdleFocus(document.hasFocus(), idleHadFocus, Date.now(), lastInputAt);
     idleHadFocus = f.hadFocus;
-    lastInputAt = f.lastInputAt;
+    setLastInputAt(f.lastInputAt);
     // Idle suspend / controller disconnect (renderer/home/idle-power.js) — the same focus decision and timestamp, regardless of whether the
     // screensaver is on or off.
     checkIdlePower(f.run, Date.now(), lastInputAt);
@@ -183,8 +186,4 @@ function checkIdle() {
     const idle = isIdle(lastInputAt, Date.now(), idleMs);
     if (idle && !idleVisible) showIdleOverlay();
     else if (!idle && idleVisible) hideIdleOverlay();
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { isIdle, stepAxis, resolveIdleFocus });
 }

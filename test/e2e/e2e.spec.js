@@ -3,7 +3,10 @@
 // `npm run test:e2e` — runner of the offscreen Electron smoke (test/e2e/harness.js). INTENTIONALLY
 // not `*.test.js` (the `npm test` glob does not pick it up): it starts a real Electron binary (~7 s),
 // and here we remove the sandboxed agent environment's `ELECTRON_RUN_AS_NODE=1` from the child env.
-// One `node:test` test per scenario; missing Electron binary → skip.
+// One `node:test` test per scenario; missing Electron binary → skip, except in CI (`CI` set — GitHub
+// Actions): there a missing binary is a failure, not a green "skipped".
+// `--ozone-platform=headless`: no display server at all (CI has none, and locally the run cannot touch
+// the session) — Chromium falls back to software rendering; its GPU-init ERROR lines on stderr are harmless.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -22,13 +25,14 @@ function electronBinary() {
 }
 
 const bin = electronBinary();
+const inCi = !!process.env.CI;
 let out = null;
 let runError = null;
 
 if (bin && fs.existsSync(bin)) {
     const env = { ...process.env };
     delete env.ELECTRON_RUN_AS_NODE;
-    const res = spawnSync(bin, [path.join(__dirname, 'harness.js'), '--headless', '--no-sandbox'], {
+    const res = spawnSync(bin, [path.join(__dirname, 'harness.js'), '--headless', '--no-sandbox', '--ozone-platform=headless'], {
         env, cwd: root, encoding: 'utf8', timeout: 180000, maxBuffer: 64 * 1024 * 1024,
     });
     const line = (res.stdout || '').split('\n').find((l) => l.startsWith('E2E_RESULT '));
@@ -36,7 +40,8 @@ if (bin && fs.existsSync(bin)) {
     else out = JSON.parse(line.slice('E2E_RESULT '.length));
 }
 
-test('the e2e harness ran', { skip: !bin && 'electron is not installed' }, () => {
+test('the e2e harness ran', { skip: !bin && !inCi && 'electron is not installed' }, () => {
+    assert.ok(bin && fs.existsSync(bin), 'the Electron binary is not installed (npm ci without ELECTRON_SKIP_BINARY_DOWNLOAD)');
     assert.equal(runError, null, runError || '');
     assert.equal(out.fatal, undefined, out.fatal);
     console.log(`# Electron ${out.electron} / Chrome ${out.chrome}, ${out.size}`);

@@ -43,3 +43,10 @@ test('fileMissingInfo — only the file name in the toast, the full path in the 
     assert.deepEqual(r.params, { file: 'zelda.nes' });
     assert.match(r.error, /\/mnt\/roms\/nes\/zelda\.nes/);
 });
+
+test('fileUnreachableInfo — the folder of the file (the toast), the full path in the log text', () => {
+    const info = le.fileUnreachableInfo('/mnt/Data/roms/ps2/Game.iso');
+    assert.equal(info.errorKey, 'err.fileUnreachable');
+    assert.deepEqual(info.params, { folder: '/mnt/Data/roms/ps2' });
+    assert.match(info.error, /\/mnt\/Data\/roms\/ps2/);
+});

@@ -3,7 +3,8 @@
 // renderer/home/tips.js — pure helpers of the first-use tips.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { TIPS, unseenTips } = require('../../renderer/home/tips.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { TIPS, unseenTips } = requireRenderer('home/tips.js');
 
 test('TIPS — unique identifiers, each has an i18n key and a params function', () => {
     const ids = TIPS.map((t) => t.id);

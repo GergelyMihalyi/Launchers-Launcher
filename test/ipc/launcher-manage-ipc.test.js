@@ -3,14 +3,14 @@
 // lib/ipc/launcher-manage-ipc.js — body of the launcher-list maintenance IPC handlers (order/
 // accent/catalog/add-remove/flatpak install). Tested with fake `deps` (modeled on
 // `lib/ipc/finish-setup.js`/`test/ipc/finish-setup.test.js`) — no real file system / flatpak call,
-// `lib/launcher-list.js` is mocked. `listIcons()` is the EXCEPTION: it reads the real
+// `lib/launcher-list/launcher-list.js` is mocked. `listIcons()` is the EXCEPTION: it reads the real
 // `assets/icons/` folder (it has no logic that would need mocking).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createLauncherManageHandlers } = require('../../lib/ipc/launcher-manage-ipc.js');
 const path = require('node:path');
-const realLib = require('../../lib/launcher-list.js');
+const realLib = require('../../lib/launcher-list/launcher-list.js');
 const { fakeDeps } = require('../helpers/launcher-list-deps.js');
 
 test('setLauncherOrder — filters out an unknown/duplicate id, writes + launchers-changed', () => {
@@ -50,6 +50,13 @@ test('setLauncherAccent — null/invalid: deletes the saved accent', () => {
     const handlers = createLauncherManageHandlers(deps);
     handlers.setLauncherAccent({ id: 'a', accent: null });
     assert.equal('a' in deps.config.get('launcherAccents', {}), false);
+});
+
+test('addLauncher — the wizard\'s category is stored with the new launcher', () => {
+    const deps = fakeDeps();
+    const h = createLauncherManageHandlers(deps);
+    h.addLauncher({ id: 'flatpak-org.foo.Bar', name: 'Bar', cmd: 'flatpak', args: ['run', 'org.foo.Bar'], category: 'media' });
+    assert.equal(deps.config.get('launcherCategories', {})['flatpak-org.foo.Bar'], 'media');
 });
 
 test('listInstalledApps — flatpak + native .desktop merged, with icon; known; a native one that fails the gate is dropped', async () => {
@@ -95,6 +102,35 @@ test('listLauncherCatalog — active from the raw ids, installed from isLauncher
         ['steam', true, true],
         ['heroic', false, false],
     ]);
+});
+
+test('listLauncherCatalog — rescans the AppImage folders first; a found AppImage (not the manual path) is `foundAppImage`', async () => {
+    const deps = fakeDeps();
+    const calls = [];
+    const cemuApp = '/home/u/Applications/Cemu.AppImage';
+    deps.launcherCatalog.push(
+        { id: 'cemu', name: 'Cemu', cmd: 'flatpak', args: ['run', 'info.cemu.Cemu'], nativeCmd: 'cemu' },
+        { id: 'rpcs3', name: 'RPCS3', cmd: 'flatpak', args: ['run', 'net.rpcs3.RPCS3'], nativeCmd: 'rpcs3' },
+        { id: 'pcsx2', name: 'PCSX2', cmd: 'flatpak', args: ['run', 'net.pcsx2.PCSX2'], nativeCmd: 'pcsx2' },
+    );
+    Object.assign(deps.launchersLib, {
+        rescanAppImages: () => { calls.push('rescan'); },
+        readLauncherPaths: () => ({ rpcs3: '/opt/rpcs3.AppImage' }),
+        detectLauncherInstall: async (e) => {
+            calls.push(`detect:${e.id}`);
+            const found = { cemu: cemuApp, rpcs3: '/opt/rpcs3.AppImage', pcsx2: 'pcsx2' }[e.id];
+            return { installed: found ? 'native' : false, nativeCmd: found || null };
+        },
+    });
+    const rows = await createLauncherManageHandlers(deps).listLauncherCatalog();
+    assert.equal(calls[0], 'rescan', 'the folders are rescanned BEFORE the detection');
+    const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+    assert.equal(by.cemu.foundAppImage, cemuApp);
+    assert.equal(by.cemu.nativeCmd, cemuApp);
+    assert.equal(by.rpcs3.foundAppImage, null, 'the manual path is `manualPath`, not a found one');
+    assert.equal(by.rpcs3.manualPath, '/opt/rpcs3.AppImage');
+    assert.equal(by.pcsx2.foundAppImage, null, 'a binary on PATH');
+    assert.equal(by.heroic.foundAppImage, null);
 });
 
 test('listIcons — reads the real assets/icons/ folder, with a relative path', () => {
@@ -254,6 +290,8 @@ test('removeLauncher — removes from customLaunchers + the order, reload + laun
     handlers.removeLauncher('steam');
     assert.deepEqual(deps.customLaunchers.map((l) => l.id), ['heroic']);
     assert.deepEqual(deps.launchersLib.readLauncherOrder(), ['heroic']);
+    // logged, so a vanished launcher can be traced back to a removal
+    assert.ok(deps.logs.some((l) => l.includes('launcher removed: steam')));
 });
 
 // The path of the "△ UNDO" toast.
@@ -280,6 +318,7 @@ test('undoRemoveLauncher — restores the entry to its place in the order + its 
     assert.deepEqual(store.customGameSources.map((s) => s.launcherId), ['x']);
 
     assert.equal(handlers.undoRemoveLauncher('heroic'), true);
+    assert.ok(deps.logs.some((l) => l.includes('launcher restored: heroic')));
     assert.deepEqual(deps.customLaunchers.map((l) => l.id).sort(), ['heroic', 'steam']);
     assert.deepEqual(deps.launchersLib.readLauncherOrder(), ['heroic', 'steam']);
     assert.deepEqual(store.customGameSources.map((s) => s.launcherId).sort(), ['heroic', 'x']);
@@ -329,15 +368,16 @@ test('installFlatpak — success: remote-add + install, calls addLauncher, sends
     assert.equal(done.payload.ok, true);
 });
 
-test('installFlatpak — failed exit code: gives flatpakErrorLine as the error message', async () => {
+test('installFlatpak — failed exit code: the reason as an i18n key (+ flatpak\'s line for the log), the launcher is not added', async () => {
     const deps = fakeDeps();
-    deps.flatpak.runFlatpak = async () => ({ code: 1, out: 'error: nope' });
-    deps.flatpak.flatpakErrorLine = () => 'error: nope';
+    deps.flatpak.runFlatpak = async (args) => (args[0] === 'install'
+        ? { code: 1, out: 'error: Not enough disk space to complete this operation' } : { code: 0, out: '' });
     const handlers = createLauncherManageHandlers(deps);
     await handlers.installFlatpak({ id: 'heroic' });
     const done = deps.sent.find((s) => s.channel === 'flatpak-install-done');
-    assert.equal(done.payload.ok, false);
-    assert.equal(done.payload.error, 'error: nope');
+    assert.deepEqual(done.payload, {
+        ok: false, id: 'heroic', errorKey: 'err.installNoSpace', error: 'Not enough disk space to complete this operation',
+    });
     assert.equal(deps.customLaunchers.length, 0); // addLauncher did NOT run
 });
 
@@ -350,4 +390,46 @@ test('installFlatpak — only one install runs at a time, the second immediately
     const done = deps.sent.filter((s) => s.channel === 'flatpak-install-done');
     assert.ok(done.some((s) => s.payload.ok === false && /already running/.test(s.payload.error)));
     assert.ok(done.some((s) => s.payload.ok === true));
+});
+
+test('installFlatpaks — the wizard\'s batch: app by app, pushes carry `ids`, the launchers are NOT added here (finish-setup does)', async () => {
+    const deps = fakeDeps();
+    const runs = [];
+    deps.flatpak.runFlatpak = async (args, onLine) => {
+        runs.push(args);
+        if (args[0] === 'install' && onLine) onLine('Installing 1/1… 60%');
+        return { code: 0, out: '' };
+    };
+    const handlers = createLauncherManageHandlers(deps);
+    await handlers.installFlatpaks({ ids: ['heroic', 'steam', 'nope'] }); // steam: no flathubId
+    assert.deepEqual(runs[1].slice(-1), [deps.launcherCatalog.find((e) => e.id === 'heroic').flathubId]);
+    assert.deepEqual(deps.customLaunchers, []);
+    const progress = deps.sent.find((s) => s.channel === 'flatpak-install-progress');
+    assert.deepEqual(progress.payload, { ids: ['heroic'], pct: 60 });
+    const done = deps.sent.find((s) => s.channel === 'flatpak-install-done');
+    assert.deepEqual(done.payload, { ok: true, ids: ['heroic'], installed: ['heroic'], failed: [] });
+});
+
+test('installFlatpaks — one emulator failing: the others still install; done names both sides by catalog id', async () => {
+    const deps = fakeDeps();
+    deps.launcherCatalog.push({ id: 'dolphin', name: 'Dolphin', cmd: 'flatpak', args: ['run', 'org.DolphinEmu.dolphin-emu'], flathubId: 'org.DolphinEmu.dolphin-emu' });
+    const flathubOf = (id) => deps.launcherCatalog.find((e) => e.id === id).flathubId;
+    const two = ['heroic', 'dolphin'];
+    deps.flatpak.runFlatpak = async (args) => (args[0] === 'install' && args[args.length - 1] === flathubOf(two[0])
+        ? { code: 1, out: `error: Nothing matches ${flathubOf(two[0])} in remote flathub` } : { code: 0, out: '' });
+    await createLauncherManageHandlers(deps).installFlatpaks({ ids: two });
+    const done = deps.sent.find((s) => s.channel === 'flatpak-install-done').payload;
+    assert.equal(done.ok, false);
+    assert.deepEqual(done.installed, [two[1]]);
+    assert.deepEqual(done.failed.map((f) => [f.id, f.errorKey]), [[two[0], 'err.installNotFound']]);
+    assert.equal(done.errorKey, 'err.installNotFound');
+});
+
+test('installFlatpaks — nothing installable → an immediate error, no flatpak call', async () => {
+    const deps = fakeDeps();
+    let ran = false;
+    deps.flatpak.runFlatpak = async () => { ran = true; return { code: 0, out: '' }; };
+    await createLauncherManageHandlers(deps).installFlatpaks({ ids: ['steam'] });
+    assert.equal(ran, false);
+    assert.deepEqual(deps.sent[0].payload, { ok: false, ids: [], error: 'unknown catalog entry' });
 });

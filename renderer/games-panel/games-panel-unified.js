@@ -1,23 +1,31 @@
 // The Games panel's "ALL" view: ONE name-sorted, memoized list of every source (Steam/GOG/Epic/Amazon/Lutris + every EMULATOR_SOURCES
 // emulator + the loaded RetroArch ROM set) + the windowed (virtualized) display (~16,000 rows). `renderGamesPanel()` calls
 // `buildUnifiedRows()`/`unifiedSectionHtml()`, `afterGamesPanelRender()` calls `applyVirtPadding()`.
-// The pure helpers behind a module.exports guard (test/games-panel/games-panel-unified.test.js).
+// The pure helpers are tested on their own (test/games-panel/games-panel-unified.test.js).
 
-// Node/test: `GAME_SOURCE_BY_ID`/`EMULATOR_SOURCE_BY_TYPE`/`gameRowKey` from games-panel-sources.js (a global <script> loaded EARLIER in the
-// browser) — `toUnifiedRow` calls them.
-if (typeof GAME_SOURCE_BY_ID === 'undefined' && typeof module !== 'undefined') {
-    // eslint-disable-next-line no-undef
-    Object.assign(globalThis, module.require('./games-panel-sources.js'));
-}
+import { currentTag, tr } from '../i18n/i18n.js';
+import { esc } from '../util.js';
+import { includeSource } from './games-panel-chips.js';
+import { favoriteKeySet } from './games-panel-favorites.js';
+import { gamesHiddenGames, gamesHiddenSources, gamesShowHidden, hiddenMark, isGameFiltered, newMark } from './games-panel-filter.js';
+import { gamesGridHtml } from './games-panel-render.js';
+import { EMULATOR_SOURCES, EMULATOR_SOURCE_BY_TYPE, GAME_SOURCE_BY_ID, gameRowKey } from './games-panel-sources.js';
+import { gamesPanelFocusIndex, gamesPanelGridCols, gamesPanelRetroUnified, gamesPanelRows, gamesSortModeMap, gamesSortStats } from './games-panel.js';
 
 // Memo of the merged, sorted ALL list (key: the references of the source arrays + the excluded source ids + the grid/list mode).
 let gamesUnifiedCache = null;
+/** @param {typeof gamesUnifiedCache} v */
+export function setGamesUnifiedCache(v) { gamesUnifiedCache = v; }
 // The actual height of a grid row / a list row in px (measured after rendering, for the padding of the skipped rows outside the window).
 // 0 = not known yet.
 
-let gamesVirtPitchGrid = 0;
+export let gamesVirtPitchGrid = 0;
+/** @param {typeof gamesVirtPitchGrid} v */
+export function setGamesVirtPitchGrid(v) { gamesVirtPitchGrid = v; }
 
-let gamesVirtPitchList = 0;
+export let gamesVirtPitchList = 0;
+/** @param {typeof gamesVirtPitchList} v */
+export function setGamesVirtPitchList(v) { gamesVirtPitchList = v; }
 
 // --- "ALL" + RetroArch: the full ROM set (~15,700 items) in the shared list ---
 // The panel's "rerender everything on every nav step" model could not handle a list this big, so (1) the merged, sorted list is MEMOIZED
@@ -35,17 +43,18 @@ const VIRT_HALF_WINDOW = 120;  // this many items around the focus in BOTH direc
 
 // "Nintendo - Super Nintendo Entertainment System" -> "Super Nintendo Entertainment System".
 
-function retroSystemShort(system) {
+export function retroSystemShort(system) {
     const s = String(system || '');
     const i = s.lastIndexOf(' - ');
     return i >= 0 ? s.slice(i + 3) : s;
 }
 
-// From the grouped response of `list-retroarch-all-games` (`[{system, games:[{label,path,cover}]}]`) a single, name-sorted `'unified'` row
-// array (the shape of `toUnifiedRow()` + `retroSystem`/`sourceDetail`) — the launch/favorite key matches the `retroarch:<system>:<label>`
-// format of the RetroArch drill-down, so pinning and launching work the same way.
+// From the grouped response of `list-retroarch-all-games` (`[{system, games:[{label,path,cover,variants?}]}]`) a single, name-sorted `'unified'`
+// row array (the shape of `toUnifiedRow()` + `retroSystem`/`sourceDetail`) — the launch/favorite key matches the `retroarch:<system>:<label>`
+// format of the RetroArch drill-down, so pinning and launching work the same way. `variants`: the collapsed versions of the title (main,
+// lib/games/retroarch-lists.js) — the details view's "Versions" row (games-panel-variants.js).
 
-function retroGroupsToUnifiedRows(groups) {
+export function retroGroupsToUnifiedRows(groups) {
     const out = [];
     for (const grp of groups || []) {
         const detail = retroSystemShort(grp.system);
@@ -53,9 +62,9 @@ function retroGroupsToUnifiedRows(groups) {
             const label = String(g.label == null ? '' : g.label);
             out.push({
                 type: 'unified', name: label, sourceLabel: 'RETRO', sourceDetail: detail, cover: g.cover || null,
-                favKey: `retroarch:${grp.system}:${label}`,
+                favKey: retroarchEntryKey(grp.system, label),
                 launch: { kind: 'retroarch', params: { system: grp.system, path: g.path } },
-                retroSystem: grp.system, grid: false,
+                retroSystem: grp.system, grid: false, variants: Array.isArray(g.variants) ? g.variants : null,
             });
         }
     }
@@ -69,19 +78,19 @@ function retroGroupsToUnifiedRows(groups) {
 // data, it stays sorted by name.
 const GAMES_SORT_ORDER = ['name', 'recent', 'playtime', 'added'];
 
-function nextSortMode(mode) {
+export function nextSortMode(mode) {
     const i = GAMES_SORT_ORDER.indexOf(mode);
     return GAMES_SORT_ORDER[(i + 1) % GAMES_SORT_ORDER.length];
 }
 
-function effectiveSortMode(map, id) {
+export function effectiveSortMode(map, id) {
     const v = map && map[id];
     return GAMES_SORT_ORDER.includes(v) ? v : 'name';
 }
 
 // Splits the rows into two groups: `played` (measurable by the mode, sorted) and `rest` (original order). In `name` mode every row stays in
 // `rest`. `keyOf(row)` = the row's favorite key.
-function partitionBySortMode(rows, mode, stats, keyOf) {
+export function partitionBySortMode(rows, mode, stats, keyOf) {
     if (mode !== 'recent' && mode !== 'playtime' && mode !== 'added') return { played: [], rest: rows };
     const val = (r) => {
         const s = stats && stats[keyOf(r)];
@@ -98,7 +107,7 @@ function partitionBySortMode(rows, mode, stats, keyOf) {
 }
 
 // The favorite key of a row for the sort stats: the same shape as `favKey` of `toUnifiedRow()`.
-function sortKeyOfRow(row) {
+export function sortKeyOfRow(row) {
     if (row.type === 'unified') return row.favKey;
     if (row.type === 'game') return gameRowKey(row);
     const src = EMULATOR_SOURCE_BY_TYPE[row.type];
@@ -106,14 +115,14 @@ function sortKeyOfRow(row) {
 }
 
 // The rows of one source by the chosen mode (the `name` mode returns the input unchanged).
-function sortGameRows(rows, mode, stats) {
+export function sortGameRows(rows, mode, stats) {
     const { played, rest } = partitionBySortMode(rows, mode, stats, sortKeyOfRow);
     return played.length ? played.concat(rest) : rows;
 }
 
 // Linear merge of two arrays already sorted by name (on a tie `a` first).
 
-function mergeSortedByName(a, b) {
+export function mergeSortedByName(a, b) {
     const out = new Array(a.length + b.length);
     let i = 0;
     let j = 0;
@@ -128,7 +137,7 @@ function mergeSortedByName(a, b) {
 // aligned to FULL rows (start to the row start, end to the row end), so the place of the skipped rows can be filled by a whole number of row
 // heights.
 
-function virtualWindow(n, center, half, cols) {
+export function virtualWindow(n, center, half, cols) {
     cols = Math.max(1, cols);
     let start = Math.max(0, center - half);
     start -= start % cols;
@@ -140,7 +149,7 @@ function virtualWindow(n, center, half, cols) {
 // Top/bottom padding (px) filling the place of the skipped rows — `pitch` = the height of one row including the gap (measured after
 // rendering), 0 = not known yet (corrected after the measurement).
 
-function virtualPadding(start, end, total, cols, pitch) {
+export function virtualPadding(start, end, total, cols, pitch) {
     cols = Math.max(1, cols);
     return {
         top: Math.floor(start / cols) * pitch,
@@ -152,7 +161,7 @@ function virtualPadding(start, end, total, cols, pitch) {
 // shape for the shared list of the "ALL" view — `favKey`/`launch` carry the existing GAME_SOURCES/EMULATOR_SOURCES `launch()` calls, so
 // `selectRootRow()`/`toggleFavoriteFocused()` can handle it generically, regardless of the source.
 
-function toUnifiedRow(row) {
+export function toUnifiedRow(row) {
     if (row.type === 'game') {
         const src = GAME_SOURCE_BY_ID[row.source];
         return {
@@ -172,7 +181,7 @@ function toUnifiedRow(row) {
 // (every change of `gamesPanelRows` is a NEW array) + the excluded source ids + the grid/list mode. Sorting the small (non-RetroArch) part and
 // merging it linearly with the already sorted RetroArch array is cheap.
 
-function buildUnifiedRows(grid) {
+export function buildUnifiedRows(grid) {
     const hidden = [...gamesHiddenSources].sort().join(',');
     const c = gamesUnifiedCache;
     const sortMode = effectiveSortMode(gamesSortModeMap, 'all');
@@ -205,7 +214,7 @@ function buildUnifiedRows(grid) {
 // `virt` (optional, windowed display — see `unifiedSectionHtml`) is `{start,end,total,top,bottom}`: the `data-virt` attribute is for
 // `afterGamesPanelRender()` (row height measurement + padding correction), the inline padding fills the place of the skipped rows.
 
-function virtAttrs(virt) {
+export function virtAttrs(virt) {
     return virt
         ? ` data-virt="${virt.start},${virt.end},${virt.total}" style="padding-top:${virt.top}px;padding-bottom:${virt.bottom}px"`
         : '';
@@ -234,7 +243,7 @@ function unifiedGamesListHtml(rows, offset, virt = null) {
 // measurement, see `afterGamesPanelRender()`). `offset` = the flat index of the first unified row (`gamesPanelVisibleRows`); with the focus
 // OUTSIDE the section (recent bar / retro list) the window is set to the start / the end.
 
-function unifiedSectionHtml(unifiedRows, offset) {
+export function unifiedSectionHtml(unifiedRows, offset) {
     const grid = unifiedRows[0].grid;
     const n = unifiedRows.length;
     if (n <= VIRT_THRESHOLD) {
@@ -252,15 +261,9 @@ function unifiedSectionHtml(unifiedRows, offset) {
 
 // Sets the padding of the skipped rows of the windowed (`data-virt="start,end,total"`) grid/list with the MEASURED row height
 // (`pitch` = row + gap).
-function applyVirtPadding(el, cols, pitch) {
+export function applyVirtPadding(el, cols, pitch) {
     const [start, end, total] = el.dataset.virt.split(',').map(Number);
     const pad = virtualPadding(start, end, total, cols, pitch);
     el.style.paddingTop = `${pad.top}px`;
     el.style.paddingBottom = `${pad.bottom}px`;
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, {
-        toUnifiedRow, nextSortMode, effectiveSortMode, partitionBySortMode, sortGameRows, sortKeyOfRow, GAMES_SORT_ORDER, retroSystemShort, retroGroupsToUnifiedRows, mergeSortedByName, virtualWindow, virtualPadding,
-    });
 }

@@ -4,12 +4,15 @@
 
 - **Config root:** Heroic is a flatpak here (`com.heroicgameslauncher.hgl`), so the config is
   `heroicConfigRoot()` = `~/.var/app/com.heroicgameslauncher.hgl/config/heroic/` (through `appConfigRoot`).
-- **The installed fact comes from the install-info file, never from the library cache.** Each store has two
-  files: an install-info file (GOG `gog_store/installed.json` → `installed[].appName`, DLCs skipped; Epic/Amazon
-  `store_cache/{legendary,nile}_install_info.json` → the keys without `__timestamp`) and a library cache
-  (`store_cache/{gog,legendary,nile}_library.json`) used only for titles/images. **The cache's own
-  `is_installed` is unreliable** (a GOG DLC package said `true`; of 11 Epic entries marked installed only 2
-  were). A store that was never used (Amazon) is skipped best-effort.
+- **The installed fact comes from the store tool's own installed list, never from the library cache.** Each store
+  has two files: the installed list (GOG `gog_store/installed.json` → `installed[].appName`; Epic legendary's
+  `legendaryConfig/legendary/installed.json` → the keys, `{ app_name, title, is_dlc, … }`; Amazon nile's
+  `nile_config/nile/installed.json` → `[].id`; DLCs skipped) and a library cache
+  (`store_cache/{gog,legendary,nile}_library.json`) used only for titles/images (Epic falls back to the installed
+  entry's `title`). **The cache's own `is_installed` is unreliable** (a GOG DLC package said `true`).
+  **⚠️ `store_cache/{legendary,nile}_install_info.json` is NOT an installed list** — it caches the install dialog's
+  download/size info of the games whose dialog was opened (it was read until 2026-12-03: only 2 of 13 installed Epic
+  games were listed). A store that was never used (Amazon) is skipped best-effort.
 - **Covers:** Heroic downloads the library's `art_square` (portrait) → `art_cover` (fallback) URL into
   `<heroicRoot>/images-cache/`, the file name being **`sha256(<url>)` hex** (reverse-engineered from
   `app.asar`'s `getImageFromCache`). Epic's `art_square` is often not cached → `art_cover` (landscape).
@@ -22,5 +25,6 @@
   cache, no translation. Verified for GOG and Epic; Amazon not available for testing.
 - **Recent:** launch-time recorded (`recentGames.heroic`), `meta` built by `heroicMeta(appName, runner, name,
   cover)`. In the recent bar the Heroic item's `kind` is always `heroic`; the store is `params.runner`.
-- **Metadata** for the details view: `legendary_library.json` (developer, description, store URL) — see
-  [../games-panel.md](../games-panel.md#details-view).
+- **Metadata** for the details view: the store's `<store>_library.json` (developer, description, genres, store URL), Amazon's
+  own `nile_config/nile/library.json` (the long description) and the GOG gamesdb cache `store_cache/gog_api_info.json` (GOG + Epic:
+  the year and the gaps) — see [../games-panel.md](../games-panel.md#details-view).

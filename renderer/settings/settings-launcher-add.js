@@ -3,16 +3,26 @@
 //           ├─ Type a custom command (name → command → arguments) ───────────────────────┤
 //           └─ Pick a program from a folder (dir browser → executable → name) ────────────┴─ preview
 // Name, icon and accent color can be set on the preview. Adding is the `add-launcher` IPC — main's `checkLauncherPayload` gate decides, main
-// copies the program's own icon (`iconFile`) into the launcher's icon folder. Load order: AFTER settings-dir-browse.js, BEFORE
-// settings-launchers.js.
+// copies the program's own icon (`iconFile`) into the launcher's icon folder. Its step views (title / hint / HTML per step):
+// settings-launcher-add-views.js.
+
+import { BTN, edge, edgeRepeat, navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
+import { CARD_ACCENT_PALETTE } from '../home/card-menu.js';
+import { tr } from '../i18n/i18n.js';
+import { openKeyboard } from '../keyboard.js';
+import { LAUNCHER_CATEGORIES, customSections, launchers } from '../state.js';
+import { showStatus } from '../toast.js';
+import { $, FALLBACK_ICON, ignoreError } from '../util.js';
+import { createDirBrowser } from './settings-dir-browse.js';
+import { LAUNCHER_ADD_STEP_VIEWS } from './settings-launcher-add-views.js';
 
 // A name → id slice (for the "custom-<slug>" / "flatpak-<appid-slug>" launcher ids).
-function customLauncherSlug(name) {
+export function customLauncherSlug(name) {
     return String(name).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'app';
 }
 
 // A unique `custom-<slug>[-N]` id next to the already added launchers.
-function customLauncherId(name, existing) {
+export function customLauncherId(name, existing) {
     const taken = new Set((existing || []).map((l) => l.id));
     const base = `custom-${customLauncherSlug(name)}`;
     if (!taken.has(base)) return base;
@@ -27,7 +37,7 @@ function addFilterKey(s) {
 }
 
 // Filters the installed apps by name / appid / command (every word must match). Pure.
-function filterInstalledApps(apps, query) {
+export function filterInstalledApps(apps, query) {
     const words = addFilterKey(query).split(/\s+/).filter(Boolean);
     if (!words.length) return apps;
     return apps.filter((a) => {
@@ -37,7 +47,7 @@ function filterInstalledApps(apps, query) {
 }
 
 // The wizard's output → the `add-launcher` payload. `existing` = the added launchers (id clash). Pure (the renderer test checks it).
-function launcherAddPayload(draft, existing) {
+export function launcherAddPayload(draft, existing) {
     const id = draft.kind === 'flatpak' && draft.appId
         ? `flatpak-${customLauncherSlug(draft.appId)}`
         : customLauncherId(draft.name, existing);
@@ -47,17 +57,23 @@ function launcherAddPayload(draft, existing) {
     };
     if (!draft.builtinIcon && draft.useOwnIcon && draft.iconFile) payload.iconFile = draft.iconFile;
     if (draft.accent) payload.accent = draft.accent;
+    if (draft.category) payload.category = draft.category; // null = the main-side default (catalog / `launcher`)
     return payload;
 }
 
-const LAUNCHER_ADD_SOURCES = ['apps', 'typed', 'browse'];
+// The category choices of the preview step, in ◀▶ order: automatic (null) → the built-in ones → the user-made sections.
+export function launcherAddCategoryChoices(builtins, sections) {
+    return [null, ...builtins, ...(Array.isArray(sections) ? sections.map((x) => x.id) : [])];
+}
+
+export const LAUNCHER_ADD_SOURCES = ['apps', 'typed', 'browse'];
 // source → [label, note] i18n keys
-const LAUNCHER_ADD_SOURCE_KEYS = {
+export const LAUNCHER_ADD_SOURCE_KEYS = {
     apps: ['sv.addSrcApps', 'sv.addSrcAppsNote'],
     typed: ['sv.addSrcTyped', 'sv.addSrcTypedNote'],
     browse: ['sv.addSrcBrowse', 'sv.addSrcBrowseNote'],
 };
-const LAUNCHER_ADD_PREVIEW_ROWS = ['add', 'name', 'icon', 'accent'];
+export const LAUNCHER_ADD_PREVIEW_ROWS = ['add', 'name', 'icon', 'category', 'accent'];
 
 /**
  * @param {Object} o
@@ -65,11 +81,12 @@ const LAUNCHER_ADD_PREVIEW_ROWS = ['add', 'name', 'icon', 'accent'];
  * @param {() => void} o.scroll scrolls the focused row into view
  * @param {(gp: any) => void} o.onClose the wizard closed (○ on the source step / successful add)
  */
-function createLauncherAddFlow({ isActive, scroll, onClose }) {
+export function createLauncherAddFlow({ isActive, scroll, onClose }) {
     const ui = { content: 'settingsContent', title: 'settingsPanelTitle', hint: 'settingsPanelHint' };
     /** @type {null | Record<string, any>} */
     let st = null;
     let buttonStates = {};
+    let presetCategory = null; // the sidebar "＋" tile's section (open({ category }))
 
     const browser = createDirBrowser({
         viewId: 'launchers', ui, isActive, scroll,
@@ -77,9 +94,9 @@ function createLauncherAddFlow({ isActive, scroll, onClose }) {
         onClose: (gp) => { toSource(gp); },
     });
 
-    const palette = () => (typeof CARD_ACCENT_PALETTE !== 'undefined' ? CARD_ACCENT_PALETTE : [{ hex: null }]);
 
-    function open() {
+    function open(opts) {
+        presetCategory = (opts && opts.category) || null;
         buttonStates = { cross: true };
         st = { step: 'source', focus: 0 };
         render();
@@ -201,6 +218,7 @@ function createLauncherAddFlow({ isActive, scroll, onClose }) {
     }
 
     function toPreview(draft) {
+        if (draft.category === undefined) draft.category = presetCategory;
         buttonStates = { ...buttonStates, cross: true };
         st = { step: 'preview', draft, focus: 0 };
         render();
@@ -248,8 +266,23 @@ function createLauncherAddFlow({ isActive, scroll, onClose }) {
         });
     }
 
+    function cycleCategory(dir) {
+        const list = launcherAddCategoryChoices(LAUNCHER_CATEGORIES, customSections);
+        const d = st.draft;
+        const idx = Math.max(0, list.indexOf(d.category || null));
+        d.category = list[(idx + dir + list.length) % list.length];
+        render();
+    }
+
+    function categoryLabel(id) {
+        if (!id) return tr('sv.addCategoryAuto');
+        if (LAUNCHER_CATEGORIES.includes(id)) return tr(`category.${id}`);
+        const sec = customSections.find((x) => x.id === id);
+        return sec ? sec.name : tr('sv.addCategoryAuto');
+    }
+
     function cycleAccent(dir) {
-        const pal = palette();
+        const pal = CARD_ACCENT_PALETTE;
         const d = st.draft;
         const idx = Math.max(0, pal.findIndex((c) => (c.hex || null) === (d.accent || null)));
         d.accent = pal[(idx + dir + pal.length) % pal.length].hex || null;
@@ -258,94 +291,24 @@ function createLauncherAddFlow({ isActive, scroll, onClose }) {
 
     function commit(gp) {
         const d = st.draft;
-        const payload = launcherAddPayload(d, typeof launchers !== 'undefined' ? launchers : []);
+        const payload = launcherAddPayload(d, launchers);
         window.launcher.addLauncher(payload);
         showStatus(tr('sv.customAdded', { name: d.name.toUpperCase() }));
         close(gp);
     }
 
-    // --- drawing ---
-
-    function iconSrcOf(d) {
-        if (d.builtinIcon) return d.builtinIcon;
-        if (d.useOwnIcon && d.iconFile) return fileUrl(d.iconFile);
-        return FALLBACK_ICON;
-    }
-
-    function iconLabel(d) {
-        if (d.builtinIcon) return d.builtinIcon.replace(/^assets\/icons\//, '');
-        return tr(d.useOwnIcon && d.iconFile ? 'sv.addIconOwn' : 'sv.addIconNone');
-    }
-
-    function row(i, focus, inner, extra = '') {
-        return `<div class="settings-item${i === focus ? ' focused' : ''}${extra}">${inner}</div>`;
-    }
-
-    function thumb(src) {
-        return `<img src="${esc(src)}" alt="" class="launcher-icon-thumb" aria-hidden="true" data-icon-fallback>`;
-    }
+    // --- drawing (the step views: settings-launcher-add-views.js) ---
 
     function render() {
         if (!st || !isActive()) return;
         if (st.step === 'browse') { browser.render(); return; }
-        const title = $(ui.title);
-        const hint = $(ui.hint);
+        const view = LAUNCHER_ADD_STEP_VIEWS[st.step];
+        if (!view) return;
+        const out = view(st, { shownApps, categoryLabel });
+        $(ui.title).textContent = out.title;
+        $(ui.hint).innerHTML = out.hint;
         const content = $(ui.content);
-        if (st.step === 'source') {
-            title.textContent = tr('sv.addTitle');
-            hint.innerHTML = subviewHint('hint.select');
-            content.innerHTML = `<div class="changelog-para">${esc(tr('sv.addIntro'))}</div>`
-                + LAUNCHER_ADD_SOURCES.map((s, i) => row(i, st.focus,
-                    `<span class="bt-name">${esc(tr(LAUNCHER_ADD_SOURCE_KEYS[s][0]))}</span> <span class="bt-disamb">${esc(tr(LAUNCHER_ADD_SOURCE_KEYS[s][1]))}</span>`)).join('');
-        } else if (st.step === 'apps') {
-            title.textContent = tr('sv.addAppsTitle');
-            hint.innerHTML = subviewHint('hint.select') + `<span>${btnIcon('menu')} ${esc(tr('sv.hintFilter'))}</span>`;
-            if (!st.apps) { content.innerHTML = skeletonList(); return; }
-            const list = shownApps();
-            const bar = st.filter ? `<div class="changelog-para">${esc(tr('sv.addFilterActive', { q: st.filter, back: btnGlyph('back') }))}</div>` : '';
-            if (!list.length) {
-                content.innerHTML = bar + emptyState(tr(st.filter ? 'sv.addAppsFilterEmpty' : (st.failed ? 'sv.addAppsFailed' : 'sv.addAppsEmpty'), { q: st.filter }));
-                return;
-            }
-            if (st.focus >= list.length) st.focus = list.length - 1;
-            content.innerHTML = bar + list.map((a, i) => {
-                const tag = a.kind === 'flatpak' ? tr('sv.tagFlatpak') : tr('sv.tagNative');
-                const known = a.known ? ` ${currentTag(tr('sv.tagAdded'))}` : '';
-                return row(i, st.focus, `${thumb(a.icon ? fileUrl(a.icon) : FALLBACK_ICON)}<span class="bt-name">${esc(a.name)}</span>`
-                    + ` <span class="bt-disamb">${esc(tag)}</span>${known}`);
-            }).join('');
-        } else if (st.step === 'exec') {
-            title.textContent = tr('sv.addExecTitle');
-            hint.innerHTML = subviewHint('hint.select');
-            content.innerHTML = st.items.map((it, i) => row(i, st.focus,
-                `<span class="bt-name">${esc(it.name)}</span> <span class="bt-disamb">${esc(st.dir)}</span>`)).join('');
-        } else if (st.step === 'icon') {
-            title.textContent = tr('sv.customIconTitle');
-            hint.innerHTML = subviewHint('hint.select');
-            content.innerHTML = st.rows.map((r, i) => {
-                if (r.type === 'own') return row(i, st.focus, `${thumb(fileUrl(st.draft.iconFile))}<span class="bt-name">${esc(tr('sv.addIconOwn'))}</span>`);
-                if (r.type === 'none') return row(i, st.focus, `<span class="bt-name">${esc(tr('sv.customNoIcon'))}</span>`);
-                return row(i, st.focus, `${thumb(r.path)}<span class="bt-name">${esc(r.path.replace(/^assets\/icons\//, ''))}</span>`);
-            }).join('');
-        } else if (st.step === 'preview') {
-            const d = st.draft;
-            title.textContent = tr('sv.addPreviewTitle');
-            hint.innerHTML = subviewHint('hint.select') + `<span>◀▶ ${esc(tr('sv.hintAccent'))}</span>`;
-            const accent = d.accent ? ` style="--preview-accent: ${esc(d.accent)}"` : '';
-            const cmdLine = [d.cmd, ...d.args].join(' ');
-            const card = `<div class="launcher-add-preview"${accent}>`
-                + `<img src="${esc(iconSrcOf(d))}" alt="" aria-hidden="true" data-icon-fallback>`
-                + `<div><div class="launcher-add-preview-name">${esc(d.name)}</div>`
-                + `<div class="bt-disamb">${esc(cmdLine)}</div></div></div>`;
-            const labels = {
-                add: `<span class="bt-name">＋ ${esc(tr('sv.addConfirm'))}</span>`,
-                name: `<span class="bt-name">${esc(tr('sv.addRowName'))}</span> <span class="bt-disamb">${esc(d.name)}</span>`,
-                icon: `<span class="bt-name">${esc(tr('sv.addRowIcon'))}</span> <span class="bt-disamb">${esc(iconLabel(d))}</span>`,
-                accent: `<span class="bt-name">${esc(tr('sv.addRowAccent'))}</span> `
-                    + (d.accent ? `<span class="launcher-add-swatch" style="background:${esc(d.accent)}"></span>` : `<span class="bt-disamb">${esc(tr('sv.addAccentDefault'))}</span>`),
-            };
-            content.innerHTML = card + LAUNCHER_ADD_PREVIEW_ROWS.map((r, i) => row(i, st.focus, labels[r])).join('');
-        }
+        content.innerHTML = out.html;
         // A broken / missing icon file → the shared `FALLBACK_ICON` (no broken-image sign).
         content.querySelectorAll('img[data-icon-fallback]').forEach((el) => {
             const img = /** @type {HTMLImageElement} */ (el);
@@ -396,11 +359,14 @@ function createLauncherAddFlow({ isActive, scroll, onClose }) {
                 if (r === 'add') commit(gp);
                 else if (r === 'name') renameDraft();
                 else if (r === 'icon') openIconPick().catch(ignoreError);
+                else if (r === 'category') cycleCategory(1);
                 else cycleAccent(1);
             }, () => backFromPreview(gp));
-            if (st && st.step === 'preview' && LAUNCHER_ADD_PREVIEW_ROWS[st.focus] === 'accent') {
-                edgeRepeat(buttonStates, 'left', gp.buttons[BTN.left]?.pressed, () => cycleAccent(-1));
-                edgeRepeat(buttonStates, 'right', gp.buttons[BTN.right]?.pressed, () => cycleAccent(1));
+            const cur = st && st.step === 'preview' ? LAUNCHER_ADD_PREVIEW_ROWS[st.focus] : null;
+            if (cur === 'accent' || cur === 'category') {
+                const cycle = cur === 'accent' ? cycleAccent : cycleCategory;
+                edgeRepeat(buttonStates, 'left', gp.buttons[BTN.left]?.pressed, () => cycle(-1));
+                edgeRepeat(buttonStates, 'right', gp.buttons[BTN.right]?.pressed, () => cycle(1));
             }
         }
     }
@@ -412,8 +378,4 @@ function createLauncherAddFlow({ isActive, scroll, onClose }) {
         // Only for the renderer-smoke test: draws one step directly (without IPC).
         _show: (state) => { st = state; render(); },
     };
-}
-
-if (typeof module !== 'undefined' && module.exports) {
-    Object.assign(module.exports, { customLauncherSlug, customLauncherId, filterInstalledApps, launcherAddPayload });
 }

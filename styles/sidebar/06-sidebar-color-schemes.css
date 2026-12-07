@@ -1,0 +1,143 @@
+/* styles/sidebar/06-sidebar-color-schemes.css — the colour schemes (Settings → Appearance → Colour scheme, `colorScheme` pref): each is ONE
+   token block on `<html data-color-scheme="…">` (renderer/settings/settings-color-scheme.js `applyColorScheme`). The default "mint" puts no
+   attribute on the root — its tokens are the base ones in styles/01-base.css. The blocks match ANY element (not only `:root`): the picker's
+   swatches carry the attribute of their own scheme. Every surface draws its colours from these tokens: the translucent lines /
+   fills are `color-mix(in srgb, var(--ink) N%, transparent)`, the accent tints `color-mix(… var(--accent) N% …)`, the scrims
+   `color-mix(… var(--bg) N% …)` — a NEW colour in any stylesheet goes the same way, never a literal (cover-art badges, the controller
+   button circles and the screensaver excepted: they sit on images / pure black in every scheme). A new scheme = a block here + a row in
+   `COLOR_SCHEMES` (lib/prefs.js) and `COLOR_SCHEME_ROWS` (the settings view) + its i18n label. */
+
+/* Mint (the default) — only for a mint swatch shown while another scheme is active: the base tokens of styles/01-base.css that the swatch
+   draws (test/contracts/color-schemes.test.js keeps the two in step). */
+[data-color-scheme="mint"] {
+    --bg: #0b0d12;
+    --surface: #141822;
+    --accent: #5ee0b8;
+    --text: #f2f4f8;
+    --ink: #ffffff;
+}
+
+/* Cool blue: the same structure, blue-tinted surfaces and a sky-blue focus. */
+[data-color-scheme="ocean"] {
+    --bg: #0a0e17;
+    --surface: #121a28;
+    --accent: #6cb6ff;
+    --accent2: #ff6b81;
+    --text: #eef3fb;
+    --dim: #9aa8bf;
+    --running: #6cb6ff;
+
+    --sb-text-2: #c3cee0;
+    --sb-text-3: #d8e1ee;
+    --sb-on-accent: #061a33;
+    --sb-rail: rgba(6, 10, 18, 0.72);
+    --sb-rail-open: #0e1522;
+    --sb-raised: #182234;
+    --sb-card-focus: #121b2b;
+
+    --sb-glow-games: #183a5e;
+    --sb-glow-favorites: #2e2f5c;
+    --sb-glow-launchers: #1b2f5c;
+    --sb-glow-media: #2f2457;
+    --sb-glow-custom: #1f3550;
+}
+
+/* Warm amber: brown-black surfaces, an orange focus. The warning colour moves to yellow so it stays apart from the accent. */
+[data-color-scheme="amber"] {
+    --bg: #100d0a;
+    --surface: #1b1612;
+    --accent: #ffa94d;
+    --accent2: #ff6b6b;
+    --text: #f8f3ec;
+    --dim: #b3a898;
+    --running: #ffa94d;
+    --warn: #ffd166;
+
+    --sb-text-2: #dbd0c2;
+    --sb-text-3: #e8dfd3;
+    --sb-on-accent: #2b1600;
+    --sb-rail: rgba(14, 10, 6, 0.72);
+    --sb-rail-open: #17120d;
+    --sb-raised: #241d16;
+    --sb-card-focus: #1c1712;
+
+    --sb-glow-games: #4a2f14;
+    --sb-glow-favorites: #4a3a1b;
+    --sb-glow-launchers: #3d2a1a;
+    --sb-glow-media: #4a1f2f;
+    --sb-glow-custom: #3a2f22;
+}
+
+/* OLED black: true black background and rail, no ambient glow (an OLED panel switches those pixels off), slightly stronger lines so the
+   cards still separate; the mint accent stays. */
+[data-color-scheme="oled"] {
+    --bg: #000000;
+    --surface: #0b0b0d;
+
+    --sb-rail: rgba(0, 0, 0, 0.9);
+    --sb-rail-open: #000000;
+    --sb-raised: #141416;
+    --sb-card-focus: #0e0e10;
+    --sb-line: color-mix(in srgb, var(--ink) 12%, transparent);
+    --sb-card: color-mix(in srgb, var(--ink) 6%, transparent);
+
+    --sb-glow-games: transparent;
+    --sb-glow-favorites: transparent;
+    --sb-glow-launchers: transparent;
+    --sb-glow-media: transparent;
+    --sb-glow-custom: transparent;
+    --sb-glow-opacity: 0;
+}
+
+/* Light: a pale grey page with white cards, dark ink, a deeper green accent (readable as text on white) and soft shadows. The game art
+   and covers keep their own dark badges. */
+[data-color-scheme="light"] {
+    --bg: #eef1f6;
+    --surface: #ffffff;
+    --accent: #0b8a68;
+    --accent2: #d64545;
+    --text: #161a22;
+    --dim: #5b6474;
+    --running: #0b8a68;
+    --ink: #10141c;
+    --shadow: rgba(30, 40, 60, 0.35);
+    --warn: #a35f00;
+
+    --sb-text-2: #3a4252;
+    --sb-text-3: #262d3a;
+    --sb-on-accent: #ffffff;
+    --sb-rail: rgba(255, 255, 255, 0.78);
+    --sb-rail-open: #ffffff;
+    --sb-raised: #e3e8f0;
+    --sb-card-focus: #ffffff;
+
+    --sb-glow-games: #9fe3cf;
+    --sb-glow-favorites: #f3d9a6;
+    --sb-glow-launchers: #a9cdf2;
+    --sb-glow-media: #dcc0ee;
+    --sb-glow-custom: #c3c9ef;
+    --sb-glow-opacity: 0.55;
+}
+
+/* The colour-scheme picker's swatch strip (settings-color-scheme.js): background · surface · accent of each row's OWN scheme — the row
+   carries `data-color-scheme`, so the tokens above resolve per row, whatever scheme is active. */
+.color-scheme-swatch {
+    display: inline-flex;
+    gap: 0.25rem;
+    margin-right: 0.75rem;
+    padding: 0.25rem;
+    border-radius: 0.5rem;
+    background: var(--bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 18%, transparent);
+    vertical-align: middle;
+}
+
+.color-scheme-swatch i {
+    width: 1.125rem;
+    height: 1.125rem;
+    border-radius: 0.3125rem;
+}
+
+.color-scheme-swatch i:nth-child(1) { background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent); }
+.color-scheme-swatch i:nth-child(2) { background: var(--accent); }
+.color-scheme-swatch i:nth-child(3) { background: var(--text); }

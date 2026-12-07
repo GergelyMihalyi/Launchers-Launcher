@@ -18,6 +18,14 @@ test('fileInfo — file with size, folder without size, missing / no path', () =
     assert.equal(fileInfo(''), null);
 });
 
+test('fileInfo — a ROM inside an archive (RetroArch `<zip>#<member>`): the archive\'s state and size; the shown path stays whole', () => {
+    const dir = tmpDir();
+    const zip = writeFile(dir, 'American Gladiators (USA).zip', Buffer.alloc(321));
+    const rom = `${zip}#American Gladiators (USA).sfc`;
+    assert.deepEqual(fileInfo(rom), { path: rom, exists: true, isDir: false, sizeBytes: 321 });
+    assert.equal(fileInfo(path.join(dir, 'missing.zip#a.sfc')).exists, false);
+});
+
 test('launcherPlay — the usage entry by key; RetroArch (not ROM-level) → null', () => {
     const usage = {
         'pcsx2-game-SCUS-97472': { count: 3, totalMs: 5400000, lastLaunchedAt: '2026-09-20T10:00:00.000Z' },
@@ -54,6 +62,25 @@ test('getGameDetails — launcher + native playtime + file + cover override', as
     });
 });
 
+test('getGameDetails — a manual background (heroes/) replaces the metadata\'s hero, the logo stays; none → the metadata untouched', async () => {
+    await withTempHome(async (home) => {
+        const meta = { hero: '/steam/library_hero.jpg', logo: '/steam/logo.png', developer: 'Valve' };
+        const details = createGameDetails({ config: { get: (k, d) => d }, metadata: async () => meta });
+        const plain = await details.getGameDetails({ key: 'steam-game-620', kind: 'steam', params: { appid: '620' } });
+        assert.equal(plain.metadata, meta);
+        assert.deepEqual(plain.hero, { override: null });
+        const hero = writeFile(home, 'Pictures/launchers-launcher/heroes/steam/620.png', 'x');
+        const res = await details.getGameDetails({ key: 'steam-game-620', kind: 'steam', params: { appid: '620' } });
+        assert.deepEqual(res.metadata, { hero, logo: '/steam/logo.png', developer: 'Valve' });
+        assert.deepEqual(res.hero, { override: hero });
+        assert.equal(meta.hero, '/steam/library_hero.jpg'); // the provider's (cached) object is not mutated
+        assert.equal(res.cover.override, null); // a background is not a cover
+        // no metadata at all → just the hero
+        const bare = createGameDetails({ config: { get: (k, d) => d } });
+        assert.deepEqual((await bare.getGameDetails({ key: 'steam-game-620', kind: 'steam', params: {} })).metadata, { hero });
+    });
+});
+
 test('getGameDetails — unknown kind / throwing source / missing fields: does not throw, empty fields', async () => {
     await withTempHome(async (home) => {
         const logs = [];
@@ -71,6 +98,7 @@ test('getGameDetails — unknown kind / throwing source / missing fields: does n
         assert.equal(logs.length, 2);
         const empty = await details.getGameDetails(null);
         assert.deepEqual(empty.cover, { override: null, suggestion: null });
+        assert.deepEqual(empty.hero, { override: null });
         // The prototype chain is not a kind: `constructor` / `toString` are not called as a source.
         assert.equal((await details.getGameDetails({ kind: 'toString', key: 'x-game-1' })).native, null);
     });
@@ -85,3 +113,24 @@ test('getGameDetails — the result of the metadata dep in the `metadata` field;
     assert.equal(res.metadata, null);
     assert.ok('cover' in res && 'launcher' in res);
 });
+
+test('getGameDetails — `art`: a manual cover wins over the shown one, an existing shown cover is classified, a missing one gets a reason',
+    async () => {
+        await withTempHome(async (home) => {
+            const coversRoot = path.join(home, '.local/share/launchers-launcher/covers');
+            const shown = writeFile(coversRoot, 'ryujinx/0100F2C0115B6000.jpg', 'x');
+            const details = createGameDetails({ config: { get: (k, d) => d }, coversRoot, coverDownloadOn: () => false });
+            const entry = { key: 'ryujinx-game-0100F2C0115B6000', kind: 'ryujinx', params: { titleId: '0100F2C0115B6000' } };
+            const res = await details.getGameDetails({ ...entry, cover: shown });
+            assert.deepEqual(res.art, {
+                source: 'Ryujinx', cover: { origin: 'downloaded', service: 'api.nlib.cc', path: shown }, hero: { origin: 'none' },
+            });
+            // a shown path that is gone / relative / not a string → treated as no cover
+            for (const cover of [path.join(coversRoot, 'ryujinx/gone.jpg'), 'ryujinx/x.jpg', 42]) {
+                assert.deepEqual((await details.getGameDetails({ ...entry, cover })).art.cover,
+                    { origin: 'none', reason: 'downloadOff', service: 'api.nlib.cc' });
+            }
+            const manual = writeFile(home, 'Pictures/launchers-launcher/covers/ryujinx/0100F2C0115B6000.png', 'x');
+            assert.deepEqual((await details.getGameDetails({ ...entry, cover: shown })).art.cover, { origin: 'manual', path: manual });
+        });
+    });

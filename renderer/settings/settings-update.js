@@ -1,12 +1,23 @@
 // Settings → Update subview (`system` group). On entry `check-update` (git fetch + status/rev-list at the repo root) → state; ✕ = update
-// (`git pull --ff-only` + relaunch), ONLY if there is a new commit AND the working tree is clean. Load order: after settings.js.
+// (`git pull --ff-only` + relaunch), ONLY if there is a new commit AND the working tree is clean.
 
-let updateStatus = null;
+import { navList } from '../controller/controller-edge.js';
+import { btnGlyph, btnIcon } from '../controller/controller-labels.js';
+import { tr } from '../i18n/i18n.js';
+import { $, esc, loadingBlock } from '../util.js';
+import { scrollSettingsFocusIntoView, setSubviewFrame } from './settings-subview-kit.js';
+import { SETTINGS_VIEWS, backToSettingsMenu, settingsView } from './settings.js';
+
+export let updateStatus = null;
+/** @param {typeof updateStatus} v */
+export function setUpdateStatus(v) { updateStatus = v; }
 let updateButtonStates = {};
-let updateInProgress = false;
+export let updateInProgress = false;
+/** @param {typeof updateInProgress} v */
+export function setUpdateInProgress(v) { updateInProgress = v; }
 // Dependency hygiene: `npm outdated` + `npm audit` — informational only, requested in the background AFTER the update state (network-bound,
 // may take seconds). `null` = in progress.
-let depHealth = null;
+export let depHealth = null;
 
 async function openUpdateView() {
     setSubviewFrame({ title: tr('menu.update'), skeleton: true });
@@ -55,7 +66,7 @@ function depHealthHtml(h) {
         + `<div class="settings-empty">${body}<br><span class="bt-disamb">${esc(tr('sv.depNote'))}</span></div>`;
 }
 
-function renderUpdateView() {
+export function renderUpdateView() {
     const s = updateStatus || { state: 'error' };
     const confirm = btnGlyph('confirm');
     const branchNote = s.branch && s.branch !== 'main'
@@ -89,7 +100,7 @@ function renderUpdateView() {
 }
 
 // The "update in progress" screen — called by the initial ✕ press AND the later `apply-update-progress` push (npm install phase).
-function renderUpdateProgress(phase) {
+export function renderUpdateProgress(phase) {
     const key = phase === 'npm-install' ? 'sv.updateInstalling' : 'sv.updateInProgress';
     // May take minutes (npm install) — the icon loader shows that the launcher is alive.
     $('settingsContent').innerHTML = loadingBlock('lg', { immediate: true })

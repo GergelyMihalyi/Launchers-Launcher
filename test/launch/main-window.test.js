@@ -21,9 +21,10 @@ function fakeContents() {
     return c;
 }
 
-test('mainWindowOptions — hardened webPreferences, frameless fullscreen', () => {
+test('mainWindowOptions — hardened webPreferences, frameless, created hidden and NOT fullscreen (that would map it at once)', () => {
     const o = mw.mainWindowOptions('/repo/preload.js');
-    assert.equal(o.fullscreen, true);
+    assert.equal(o.show, false);
+    assert.equal('fullscreen' in o, false);
     assert.equal(o.frame, false);
     assert.deepEqual(o.webPreferences, {
         preload: '/repo/preload.js', contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false,
@@ -47,6 +48,21 @@ test('guardNavigation — window.open blocked, navigation to a foreign URL block
     c.emit('will-navigate', ev, 'https://example.com/');
     assert.equal(prevented, 1);
     assert.equal(log.lines.filter((l) => l.startsWith('WARN')).length, 2);
+});
+
+test('entryPagePath / entryPageUrl — index.html of the repo, which exists; the navigation lock allows exactly it', () => {
+    assert.equal(mw.entryPagePath('/repo'), '/repo/index.html');
+    assert.equal(mw.entryPageUrl('/repo'), 'file:///repo/index.html');
+    const root = require('node:path').join(__dirname, '..', '..');
+    assert.ok(require('node:fs').existsSync(mw.entryPagePath(root)));
+    const c = fakeContents();
+    mw.guardNavigation(c, mw.entryPageUrl('/repo'), fakeLog());
+    let prevented = 0;
+    const ev = { preventDefault: () => { prevented++; } };
+    c.emit('will-navigate', ev, 'file:///repo/index.html#x');
+    assert.equal(prevented, 0);
+    c.emit('will-navigate', ev, 'file:///repo/other.html');
+    assert.equal(prevented, 1);
 });
 
 test('watchRendererCrashes — clean-exit does not count; reload up to the limit, then onGiveUp', () => {

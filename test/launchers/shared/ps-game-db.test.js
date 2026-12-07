@@ -6,7 +6,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { lookupGameName, parseGameListDirs, parsePlaytime } = require('../../../lib/launchers/shared/ps-game-db.js');
+const {
+    lookupGameName, lookupGameEntry, parseGameListDirs, parsePlaytime, normalizeSerial, gameDbOffsets, gameDbBlockAt, parseGameDbMetadata,
+} = require('../../../lib/launchers/shared/ps-game-db.js');
 
 test('parseGameListDirs — the RecursivePaths/Paths lines of [GameList] (PCSX2.ini AND DuckStation settings.ini)', () => {
     const pcsx2Ini = [
@@ -55,6 +57,83 @@ test('lookupGameName — with the YAML schema regex (not a YAML parser), with ne
     assert.equal(lookupGameName('', 'SCUS-97472'), null);
 });
 
+test('lookupGameEntry — name + saveName read only inside the serial\'s own block (a nameless entry does not borrow the next one\'s)', () => {
+    const yaml = [
+        'SLUS-01017:',
+        '  name: "Alundra 2 - A New Legend Begins"',
+        '  saveName: "Alundra 2 - A New Legend Begins (USA)"',
+        '  controllers:',
+        '    - AnalogController',
+        'SLUS-00553:',
+        '  compatibility:',
+        '    rating: NoIssues',
+        'SLUS-00554:',
+        '  name: "Next Entry"',
+    ].join('\n');
+    assert.deepEqual(lookupGameEntry(yaml, 'SLUS-01017'),
+        { name: 'Alundra 2 - A New Legend Begins', saveName: 'Alundra 2 - A New Legend Begins (USA)' });
+    assert.deepEqual(lookupGameEntry(yaml, 'SLUS-00553'), { name: null, saveName: null });
+    assert.equal(lookupGameName(yaml, 'SLUS-00553'), null);
+    assert.deepEqual(lookupGameEntry(yaml, 'SLUS-00554'), { name: 'Next Entry', saveName: null });
+    assert.equal(lookupGameEntry(yaml, 'SLUS-11111'), null);
+    assert.equal(lookupGameEntry('', 'SLUS-01017'), null);
+});
+
+// Shaped like DuckStation's gamedb.yaml entries (2026-12-06): `metadata` is the entry's last key, its `languages` a nested list.
+const DUCK_GAMEDB = [
+    '# DuckStation game database',
+    'SLUS-00594:',
+    '  name: "Metal Gear Solid (Disc 1)"',
+    '  saveName: "Metal Gear Solid (USA) (Disc 1)"',
+    '  settings:',
+    '    cdromMaxReadSpeedupCycles: 100000 # Crash at 70k',
+    '  metadata:',
+    '    publisher: "Konami"',
+    '    developer: "KCE Japan"',
+    '    releaseDate: "1998-10-21"',
+    '    genre: "Action / Adventure / Strategy / Shooter / Stealth"',
+    '    languages:',
+    '      - English',
+    '    minPlayers: 1',
+    '    maxPlayers: 1',
+    'SLUS-90001:',
+    '  name: "Crash Team Racing [Demo]"',
+    '  metadata:',
+    '    publisher: "Matrix Software \\\\Contrail"',
+    '    genre: "Racing / ** DEMO **"',
+    '    releaseDate: "Unknown"',
+    '    maxPlayers: 4',
+    '  traits:',
+    '    - ForceInterpreter',
+    'SLUS-00553:',
+    '  name: "No Metadata"',
+    'SLUS-00594:',
+    '  name: "A duplicate key — the first one wins"',
+].join('\n');
+
+test('gameDbOffsets + gameDbBlockAt — the top-level keys in one pass (the first of a duplicate), each entry\'s own block', () => {
+    const offsets = gameDbOffsets(DUCK_GAMEDB);
+    assert.deepEqual([...offsets.keys()], ['SLUS-00594', 'SLUS-90001', 'SLUS-00553']);
+    const block = gameDbBlockAt(DUCK_GAMEDB, offsets.get('SLUS-00594'));
+    assert.match(block, /Metal Gear Solid \(Disc 1\)/);
+    assert.doesNotMatch(block, /SLUS-90001|Crash Team/);
+    assert.equal(gameDbBlockAt(DUCK_GAMEDB, offsets.get('SLUS-00553')).trim(), 'name: "No Metadata"');
+    assert.equal(gameDbOffsets('').size, 0);
+});
+
+test('parseGameDbMetadata — developer (else publisher), genres without the DEMO marker, the year, max. players; none → {}', () => {
+    const offsets = gameDbOffsets(DUCK_GAMEDB);
+    const meta = (serial) => parseGameDbMetadata(gameDbBlockAt(DUCK_GAMEDB, offsets.get(serial)));
+    assert.deepEqual(meta('SLUS-00594'), {
+        developer: 'KCE Japan', genres: ['Action', 'Adventure', 'Strategy', 'Shooter'], year: 1998, players: 1,
+    });
+    // the escaped backslash unescaped, the sibling key after `metadata` cut off, an unparsable date skipped
+    assert.deepEqual(meta('SLUS-90001'), { developer: 'Matrix Software \\Contrail', genres: ['Racing'], players: 4 });
+    assert.deepEqual(meta('SLUS-00553'), {});
+    assert.deepEqual(parseGameDbMetadata(''), {});
+    assert.deepEqual(parseGameDbMetadata('  metadata:\n    maxPlayers: 99\n    releaseDate: "1850-01-01"'), {});
+});
+
 test('parsePlaytime — the space-padded line format seen on the machine (serial / s / unix s)', () => {
     const map = parsePlaytime('SCUS-97472                       263                  1789323676          ');
     assert.deepEqual(map.get('SCUS-97472'), { seconds: 263, lastPlayedAt: 1789323676000 });
@@ -72,7 +151,13 @@ test('the launcher modules re-export the same functions', () => {
     for (const mod of ['pcsx2-library.js', 'duckstation-library.js']) {
         const lib = require(`../../../lib/launchers/${mod}`);
         assert.equal(lib.lookupGameName, lookupGameName, mod);
+        if (mod === 'duckstation-library.js') assert.equal(lib.lookupGameEntry, lookupGameEntry, mod);
         assert.equal(lib.parseGameListDirs, parseGameListDirs, mod);
         assert.equal(lib.parsePlaytime, parsePlaytime, mod);
     }
+});
+
+test('normalizeSerial — the boot-file name parts → the canonical PS1 / PS2 serial', () => {
+    assert.equal(normalizeSerial('scus', '974', '72'), 'SCUS-97472');
+    assert.equal(normalizeSerial('SLUS', '004', '02'), 'SLUS-00402');
 });

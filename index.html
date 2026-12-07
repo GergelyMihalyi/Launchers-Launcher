@@ -5,14 +5,12 @@
     <meta charset="UTF-8">
     <title>Launchers Launcher</title>
     <link rel="icon" type="image/svg+xml" href="assets/logo/logo.svg">
-    <!-- Icons are local (assets/icons/), fonts come from the Google Fonts CDN (@import at the top of
-             styles/01-base.css / themes/*.css). `file:` is needed for local resources (the file:// origin
-             does not always match 'self' in CSP); the point is that Google Fonts is the only allowed
-             remote source, every other external load is blocked. -->
+    <!-- The renderer's entry page (lib/launch/main-window.js): the sidebar layout. The earlier classic carousel layout lives on the
+             `classic-ui` git branch (frozen, not developed further). -->
     <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self' file:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file: https://fonts.googleapis.com; font-src 'self' file: https://fonts.gstatic.com; img-src 'self' file: data:; connect-src 'self'">
-    <!-- The base styles (the `neon` theme) in topical files, in NUMERIC ORDER (the cascade order
-             matters — test/contracts/css-links.test.js). -->
+        content="default-src 'self' file:; script-src 'self' file:; style-src 'self' 'unsafe-inline' file:; font-src 'self' file:; img-src 'self' file: data:; connect-src 'self'">
+    <!-- The shared base styles (the overlays / Settings / Games panel / keyboard), then the sidebar layout's own files, which also
+             re-tokenize the shared surfaces to the new look. -->
     <link rel="stylesheet" href="styles/01-base.css">
     <link rel="stylesheet" href="styles/02-home.css">
     <link rel="stylesheet" href="styles/03-status.css">
@@ -21,20 +19,22 @@
     <link rel="stylesheet" href="styles/06-games-panel.css">
     <link rel="stylesheet" href="styles/07-screen-overlays.css">
     <link rel="stylesheet" href="styles/08-boot-splash.css">
-    <!-- Theme overrides (themes/<id>.css): renderer/main.js injects the <link> of the non-'neon' themes
-             at runtime (injectThemeLinks, from the manifest). To avoid a flash of the default (neon) theme
-             at startup, renderer/boot/boot-theme.js sets the ACTIVE theme's data-theme attribute + <link> +
-             background before the first paint — from the preload's synchronous `initialTheme` /
-             `initialBackground` (`get-boot-state`). Idempotent with the later applyTheme / applyBackground
-             calls of renderer/main.js / renderer/ipc.js. -->
-    <style id="__bootBg"></style>
-    <script src="renderer/boot/boot-theme.js"></script>
+    <link rel="stylesheet" href="styles/09-mangohud-preview.css">
+    <link rel="stylesheet" href="styles/10-device-rows.css">
+    <link rel="stylesheet" href="styles/11-emu-setup.css">
+    <link rel="stylesheet" href="styles/12-loading-states.css">
+    <link rel="stylesheet" href="styles/13-game-details.css">
+    <link rel="stylesheet" href="styles/sidebar/02-sidebar-layout.css">
+    <link rel="stylesheet" href="styles/sidebar/03-sidebar-games.css">
+    <link rel="stylesheet" href="styles/sidebar/04-sidebar-grids.css">
+    <link rel="stylesheet" href="styles/sidebar/05-sidebar-settings.css">
+    <link rel="stylesheet" href="styles/sidebar/06-sidebar-color-schemes.css">
 </head>
 
 <body>
 
     <!-- Startup splash (renderer/boot/boot-splash.js + styles/08-boot-splash.css): the logo's "lift-off from the controller" animation.
-             Pure CSS/SVG, zero JS for the animation itself; covers everything until #cards got the real launchers AND the animation
+             Pure CSS/SVG, zero JS for the animation itself; covers everything until the menu rail #sbMenu is drawn AND the animation
              finished. The camera follows the rocket up: the controller (the "world") slides out at the bottom, and the rocket ends
              as the logo with the lettering to its right. The BASE style is that final frame (data-motion="off" kills the animations
              -> a static logo). Theme-independent colors on purpose — the theme is not necessarily applied at the first paint. -->
@@ -95,12 +95,18 @@
         </svg>
     </div>
 
-    <div class="bg-glow"></div>
-    <!-- Custom / built-in background image layer ABOVE .bg-glow (applyBackground() in
-             renderer/settings/settings-background.js; the mandatory scrim is #bgCustom.active::after). -->
-    <div id="bgCustom"></div>
-    <!-- Blurred cover of the focused Continue item (renderer/home/carousel.js updateContinueBackdrop). -->
-    <div id="continueBackdrop"></div>
+    <!-- Ambient glow of the active section (colored per `data-sb-section` on <body>) + the view's backdrop image (the games view: the
+             selected game's art, darkened — renderer/sidebar/sidebar-render.js renderSidebarView). -->
+    <div class="sb-glow" aria-hidden="true"></div>
+    <div class="sb-backdrop" id="sbBackdrop" aria-hidden="true"></div>
+
+    <!-- The Proton cover badge's filter (styles/06-games-panel.css `img.proton-logo`): the Steam header is a white logo on dark grey
+             (luminance ≈ 0.16–0.27) — white out, luminance → alpha with a ramp of 0.33–0.88, so the grey goes and the edges stay smooth. -->
+    <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false">
+        <filter id="protonLogoKey" color-interpolation-filters="sRGB">
+            <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.3865 1.3003 0.1313 0 -0.6"/>
+        </filter>
+    </svg>
 
     <!-- Global error overlay (renderer/errors.js): a thrown renderer error brings it up; the ✕/○ choice
              is handled by a watcher INDEPENDENT of the main pollGamepad. The inline style is the
@@ -126,7 +132,7 @@
              (renderer/a11y.js). Invisible. -->
     <div class="sr-only" id="srAnnounce" aria-live="polite" aria-atomic="true"></div>
 
-    <!-- Safe-mode bar (lib/safe-mode.js) — shown by renderer/main.js applyStaticLabels() when the
+    <!-- Safe-mode bar (lib/startup/safe-mode.js) — shown by renderer/main.js applyStaticLabels() when the
              boot state reports `safeMode`. -->
     <div class="safe-mode-banner" id="safeModeBanner" hidden></div>
 
@@ -166,7 +172,7 @@
     </div>
 
     <div class="exit-progress" id="exitProgress">
-        <div class="exit-progress-label" id="exitProgressLabel">HOLD TO EXIT TV MODE</div>
+        <div class="exit-progress-label" id="exitProgressLabel">HOLD TO EXIT COUCH MODE</div>
         <div class="exit-progress-track">
             <div class="exit-progress-fill" id="exitProgressFill"></div>
         </div>
@@ -191,13 +197,6 @@
     <div class="screen-filter screen-filter-night" id="nightModeOverlay" aria-hidden="true"></div>
     <div class="screen-filter screen-filter-dim" id="screenDimOverlay" aria-hidden="true"></div>
 
-    <div class="settings-icon-btn" id="settingsIconBtn" title="Settings">
-        <svg viewBox="0 0 24 24"><path
-                d="M3 10v4h4l5 5V5L7 10H3zm13.5 2A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
-        </svg>
-        <span class="audio-current-name" id="audioCurrentName">HANG</span>
-    </div>
-
     <!-- Settings panel: fixed size, always two columns. Left (#settingsMenuList): ALWAYS only the top-level
              entries (categories), stacked. Right (#settingsContent): the focused category's item list, then,
              once an item is chosen, the actual subview content — the two replace each other
@@ -213,8 +212,8 @@
         </div>
     </div>
 
-    <!-- First-start setup wizard (monitor / audio / main controller / theme).
-             Standalone overlay reusing the .settings-* CSS. renderer/setup-wizard.js;
+    <!-- First-start setup wizard (language / launchers / monitor / audio / main controller).
+             Standalone overlay reusing the .settings-* CSS. renderer/setup-wizard/;
              Settings → System → "Reconfigure" opens it too. -->
     <div class="settings-overlay" id="setupOverlay">
         <div class="settings-panel">
@@ -224,9 +223,8 @@
         </div>
     </div>
 
-    <!-- Standalone overlay (not a Settings subview) opened from the main carousel's "Games"
-             pseudo-launcher card, see renderer/home/carousel.js GAMES_CARD +
-             renderer/games-panel/games-panel.js. Reuses the same .settings-* CSS. -->
+    <!-- The Games panel (the "All games" list — renderer/games-panel/games-panel.js), opened from the Games / Favorites strips' "All
+             games" tile and with △. Reuses the same .settings-* CSS. -->
     <div class="settings-overlay" id="gamesOverlay">
         <div class="settings-panel">
             <div class="settings-panel-title" id="gamesPanelTitle">Games</div>
@@ -235,10 +233,7 @@
         </div>
     </div>
 
-    <!-- Opened with □ in the Games panel's root view: a toggle list of which launchers appear in the
-             ALL (mixed) view, see renderer/games-panel/games-panel-filter.js. Lives INSIDE
-             `#gamesOverlay` (after it in the DOM so it paints on top). -->
-    <!-- Game details view: opened by a LONG press of X on a game in the Games panel.
+    <!-- Game details view: opened with □ on a game (the Games panel, the home screen's game strips).
              renderer/games-panel/games-panel-details.js fills it. -->
     <div class="settings-overlay" id="gamesDetailsOverlay">
         <div class="settings-panel">
@@ -248,6 +243,8 @@
         </div>
     </div>
 
+    <!-- The Games panel's filters, opened with △ (platform / genre / players / not played yet + the ALL view's sources), see
+             renderer/games-panel/games-panel-filter.js. A sibling AFTER #gamesOverlay in the DOM, so it paints on top. -->
     <div class="settings-overlay" id="gamesFilterOverlay">
         <div class="settings-panel">
             <div class="settings-panel-title" id="gamesFilterTitle">Launcher filter</div>
@@ -256,7 +253,7 @@
         </div>
     </div>
 
-    <!-- Launcher card quick actions: opened by a LONG press of X on the focused card.
+    <!-- The launcher menu: opened with ✕ on a launcher tile (renderer/sidebar/sidebar-views.js).
              renderer/home/card-menu.js fills it. -->
     <div class="settings-overlay" id="cardMenuOverlay">
         <div class="settings-panel">
@@ -307,188 +304,178 @@
         </div>
     </div>
 
-    <div class="container">
-        <div class="header">
-            <h1>Launchers Launcher</h1>
-            <div class="sub">by Mihi &nbsp;</div>
+    <!-- The sidebar's own popup: create / edit a user-made section (renderer/sidebar/sidebar-sections.js); gamepad.js reaches it through
+             `homeView.overlays`. -->
+    <div class="settings-overlay" id="sbSectionOverlay">
+        <div class="settings-panel">
+            <div class="settings-panel-title" id="sbSectionTitle">Section</div>
+            <div class="settings-list" id="sbSectionContent"></div>
+            <div class="settings-panel-hint" id="sbSectionHint"></div>
         </div>
-
-        <!-- Global "▶ Continue" bar: the last 3 games of ALL sources. Filled by
-                     renderer/home/carousel.js renderContinueBar(); empty → the bar is hidden (takes no space). -->
-        <div class="continue-bar" id="continueBar" hidden></div>
-
-        <!-- Carousel edge "peek" arrows: faint ◀ ▶ behind the outer cards when there are more launchers
-                     than fit the 3-card window (renderer/home/carousel.js updateCarouselPeek() toggles [hidden]). -->
-        <div class="carousel-peek carousel-peek-left" id="carouselPeekLeft" aria-hidden="true" hidden>‹</div>
-        <div class="carousel-peek carousel-peek-right" id="carouselPeekRight" aria-hidden="true" hidden>›</div>
-
-        <!-- Loading skeleton: 3 static, pulsing "empty cards" (left/center/right, mimicking the carousel's
-                     initial layout) until renderer/main.js initLaunchers() receives the real launcher list over
-                     IPC. Zero JS — renderer/home/carousel.js renderCards() unconditionally overwrites this
-                     innerHTML once the data arrives, so the skeleton disappears by itself.
-                     See styles/02-home.css .card-skeleton. -->
-        <div class="cards" id="cards">
-            <div class="card card-skeleton pos-left" aria-hidden="true">
-                <div class="skeleton-icon"></div>
-                <div class="skeleton-bar skeleton-bar-name"></div>
-                <div class="skeleton-bar skeleton-bar-hint"></div>
-            </div>
-            <div class="card card-skeleton pos-center" aria-hidden="true">
-                <div class="skeleton-icon"></div>
-                <div class="skeleton-bar skeleton-bar-name"></div>
-                <div class="skeleton-bar skeleton-bar-hint"></div>
-            </div>
-            <div class="card card-skeleton pos-right" aria-hidden="true">
-                <div class="skeleton-icon"></div>
-                <div class="skeleton-bar skeleton-bar-name"></div>
-                <div class="skeleton-bar skeleton-bar-hint"></div>
-            </div>
-        </div>
-        <!-- Puts the launcher icons into the skeleton's circle placeholders (preload `initialLauncherIcons`,
-                     get-boot-state) - runs BEFORE the first paint (parser-blocking, after #cards), following
-                     the carousel's initial layout: center = first launcher, right = second, left = last
-                     (N=2: center + right only, N=1: center only). Broken icon → removed.
-                     renderCards() overwrites #cards, which removes the icons too. -->
-        <script src="renderer/boot/boot-cards.js"></script>
-        <!-- Dismisses #bootSplash (the logo's lift-off animation, top of the <body>) once the real cards are drawn AND the animation
-                     finished — observes #cards, so it is placed after it. -->
-        <script src="renderer/boot/boot-splash.js"></script>
-
-        <!-- Quick-launch bar: below the FOCUSED launcher card, up to 3 mini cover icons of the games most
-                     recently launched from that launcher. Filled by renderer/home/carousel.js renderRecentBar();
-                     the height is fixed in CSS so the layout does not jump between launchers. -->
-        <div class="recent-bar" id="recentBar"></div>
     </div>
 
-    <!-- Filled by renderer/main.js renderBottomBar() with the `tr('bar.*')` strings. The static
-             HU rows below are the no-JS fallback / native initial state. -->
-    <div class="bottom-bar" id="bottomBar">
-        <div class="hint"><span class="btn-icon btn-x">✕</span> Launch</div>
-        <div class="hint"><span class="btn-icon btn-square">□</span> Card menu</div>
-        <div class="hint"><span style="color:var(--dim)">◀ ▶</span>&nbsp; Navigate</div>
-        <div class="hint"><span class="btn-icon btn-triangle">△</span> Games</div>
-        <div class="hint"><span class="btn-icon btn-view">⧉</span> Settings</div>
-        <div class="hint"><span style="color:var(--dim)">L1/R1</span> Volume</div>
-        <div class="hint"><span class="btn-icon btn-start">☰</span> Rendszer</div>
-        <div class="hint"><span class="btn-icon btn-ps">PS</span> Quit</div>
+    <!-- The games view's zoomed screenshot viewer (renderer/sidebar/sidebar-shot-viewer.js) — this page only, like the section popup. -->
+    <div class="sb-shot-overlay" id="sbShotOverlay" role="dialog" aria-modal="true">
+        <img class="sb-shot-full" id="sbShotImg" alt="">
+        <div class="sb-shot-status" id="sbShotStatus" aria-live="polite"></div>
+        <div class="sb-shot-bar">
+            <span class="sb-shot-title" id="sbShotTitle"></span>
+            <span class="sb-shot-counter" id="sbShotCounter"></span>
+            <span class="sb-hints sb-shot-hints" id="sbShotHint"></span>
+        </div>
     </div>
+
+    <!-- The left menu: a narrow icon rail; widened with labels while it has the focus (renderer/sidebar/sidebar-menu.js). -->
+    <nav class="sb-menu" id="sbMenu" aria-label="Main menu"></nav>
+    <!-- Dismisses #bootSplash once the menu rail is drawn AND the animation finished — observes #sbMenu, so it is placed after it. -->
+    <script src="renderer/boot/boot-splash.js"></script>
+
+    <!-- The content of the active section (renderer/sidebar/sidebar-views.js). The clock + controller badge of the shared block sit in
+             its header row (top right). -->
+    <main class="sb-main">
+        <div class="sb-header">
+            <div class="sb-title" id="sbTitle"></div>
+        </div>
+        <div class="sb-view" id="sbView"></div>
+    </main>
+
+    <!-- Button hint row, bottom right (renderer/sidebar/sidebar-render.js renderSidebarHints). -->
+    <div class="sb-hints" id="sbHints"></div>
 
     <!-- Spinning launcher icon (bottom-left corner) showing the startup warmup of the Games panel
              sources. renderer/home/warmup.js shows/hides it from main's `games-warmup-state` push. -->
     <div class="warmup-spinner" id="warmupSpinner" hidden aria-hidden="true"></div>
 
     <!-- Controller type detection, shared with the main process (works as a require too). -->
-    <script src="controller-id.js"></script>
-    <!-- Shared data registry of the Games panel's emulator sources (main + renderer). -->
-    <script src="launcher-registry.js"></script>
+    <script src="shared/controller-id.js"></script>
+    <!-- Shared data of the Games panel (main + renderer): the emulator sources' registry, the filter vocabulary. -->
+    <script src="shared/launcher-registry.js"></script>
+    <script src="shared/facet-vocabulary.js"></script>
+    <!-- The game key format (`<source>-game-<id>`, `retroarch:<system>:<label>`, `retroarch-rom:<path>`), shared with the main process. -->
+    <script src="shared/game-key.js"></script>
+    <!-- The per-game "default / on / off" choice (MangoHud, Proton switches), shared with the main process. -->
+    <script src="shared/tri-state.js"></script>
 
-    <!-- The renderer is split into classic <script src> files (no build step, no type="module"):
-             the files share one global lexical scope, so the load ORDER matters (helpers first,
-             users later).
-               util       – esc / $ / edge / syncEdge / navList / BTN / showStatus / FALLBACK_ICON
-               i18n       – tr(key) string tables
-               controller-labels – button glyphs matching the active controller type + btnIcon()/btnGlyph()
-               state      – the globals mutated from SEVERAL files in one place (an inventory, not a mechanism)
-               controller-icons  – CONTROLLER_ICONS map (shared: settings-bt + controller-status)
-               controller-status – home-screen per-controller icon + battery badge
-               overlays   – loading / TV-exit progress / volume bar
-               carousel   – launchers/cards/focusedIndex + ringOffset / layoutCarousel / renderCards + GAMES_CARD
-               games-panel – standalone "Games" overlay from the GAMES_CARD card (not a Settings subview)
-               gamepad    – aggregatePad / pollGamepad skeleton + main nav + launchApp + watchdog
-               idle       – idle screensaver (isIdle / checkIdle / showIdleOverlay / hideIdleOverlay)
-               settings   – panel skeleton: menu <-> subview, shared helpers, input dispatcher
-               settings-* – the Settings subviews
-               ipc        – window.launcher.on* notifications
-               main       – entry point: init + DOM wiring + poll loop start + keydown fallback -->
-    <script src="renderer/util.js"></script>
-    <!-- Right after util.js: the global error overlay + error log (renderer/errors.js) also catches
-             load- AND run-time errors of the files loaded later. -->
-    <script src="renderer/errors.js"></script>
-    <script src="renderer/i18n/i18n-hu.js"></script>
-    <script src="renderer/i18n/i18n-en.js"></script>
-    <script src="renderer/i18n/i18n.js"></script>
-    <script src="renderer/controller/controller-labels.js"></script>
-    <script src="renderer/state.js"></script>
-    <script src="renderer/feedback.js"></script>
-    <script src="renderer/controller/controller-icons.js"></script>
-    <script src="renderer/controller/controller-status.js"></script>
-    <script src="renderer/controller/controller-help.js"></script>
-    <script src="renderer/overlays.js"></script>
-    <script src="renderer/home/tips.js"></script>
-    <script src="renderer/a11y.js"></script>
-    <script src="renderer/home/warmup.js"></script>
-    <script src="renderer/home/carousel.js"></script>
-    <script src="renderer/games-panel/games-panel-sources.js"></script>
-    <script src="renderer/games-panel/games-panel-covers.js"></script>
-    <script src="renderer/games-panel/games-panel-search.js"></script>
-    <script src="renderer/games-panel/games-panel-render.js"></script>
-    <script src="renderer/games-panel/games-panel-unified.js"></script>
-    <script src="renderer/games-panel/games-panel-favorites.js"></script>
-    <script src="renderer/games-panel/games-panel-filter.js"></script>
-    <script src="renderer/games-panel/games-panel-details.js"></script>
-    <script src="renderer/games-panel/games-panel-data.js"></script>
-    <script src="renderer/games-panel/games-panel.js"></script>
-    <script src="renderer/home/card-menu.js"></script>
-    <script src="renderer/home/quick-power.js"></script>
-    <script src="renderer/changelog.js"></script>
-    <script src="renderer/launcher-install.js"></script>
-    <script src="renderer/gamepad.js"></script>
-    <script src="renderer/home/idle.js"></script>
-    <script src="renderer/home/idle-power.js"></script>
-    <script src="renderer/settings/settings.js"></script>
-    <script src="renderer/settings/settings-toggle.js"></script>
-    <script src="renderer/settings/settings-search.js"></script>
-    <script src="renderer/settings/settings-dir-browse.js"></script>
-    <script src="renderer/settings/settings-launcher-path.js"></script>
-    <script src="renderer/settings/settings-launcher-add.js"></script>
-    <script src="renderer/settings/settings-launcher-roms.js"></script>
-    <script src="renderer/settings/settings-audio.js"></script>
-    <script src="renderer/settings/settings-startup.js"></script>
-    <script src="renderer/settings/settings-bt.js"></script>
-    <script src="renderer/settings/settings-main-controller.js"></script>
-    <script src="renderer/settings/settings-controller-autostart.js"></script>
-    <script src="renderer/settings/settings-launchers.js"></script>
-    <script src="renderer/settings/settings-order.js"></script>
-    <script src="renderer/settings/settings-cover-download.js"></script>
-    <script src="renderer/settings/settings-games-view.js"></script>
-    <script src="renderer/settings/settings-recent-games.js"></script>
-    <script src="renderer/settings/settings-theme.js"></script>
-    <script src="renderer/settings/settings-feedback.js"></script>
-    <script src="renderer/settings/settings-accessibility.js"></script>
-    <script src="renderer/settings/settings-tips.js"></script>
-    <script src="renderer/settings/settings-language.js"></script>
-    <script src="renderer/settings/settings-ui-scale.js"></script>
-    <script src="renderer/settings/settings-background.js"></script>
-    <script src="renderer/settings/settings-output-behavior.js"></script>
-    <script src="renderer/settings/settings-tv-mode.js"></script>
-    <script src="renderer/settings/settings-melonds-rom-dirs.js"></script>
-    <script src="renderer/settings/settings-stats.js"></script>
-    <script src="renderer/settings/settings-diagnostics.js"></script>
-    <script src="renderer/settings/settings-log.js"></script>
-    <script src="renderer/settings/settings-update.js"></script>
-    <script src="renderer/settings/settings-system.js"></script>
-    <script src="renderer/settings/settings-wifi.js"></script>
-    <script src="renderer/settings/settings-config-backups.js"></script>
-    <script src="renderer/settings/settings-transfer.js"></script>
-    <script src="renderer/settings/settings-save-backup.js"></script>
-    <script src="renderer/settings/settings-controls.js"></script>
-    <script src="renderer/settings/settings-sleep-timer.js"></script>
-    <script src="renderer/settings/settings-always-on-top.js"></script>
-    <script src="renderer/settings/settings-start-with-system.js"></script>
-    <script src="renderer/settings/settings-idle-timeout.js"></script>
-    <script src="renderer/settings/settings-volume-step.js"></script>
-    <script src="renderer/settings/settings-volume-max.js"></script>
-    <script src="renderer/settings/settings-tv-exit-hold.js"></script>
-    <script src="renderer/settings/settings-do-not-disturb.js"></script>
-    <script src="renderer/settings/settings-playtime-reminder.js"></script>
-    <script src="renderer/settings/settings-screen-filter.js"></script>
-    <script src="renderer/settings/settings-idle-power.js"></script>
-    <script src="renderer/settings/settings-games-cache.js"></script>
-    <script src="renderer/settings/settings-rom-access.js"></script>
-    <script src="renderer/setup-wizard.js"></script>
-    <script src="renderer/keyboard.js"></script>
-    <script src="renderer/ipc.js"></script>
-    <script src="renderer/main.js"></script>
+    <!-- The renderer: native ES modules, one tag per file — the list of what the page loads (a file that only registers itself, e.g. a
+             settings-<id>.js view, is imported by nobody). The evaluation order follows the imports (docs/dev/renderer/overview.md). -->
+    <script type="module" src="renderer/util.js"></script>
+    <!-- The global error overlay + error log (renderer/errors.js), as early as its one import (util.js) allows: it also catches the
+             evaluation error of every module after it. -->
+    <script type="module" src="renderer/errors.js"></script>
+    <script type="module" src="renderer/toast.js"></script>
+    <script type="module" src="renderer/controller/controller-edge.js"></script>
+    <script type="module" src="renderer/i18n/i18n-hu.js"></script>
+    <script type="module" src="renderer/i18n/i18n-en.js"></script>
+    <script type="module" src="renderer/i18n/i18n.js"></script>
+    <script type="module" src="renderer/i18n/i18n-static-labels.js"></script>
+    <script type="module" src="renderer/controller/controller-labels.js"></script>
+    <script type="module" src="renderer/state.js"></script>
+    <script type="module" src="renderer/feedback.js"></script>
+    <script type="module" src="renderer/controller/controller-icons.js"></script>
+    <script type="module" src="renderer/controller/controller-status.js"></script>
+    <script type="module" src="renderer/controller/controller-help.js"></script>
+    <script type="module" src="renderer/controller/controller-read.js"></script>
+    <script type="module" src="renderer/controller/ps-combo.js"></script>
+    <script type="module" src="renderer/overlays.js"></script>
+    <script type="module" src="renderer/home/tips.js"></script>
+    <script type="module" src="renderer/a11y.js"></script>
+    <script type="module" src="renderer/home/warmup.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-sources.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-covers.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-search.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-facets.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-chips.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-nav.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-render.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-unified.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-favorites.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-collections.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-variants.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-filter.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-game-features.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-frame-gen.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-mangohud.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-proton.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-steam-env.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-feature-rows.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-badges.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-cover-picker.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-details.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-data.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel-restart.js"></script>
+    <script type="module" src="renderer/games-panel/games-panel.js"></script>
+    <script type="module" src="renderer/home/launcher-remove-undo.js"></script>
+    <script type="module" src="renderer/home/card-menu.js"></script>
+    <script type="module" src="renderer/home/card-menu-covers.js"></script>
+    <script type="module" src="renderer/sidebar/sidebar-home.js"></script>
+    <script type="module" src="renderer/home/quick-power.js"></script>
+    <script type="module" src="renderer/changelog.js"></script>
+    <script type="module" src="renderer/launcher-install.js"></script>
+    <script type="module" src="renderer/gamepad.js"></script>
+    <script type="module" src="renderer/home/idle.js"></script>
+    <script type="module" src="renderer/home/idle-power.js"></script>
+    <script type="module" src="renderer/settings/settings-menu.js"></script>
+    <script type="module" src="renderer/settings/settings-subview-kit.js"></script>
+    <script type="module" src="renderer/settings/settings-list-subview.js"></script>
+    <script type="module" src="renderer/settings/settings.js"></script>
+    <script type="module" src="renderer/settings/settings-toggle.js"></script>
+    <script type="module" src="renderer/settings/settings-search.js"></script>
+    <script type="module" src="renderer/settings/settings-dir-browse.js"></script>
+    <script type="module" src="renderer/settings/settings-launcher-path.js"></script>
+    <script type="module" src="renderer/settings/settings-launcher-add-views.js"></script>
+    <script type="module" src="renderer/settings/settings-launcher-add.js"></script>
+    <script type="module" src="renderer/settings/settings-launcher-roms.js"></script>
+    <script type="module" src="renderer/settings/settings-melonds-rom-dirs.js"></script>
+    <script type="module" src="renderer/settings/settings-audio.js"></script>
+    <script type="module" src="renderer/settings/settings-startup.js"></script>
+    <script type="module" src="renderer/settings/settings-bt.js"></script>
+    <script type="module" src="renderer/settings/settings-bt-pair.js"></script>
+    <script type="module" src="renderer/settings/settings-main-controller.js"></script>
+    <script type="module" src="renderer/settings/settings-launchers.js"></script>
+    <script type="module" src="renderer/settings/settings-launcher-row-menu.js"></script>
+    <script type="module" src="renderer/settings/settings-order.js"></script>
+    <script type="module" src="renderer/settings/settings-games-view.js"></script>
+    <script type="module" src="renderer/settings/settings-feedback.js"></script>
+    <script type="module" src="renderer/settings/settings-accessibility.js"></script>
+    <script type="module" src="renderer/settings/settings-tips.js"></script>
+    <script type="module" src="renderer/settings/settings-language.js"></script>
+    <script type="module" src="renderer/settings/settings-ui-scale.js"></script>
+    <script type="module" src="renderer/settings/settings-color-scheme.js"></script>
+    <script type="module" src="renderer/settings/settings-keyboard-layout.js"></script>
+    <script type="module" src="renderer/settings/settings-output-behavior.js"></script>
+    <script type="module" src="renderer/settings/settings-tv-mode.js"></script>
+    <script type="module" src="renderer/settings/settings-stats.js"></script>
+    <script type="module" src="renderer/settings/settings-diagnostics.js"></script>
+    <script type="module" src="renderer/settings/settings-log.js"></script>
+    <script type="module" src="renderer/settings/settings-update.js"></script>
+    <script type="module" src="renderer/settings/settings-app-updates.js"></script>
+    <script type="module" src="renderer/settings/settings-system.js"></script>
+    <script type="module" src="renderer/settings/settings-wifi.js"></script>
+    <script type="module" src="renderer/settings/settings-config-backups.js"></script>
+    <script type="module" src="renderer/settings/settings-transfer.js"></script>
+    <script type="module" src="renderer/settings/settings-save-backup.js"></script>
+    <script type="module" src="renderer/settings/settings-controls.js"></script>
+    <script type="module" src="renderer/settings/settings-sleep-timer.js"></script>
+    <script type="module" src="renderer/settings/settings-simple-prefs.js"></script>
+    <script type="module" src="renderer/settings/settings-screen-filter.js"></script>
+    <script type="module" src="renderer/settings/settings-idle-power.js"></script>
+    <script type="module" src="renderer/settings/settings-games-cache.js"></script>
+    <script type="module" src="renderer/settings/settings-rom-access.js"></script>
+    <script type="module" src="renderer/settings/settings-emu-setup.js"></script>
+    <script type="module" src="renderer/settings/settings-frame-gen-steps.js"></script>
+    <script type="module" src="renderer/settings/settings-frame-gen.js"></script>
+    <script type="module" src="renderer/settings/settings-mangohud-preview.js"></script>
+    <script type="module" src="renderer/settings/settings-mangohud.js"></script>
+    <script type="module" src="renderer/settings/settings-proton.js"></script>
+    <script type="module" src="renderer/setup-wizard/setup-wizard.js"></script>
+    <script type="module" src="renderer/setup-wizard/wizard-launchers.js"></script>
+    <script type="module" src="renderer/setup-wizard/wizard-games-folder.js"></script>
+    <script type="module" src="renderer/setup-wizard/wizard-done.js"></script>
+    <script type="module" src="renderer/setup-wizard/wizard-keyboard.js"></script>
+    <script type="module" src="renderer/setup-wizard/wizard-controller.js"></script>
+    <script type="module" src="renderer/keyboard.js"></script>
+    <script type="module" src="renderer/ipc.js"></script>
+    <script type="module" src="renderer/main.js"></script>
 
 </body>
 

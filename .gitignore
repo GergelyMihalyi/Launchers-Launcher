@@ -2,8 +2,8 @@
 # ~/.config/launchers-launcher/config.json, logs + sidecar files live under ~/.local/share/
 # (see README "Local state"). This list only catches developer / accidental junk.
 
-# dependencies
-node_modules/
+# dependencies (no trailing slash: a worktree's `node_modules` symlink to the main checkout must not be committed either)
+/node_modules
 
 # logs (the launcher writes to ~/.local/share/; this only guards against a stray .log in the repo)
 *.log

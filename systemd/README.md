@@ -9,7 +9,7 @@ source, but on the machine the copy under `~/.config/systemd/user/` runs, which 
 
 The launcher is started by a socket watcher: `bin/launchers-launcher-watcher.sh` listens in an endless loop on
 `ncat -l -U .../launchers-launcher.sock` and, on a `"launch"` message (sent by `bin/tv-mode-enter.sh` when a controller
-connects / TV mode is entered), starts the launcher with `npm start`. The lifecycle of the **watcher** itself is supervised by
+connects / Couch mode is entered), starts the launcher with `bin/start.sh` (it `exec`s Electron — no wrapper process stays). The lifecycle of the **watcher** itself is supervised by
 this systemd user unit (`Restart=always`) — if the `ncat`/bash process dies, systemd restarts it a few seconds later and the
 socket is alive again.
 
@@ -19,6 +19,10 @@ socket is alive again.
 | --- | --- | --- |
 | `launchers-launcher-watcher.service` | the socket watcher (launcher lifecycle, crash restart) | `/usr/local/bin/launchers-launcher-watcher.sh` (copied by hand) |
 | `launchers-launcher-bt-trigger.service` | the **root-free** Bluetooth-controller trigger (BlueZ D-Bus listener) | `%h/launchers-launcher/bin/launchers-launcher-bt-trigger.sh` (**straight from the repo**) |
+
+The templates assume the default install folder (`%h/launchers-launcher`; the watcher gets it as
+`Environment=LAUNCHERS_LAUNCHER_DIR=…`). `install.sh` rewrites that path to the actual repo folder when it copies them — when
+copying by hand from another folder, use `sed "s|%h/launchers-launcher|$PWD|g" systemd/<unit> > ~/.config/systemd/user/<unit>`.
 
 The `bt-trigger` replaced an older udev → root chain (`99-dualsense-tv-mode.rules` + `dualsense-tv-mode.sh`). It needs no `/etc`
 write, no `sudo` and no `/usr/local/bin` copy: the `systemd --user` unit runs the script straight from the repo (so a `git pull`
@@ -56,7 +60,7 @@ commands that remove the old root chain (`99-dualsense-tv-mode.rules`, `dualsens
 
 **Crash restart of the launcher itself:** handled by the watcher script (not by systemd) — if the launcher exits with a non-zero
 code (a crash), the watcher restarts it immediately, without waiting for a socket message, at most `CRASH_MAX` (5) times within a
-`CRASH_WINDOW` (60 s) window. After a clean exit (PS button / TV-mode exit → `app.quit()`, exit code 0) it goes back to normal
+`CRASH_WINDOW` (60 s) window. After a clean exit (PS button / Couch mode exit → `app.quit()`, exit code 0) it goes back to normal
 socket waiting.
 
 ## Installation (on the machine, by hand)
@@ -84,7 +88,7 @@ pkill -f launchers-launcher-watcher.sh                 # comes back by itself af
 tail -f ~/.local/share/launchers-launcher-watcher.log  # the script's own log (launch / crash)
 ```
 
-After that the physical trigger (DualSense connect / TV mode) starts the launcher through the socket as before.
+After that the physical trigger (DualSense connect / Couch mode) starts the launcher through the socket as before.
 
 ## Updating
 

@@ -1,22 +1,35 @@
-// Settings → Appearance → "Sound and rumble": the navigation sound + controller rumble (`sound`/`rumble` of the `feedback` key). The other 4
-// fields are in the "Accessibility" view (settings-accessibility.js) and write the SAME `feedbackState`. On the `createMultiToggleSubview`
-// factory (settings-toggle.js); the NAMES `feedbackState`/`renderFeedbackView` stay (`onFeedbackChanged` of renderer/ipc.js references them
-// directly). Load order: AFTER settings-toggle.js, BEFORE ipc.js / main.js.
+// Settings → Sound → "Navigation sound" + Controllers → "Controller rumble": the `sound` / `rumble` fields of the `feedback` key, each a
+// ONE-row `createMultiToggleSubview` (settings-toggle.js) — so each is a plain switch in the item list (✕ flips it there, no subview). The
+// other 4 fields are in the "Accessibility" view (settings-accessibility.js) and write the SAME `feedbackState`. `renderFeedbackViews` is
+// called by the `feedback` push of renderer/ipc.js.
 
-const FEEDBACK_ROWS = [
-    { key: 'sound', labelKey: 'sv.fbSound' },
-    { key: 'rumble', labelKey: 'sv.fbRumble' },
-];
+import { feedbackState, setFeedbackState } from '../state.js';
+import { createMultiToggleSubview } from './settings-toggle.js';
+import { SETTINGS_VIEWS } from './settings.js';
 
-const feedbackView = createMultiToggleSubview({
-    id: 'feedback',
-    hintKey: 'hint.toggle',
-    rows: FEEDBACK_ROWS,
-    getState: () => feedbackState,
-    setState: (next) => { feedbackState = next; },
-    persist: (patch) => window.launcher.setFeedback(patch),
-});
+/**
+ * @param {string} id the SETTINGS_MENU id
+ * @param {string} key the `feedback` field
+ * @param {string} labelKey the switch's label (the item list names the row after it)
+ */
+function createFeedbackSwitch(id, key, labelKey) {
+    return createMultiToggleSubview({
+        id,
+        hintKey: 'hint.toggle',
+        rows: [{ key, labelKey }],
+        getState: () => feedbackState,
+        setState: (next) => { setFeedbackState(next); },
+        persist: (patch) => window.launcher.setPref('feedback', patch),
+    });
+}
 
-function renderFeedbackView() { feedbackView.render(); }
+const navSoundView = createFeedbackSwitch('nav-sound', 'sound', 'sv.fbSound');
+const rumbleView = createFeedbackSwitch('rumble', 'rumble', 'sv.fbRumble');
 
-SETTINGS_VIEWS['feedback'] = feedbackView;
+export function renderFeedbackViews() {
+    navSoundView.render();
+    rumbleView.render();
+}
+
+SETTINGS_VIEWS['nav-sound'] = navSoundView;
+SETTINGS_VIEWS['rumble'] = rumbleView;

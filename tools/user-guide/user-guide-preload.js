@@ -11,9 +11,6 @@ const shots = { errors: [], listeners };
 shots.emit = (name, data) => (listeners[name] || []).forEach((cb) => cb(data));
 
 const INITIAL = {
-    initialTheme: 'neon',
-    initialBackground: {},
-    initialLauncherIcons: INVOKE.getLaunchers.map((l) => l.icon),
     initialSafeMode: null,
 };
 

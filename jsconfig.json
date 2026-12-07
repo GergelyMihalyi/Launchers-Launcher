@@ -8,7 +8,8 @@
         "moduleResolution": "node16",
         "target": "es2022",
         "lib": [
-            "es2023"
+            "es2024",
+            "esnext.collection"
         ],
         "types": [
             "node"
@@ -21,8 +22,7 @@
     },
     "include": [
         "lib/**/*.js",
-        "controller-id.js",
-        "launcher-registry.js",
+        "shared/**/*.js",
         "preload.js",
         "main.js",
         "bootstrap.js"

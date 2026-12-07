@@ -1,11 +1,11 @@
 'use strict';
 
-// The pure idle-decision function (`isIdle`) - renderer/home/idle.js is a classic <script> in the
-// browser, but there is a module.exports guard at the bottom of the file (like carousel.js).
+// The pure idle-decision function (`isIdle`) — renderer/home/idle.js.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isIdle, stepAxis, resolveIdleFocus } = require('../../renderer/home/idle.js');
+const { requireRenderer } = require('../helpers/renderer-env.js');
+const { isIdle, stepAxis, resolveIdleFocus } = requireRenderer('home/idle.js');
 
 test('isIdle — the threshold time has not elapsed yet', () => {
     assert.equal(isIdle(1000, 1000 + 60_000, 180_000), false);

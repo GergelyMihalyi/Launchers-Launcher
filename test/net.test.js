@@ -103,6 +103,27 @@ test('downloadFile — timeout: false (the server does not respond)', async () =
     assert.equal(fs.existsSync(dest), false);
 });
 
+// The limit is armed BEFORE the connection: `req.setTimeout` only armed after the TCP connect, so a DNS lookup / SYN that never
+// answers waited ~2 min (the kernel's retries) instead of `timeoutMs`.
+test('downloadFile — timeout also before the connection (a DNS lookup that never answers): false, within the limit', async () => {
+    // http resolves through `dns.lookup` → swapped for one that never calls back. The socket's timeout timer does not keep the event
+    // loop alive (in the app the Electron loop always runs) — the interval does.
+    const dns = require('dns');
+    const realLookup = dns.lookup;
+    dns.lookup = () => { /* never answers */ };
+    const keepAlive = setInterval(() => {}, 1000);
+    const started = Date.now();
+    let ok;
+    try {
+        ok = await downloadFile('http://cover.example/x.png', tmpDest(), { timeoutMs: 80 });
+    } finally {
+        dns.lookup = realLookup;
+        clearInterval(keepAlive);
+    }
+    assert.equal(ok, false);
+    assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
+
 test('downloadFile — aborts above maxBytes, false', async () => {
     const { server, base } = await startServer((req, res) => {
         res.writeHead(200);
@@ -132,6 +153,41 @@ test('downloadFileDetailed — the status distinguishes a permanent miss (404) f
         assert.deepEqual(await downloadFileDetailed(`${srv.base}/moved`, tmpDest()), { ok: false, status: 404 });
         assert.deepEqual(await downloadFileDetailed('not a url', tmpDest()), { ok: false, status: 0 });
         assert.deepEqual(await downloadFileDetailed('http://127.0.0.1:1/x', tmpDest()), { ok: false, status: 0 });
+    } finally {
+        srv.server.close();
+    }
+});
+
+test('downloadFileDetailed — an AbortSignal stops a running download: ok false, no target / temp file left', async () => {
+    const { downloadFileDetailed } = require('../lib/net.js');
+    const { server, base } = await startServer((req, res) => {
+        res.writeHead(200);
+        res.write('first chunk'); // never ends
+    });
+    const dest = tmpDest('big.bin');
+    const ac = new AbortController();
+    const p = downloadFileDetailed(`${base}/big`, dest, { signal: ac.signal });
+    setTimeout(() => ac.abort(), 100);
+    const res = await p;
+    server.closeAllConnections();
+    server.close();
+    assert.equal(res.ok, false);
+    await new Promise((r) => setTimeout(r, 50)); // the temp file is unlinked asynchronously
+    assert.deepEqual(fs.readdirSync(path.dirname(dest)), []);
+});
+
+test('downloadFileDetailed — the extra headers reach the server, also after a redirect', async () => {
+    const { downloadFileDetailed } = require('../lib/net.js');
+    const seen = [];
+    const srv = await startServer((req, res) => {
+        seen.push(`${req.url} ${req.headers['user-agent']}`);
+        if (req.url === '/moved') { res.statusCode = 302; res.setHeader('Location', '/final'); res.end(); return; }
+        res.statusCode = 200; res.end('ok');
+    });
+    try {
+        const res = await downloadFileDetailed(`${srv.base}/moved`, tmpDest(), { headers: { 'User-Agent': 'launchers-launcher' } });
+        assert.deepEqual(res, { ok: true, status: 200 });
+        assert.deepEqual(seen, ['/moved launchers-launcher', '/final launchers-launcher']);
     } finally {
         srv.server.close();
     }

@@ -2,8 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isoDirRecord } = require('../../helpers/fixtures.js');
-const { SECTOR_SIZE, findDirEntry, readRootDirectory } = require('../../../lib/launchers/shared/iso9660.js');
+const { isoDirRecord, buildFakeIso } = require('../../helpers/fixtures.js');
+const { SECTOR_SIZE, findDirEntry, readRootDirectory, readRootFile } = require('../../../lib/launchers/shared/iso9660.js');
 
 test('findDirEntry — searches by name, ignoring the ";N" version suffix and case', () => {
     const dirBuf = Buffer.concat([
@@ -41,4 +41,14 @@ test('readRootDirectory — PVD magic + root record -> gives the contents of the
 test('readRootDirectory — bad magic / failed read -> null, never throws', () => {
     assert.equal(readRootDirectory(() => null), null);
     assert.equal(readRootDirectory(() => Buffer.alloc(SECTOR_SIZE)), null); // no "CD001"
+});
+
+test('readRootFile — a root file\'s content; null for a missing name, a directory, a file over maxSize', () => {
+    const iso = buildFakeIso({ 'SYSTEM.CNF': 'BOOT2 = cdrom0:\\SCUS_974.72;1\r\n', PSP_GAME: { 'PARAM.SFO': 'x' } });
+    const reader = (offset, length) => (offset + length <= iso.length ? iso.subarray(offset, offset + length) : null);
+    assert.equal(readRootFile(reader, 'system.cnf', 4096).toString('ascii'), 'BOOT2 = cdrom0:\\SCUS_974.72;1\r\n');
+    assert.equal(readRootFile(reader, 'NOPE.TXT', 4096), null);
+    assert.equal(readRootFile(reader, 'PSP_GAME', 4096), null);
+    assert.equal(readRootFile(reader, 'SYSTEM.CNF', 8), null);
+    assert.equal(readRootFile(() => null, 'SYSTEM.CNF', 4096), null);
 });
