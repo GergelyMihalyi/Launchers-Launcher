@@ -65,8 +65,8 @@ test('cleanMelondsRomDirs — absolute paths only, de-duplicated, capped; not an
     assert.equal(cleanMelondsRomDirs(Array.from({ length: 40 }, (_, i) => `/r/${i}`)).length, 32);
 });
 
-test('browse-dir — nonexistent folder → ok:false, does not throw', () => {
-    const res = registered().ipcMain.invoke('browse-dir', '/no/such/dir-gl');
+test('browse-dir — nonexistent folder → ok:false, does not throw (listed out of process: lib/dir-list-probe.js)', async () => {
+    const res = await registered().ipcMain.invoke('browse-dir', '/no/such/dir-gl');
     assert.equal(res.ok, false);
     assert.equal(res.path, '/no/such/dir-gl');
 });

@@ -10,7 +10,7 @@ const path = require('path');
 const {
     createPerGameMap, booleanValue, fieldsValue, PER_GAME_KEYS, MAX_GAME_KEY, MAX_GAMES,
 } = require('../../lib/config/per-game-map.js');
-const { KEY_TYPES } = require('../../lib/config/config.js');
+const { KEY_TYPES } = require('../../lib/config/config-key-types.js');
 
 const root = path.join(__dirname, '..', '..');
 

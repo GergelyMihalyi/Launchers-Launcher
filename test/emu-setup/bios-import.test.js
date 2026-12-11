@@ -9,7 +9,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { tmpDir, mkdirp, writeFile } = require('../helpers/fs.js');
 const { buildFakePs2Bios } = require('../helpers/fixtures.js');
-const { scanBiosFolder, planBiosCopies, importBios, biosStatus } = require('../../lib/emu-setup/bios-import.js');
+const { planBiosCopies, importBios, biosStatus } = require('../../lib/emu-setup/bios-import.js');
+const { scanBiosFolder } = require('../../lib/emu-setup/bios-folder-scan.js');
+
+// the scan child's walk, in-process here
+const scanFolder = async (dir) => scanBiosFolder(dir);
 
 function setup() {
     const base = tmpDir();
@@ -26,36 +30,55 @@ function setup() {
 
 test('scanBiosFolder — recognized files only, sub-folders walked, hidden ones skipped', async () => {
     const { biosDir } = setup();
-    const found = await scanBiosFolder(biosDir);
+    const found = scanBiosFolder(biosDir);
     assert.deepEqual(found.map((f) => path.relative(biosDir, f.file)).sort(), ['keys.txt', 'prod.keys', 'ps2/SCPH-39004.bin']);
-    assert.deepEqual(await scanBiosFolder(path.join(biosDir, 'missing')), []);
+    assert.deepEqual(scanBiosFolder(path.join(biosDir, 'missing')), []);
 });
 
 test('importBios — into every added emulator that takes it, under its names; a second run copies nothing', async () => {
     const { biosDir, roots, r } = setup();
-    const res = await importBios({ biosDir, addedIds: ['pcsx2', 'retroarch', 'ryujinx', 'cemu', 'duckstation'], roots });
+    const res = await importBios({ biosDir, addedIds: ['pcsx2', 'retroarch', 'ryujinx', 'cemu', 'duckstation'], roots, scanFolder });
     assert.equal(res.ok, true);
     assert.equal(res.found, 3);
     assert.deepEqual(res.copied.map((c) => path.relative(r(''), c.dest)).sort(), [
         'cemu/keys.txt', 'pcsx2/bios/SCPH-39004.bin', 'ra/system/pcsx2/bios/SCPH-39004.bin', 'ryu/system/prod.keys',
     ]);
     assert.equal(fs.readFileSync(r('ryu/system/prod.keys'), 'utf8'), 'key = value\n');
-    const again = await importBios({ biosDir, addedIds: ['pcsx2', 'retroarch', 'ryujinx', 'cemu'], roots });
+    const again = await importBios({ biosDir, addedIds: ['pcsx2', 'retroarch', 'ryujinx', 'cemu'], roots, scanFolder });
     assert.deepEqual(again.copied, []);
 });
 
 test('importBios — an existing file of the emulator is never overwritten', async () => {
     const { biosDir, roots, r } = setup();
     writeFile(r('ryu'), 'system/prod.keys', 'the user\'s own');
-    await importBios({ biosDir, addedIds: ['ryujinx'], roots });
+    await importBios({ biosDir, addedIds: ['ryujinx'], roots, scanFolder });
     assert.equal(fs.readFileSync(r('ryu/system/prod.keys'), 'utf8'), 'the user\'s own');
 });
 
 test('importBios — not added emulators get nothing', async () => {
     const { biosDir, roots, r } = setup();
-    const res = await importBios({ biosDir, addedIds: ['steam'], roots });
+    const res = await importBios({ biosDir, addedIds: ['steam'], roots, scanFolder });
     assert.deepEqual(res.copied, []);
     assert.equal(fs.existsSync(r('pcsx2')), false);
+});
+
+test('importBios — the emulators\' folders are looked at and made out of process; no answer → nothing copied', async (t) => {
+    const { biosDir, roots, r } = setup();
+    const seen = { exists: [], mkdirs: [] };
+    const copy = async () => { throw new Error('must not copy'); };
+    t.mock.method(fs, 'accessSync', () => { throw new Error('main touched a destination'); });
+    const silent = await importBios({ biosDir, addedIds: ['ryujinx'], roots, scanFolder, copy,
+        exists: async (paths) => { seen.exists.push(...paths); return null; }, mkdirs: async (dirs) => { seen.mkdirs.push(...dirs); return { ok: true }; } });
+    assert.deepEqual(seen.exists.map((p) => path.relative(r('ryu'), p)).sort(), ['system/prod.keys']);
+    assert.deepEqual(seen.mkdirs, []);
+    assert.equal(silent.ok, false);
+    assert.deepEqual(silent.copied, []);
+    const copied = [];
+    const res = await importBios({ biosDir, addedIds: ['ryujinx'], roots, scanFolder, copy: async (src, dest) => { copied.push(dest); },
+        exists: async () => new Set(), mkdirs: async (dirs) => { seen.mkdirs.push(...dirs); return { ok: true }; } });
+    assert.equal(res.ok, true);
+    assert.deepEqual(seen.mkdirs, [path.join(r('ryu'), 'system')]);
+    assert.deepEqual(copied, [path.join(r('ryu'), 'system', 'prod.keys')]);
 });
 
 test('planBiosCopies — a destination is planned once, the source itself and existing files are skipped', () => {
@@ -69,8 +92,8 @@ test('planBiosCopies — a destination is planned once, the source itself and ex
 
 test('biosStatus — per emulator the BIOS systems it has and its key files', async () => {
     const { biosDir, roots } = setup();
-    await importBios({ biosDir, addedIds: ['pcsx2', 'ryujinx'], roots });
-    const st = await biosStatus({ addedIds: ['pcsx2', 'ryujinx', 'duckstation'], roots });
+    await importBios({ biosDir, addedIds: ['pcsx2', 'ryujinx'], roots, scanFolder });
+    const st = await biosStatus({ addedIds: ['pcsx2', 'ryujinx', 'duckstation'], roots, scanFolder });
     assert.deepEqual(st.pcsx2.systems, { ps2: 1 });
     assert.deepEqual(st.ryujinx.keys, { 'prod.keys': true, 'title.keys': false });
     assert.deepEqual(st.duckstation.systems, {});

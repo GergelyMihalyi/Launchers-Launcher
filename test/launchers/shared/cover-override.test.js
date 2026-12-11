@@ -163,6 +163,15 @@ test('installCoverOverride — an arbitrary / out-of-folder file, bad key, symli
     assert.equal((await installCoverOverride({ key: 'steam-game-1', srcPath: path.join(home, 'Pictures/link.png'), home })).error, 'not-in-picker-dir');
 });
 
+test('installCoverOverride — a RetroArch playlist named with `&` keeps its folder name, so the lookup and removal find it', async () => {
+    const home = pickerHome();
+    const root = coverOverrideRoot(home);
+    const res = await installCoverOverride({ key: 'retroarch:Arcade & Pinball:Some Game', srcPath: path.join(home, 'Pictures/b.jpg'), home });
+    assert.equal(res.dest, path.join(root, 'retroarch', 'Arcade & Pinball', 'Some Game.jpg'));
+    assert.equal(findCoverOverride('retroarch/Arcade & Pinball', 'Some Game', root), res.dest);
+    assert.deepEqual(await removeCoverOverride({ key: 'retroarch:Arcade & Pinball:Some Game', home }), { ok: true, removed: 1 });
+});
+
 test('removeCoverOverride — deletes the override of the game, not the others', async () => {
     const home = pickerHome();
     const root = coverOverrideRoot(home);

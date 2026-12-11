@@ -1,6 +1,6 @@
 'use strict';
 
-// The renderer entry page (index.html; lib/launch/main-window.js ENTRY_PAGE): every renderer file is loaded, exactly one home-screen file
+// The renderer entry page (index.html; lib/window/main-window.js ENTRY_PAGE): every renderer file is loaded, exactly one home-screen file
 // registers `homeView` (renderer/state.js) after state.js and before ipc.js / main.js run, and the sidebar's own stylesheets come last, in numeric order
 // (the numbered-file rule of styles/, css-links.test.js). The earlier classic carousel page lives on the `classic-ui` git branch.
 
@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { root, ENTRY_PAGES } = require('../helpers/entry-pages.js');
-const { listJsFiles } = require('../helpers/fs.js');
+const { listFiles } = require('../helpers/source-tree.js');
 
 const page = ENTRY_PAGES[0];
 
@@ -27,8 +27,7 @@ test('exactly one home-screen file registers `homeView`, after state.js and befo
 
 test('every renderer/*.js (outside renderer/boot/) is loaded by the entry page', () => {
     const loaded = new Set(page.scripts);
-    const orphans = listJsFiles(path.join(root, 'renderer'))
-        .map((rel) => `renderer/${rel.split(path.sep).join('/')}`)
+    const orphans = listFiles('renderer', '.js')
         .filter((rel) => !rel.startsWith('renderer/boot/') && !loaded.has(rel));
     assert.deepEqual(orphans, []);
 });
@@ -37,6 +36,7 @@ test('the shared styles/ files first (numeric order), then styles/sidebar/NN-*.c
     const sidebarDir = path.join(root, 'styles', 'sidebar');
     const files = fs.readdirSync(sidebarDir).filter((f) => f.endsWith('.css')).sort();
     for (const f of files) assert.match(f, /^\d{2}-[a-z0-9-]+\.css$/, f);
+    assert.equal(new Set(files.map((f) => f.slice(0, 2))).size, files.length, 'two sidebar files share a cascade number');
     const own = page.styles.filter((s) => s.startsWith('styles/sidebar/'));
     assert.deepEqual(own, files.map((f) => `styles/sidebar/${f}`));
     const base = page.styles.filter((s) => !s.startsWith('styles/sidebar/'));

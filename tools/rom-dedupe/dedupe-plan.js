@@ -22,18 +22,20 @@ const isUnder = (file, dir) => file.startsWith(dir.endsWith('/') ? dir : `${dir}
 /**
  * @typedef {{ playlist: string, system: string, index: number, path: string, label: string, member: string, crc: string }} PlaylistRef
  * @typedef {{ file: string, dir: string, refs: PlaylistRef[], systems: string[] }} RomFile
- * @typedef {{ ok: true, signature: string, size: number, members: Map<string, { crc: string, size: number }> }
- *   | { ok: false, why: 'missing' | 'unsupported' | 'unreadable' }} Identity
+ * @typedef {{ ok: true, signature: string, size: number, members: Map<string, { crc: string, size: number }>, inode?: string }
+ *   | { ok: false, why: 'missing' | 'unsupported' | 'unreadable' }} Identity `inode`: `<dev>:<ino>` — two paths of ONE file on disk (a
+ *   symlinked / bind-mounted folder) are not two copies
  */
 
 /**
  * Every ROM file the playlists list (one record per file on disk — an archive holds its members' entries) + the files worth checking on
  * disk: one of their entries shares its system + CRC with an entry of ANOTHER file.
  * @param {Array<{ file: string, system: string, items: any[] }>} playlists
- * @param {{ sheetDirs?: Set<string>, firmwareDirs?: string[] }} [opts] `sheetDirs`: folders holding a disc sheet (their track files are
- *   left alone); `firmwareDirs`: never touched, like any `bios` folder (RetroArch's system folder)
+ * @param {{ sheetDirs?: Set<string>, m3uFiles?: Set<string>, firmwareDirs?: string[] }} [opts] `sheetDirs`: folders holding a disc sheet
+ *   (their track files are left alone); `m3uFiles`: the disk images an `.m3u` lists (left alone too); `firmwareDirs`: never touched, like
+ *   any `bios` folder (RetroArch's system folder)
  */
-function collectRomFiles(playlists, { sheetDirs = new Set(), firmwareDirs = [] } = {}) {
+function collectRomFiles(playlists, { sheetDirs = new Set(), m3uFiles = new Set(), firmwareDirs = [] } = {}) {
     /** @type {Map<string, RomFile>} */
     const files = new Map();
     const skipped = { serial: 0, noCrc: 0, disc: 0, notAbsolute: 0, bios: 0 };
@@ -46,7 +48,8 @@ function collectRomFiles(playlists, { sheetDirs = new Set(), firmwareDirs = [] }
             if (!path.isAbsolute(file)) { skipped.notAbsolute++; return; }
             if (BIOS_DIR_RE.test(path.dirname(file)) || firmwareDirs.some((d) => isUnder(file, d))) { skipped.bios++; return; }
             const ext = path.extname(file).toLowerCase();
-            if (SHEET_EXTS.has(ext) || (TRACK_EXTS.has(ext) && sheetDirs.has(path.dirname(file)))) { skipped.disc++; return; }
+            const inSheet = TRACK_EXTS.has(ext) && sheetDirs.has(path.dirname(file));
+            if (SHEET_EXTS.has(ext) || inSheet || m3uFiles.has(file)) { skipped.disc++; return; }
             const crcField = typeof item.crc32 === 'string' ? item.crc32 : '';
             const m = CRC_RE.exec(crcField);
             if (!m || m[1] === '00000000') { skipped[/\|serial$/i.test(crcField) ? 'serial' : 'noCrc']++; return; }
@@ -120,11 +123,20 @@ function planDedupe({
     const problems = { missing: [], unsupported: [], unreadable: [], stale: [] };
     /** @type {Map<string, RomFile[]>} */
     const bySignature = new Map();
+    // The same file reached by another path is no copy: only its first path joins the group (moving the other would move the keeper),
+    // and that path never moves either — the rename takes the twin path along, whose playlist entry would then point at nothing.
+    /** @type {Map<string, string>} */
+    const firstOfInode = new Map();
+    const twinned = new Set();
     for (const [file, id] of identities) {
         const rec = files.get(file);
         if (!rec) continue;
         if (!id.ok) { problems[id.why].push(file); continue; }
         if (!refsMatch(rec, id)) { problems.stale.push(file); continue; }
+        if (id.inode) {
+            if (firstOfInode.has(id.inode)) { twinned.add(firstOfInode.get(id.inode)); continue; }
+            firstOfInode.set(id.inode, file);
+        }
         const key = `${id.signature}\n${rec.systems.join('\n')}`;
         if (!bySignature.has(key)) bySignature.set(key, []);
         bySignature.get(key).push(rec);
@@ -143,7 +155,8 @@ function planDedupe({
         const [keeper, runnerUp] = sorted;
         const reason = compareKeepers(keeper, runnerUp, ctx).reason;
         const size = identities.get(keeper.file).size;
-        const surplus = sorted.slice(1).filter((rec) => systemOk(rec) && (!only.length || only.some((d) => isUnder(rec.file, d))));
+        const movable = (rec) => !twinned.has(rec.file) && systemOk(rec) && (!only.length || only.some((d) => isUnder(rec.file, d)));
+        const surplus = sorted.slice(1).filter(movable);
         if (!surplus.length) continue;
         const groupMoves = surplus.map((rec) => ({
             file: rec.file, keeper: keeper.file, reason, size: identities.get(rec.file).size, refs: rec.refs, systems: rec.systems,

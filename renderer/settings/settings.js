@@ -1,5 +1,6 @@
-// Skeleton of the Settings panel: category list <-> item list <-> subview switching, the main input dispatcher (the shared subview helpers:
-// settings-subview-kit.js). The subviews live in separate renderer/settings/settings-*.js files. Layout: the left column
+// Skeleton of the Settings panel: category list <-> item list <-> subview switching, the main input dispatcher (the two columns' drawing:
+// settings-columns.js, their input: settings-columns-input.js; the shared subview helpers: settings-subview-kit.js). The subviews live in separate renderer/settings/<topic>/settings-*.js
+// files. Layout: the left column
 // (#settingsMenuList) only shows the categories; the right one (#settingsContent) the focused category's item list ("items" zone), then,
 // once an item is chosen, the subview ("content" zone) — the right side follows the left focus LIVE. A NEW SUBVIEW = 2 places: a
 // `SETTINGS_MENU` row (settings-menu.js, with `group:` pointing to an existing SETTINGS_GROUPS category) + a `settings-<id>.js` that
@@ -7,16 +8,17 @@
 // level, and that every `group` is an existing category). 8 categories, none with more than 7-8 items; the order follows the expected
 // frequency. Background: docs/dev/renderer/settings.md#panel-structure
 
-import { BTN, edge, edgeRepeat, navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
+import { syncEdge } from '../controller/controller-edge.js';
+import { createOverlay } from '../controller/overlay-lifecycle.js';
 import { forwardClientError, summarizeError } from '../errors.js';
-import { feedback } from '../feedback.js';
 import { showTipOnce } from '../home/tips.js';
 import { tr } from '../i18n/i18n.js';
 import { HOME_EDGE_KEYS, buttonStates } from '../state.js';
-import { $, createOverlay, emptyState, rawHtml, safeHtml } from '../util.js';
-import { SETTINGS_GROUPS, SETTINGS_GROUP_ICONS, SETTINGS_MENU } from './settings-menu.js';
-import { handleSettingsSearchInput, openSettingsSearch, setSettingsSearchDock, storeSettingsSearchQuery } from './settings-search.js';
-import { renderSubviewError, scrollSettingsFocusIntoView, settingsHintRow, settingsSwitchRow } from './settings-subview-kit.js';
+import { renderCategoryItems, renderCategoryList } from './settings-columns.js';
+import { handleCategoriesInput, handleItemsInput } from './settings-columns-input.js';
+import { SETTINGS_GROUPS, SETTINGS_MENU } from './settings-menu.js';
+import { handleSettingsSearchInput, setSettingsSearchDock, storeSettingsSearchQuery } from './settings-search.js';
+import { renderSubviewError } from './settings-subview-kit.js';
 
 // The DOCKED look: the panel fills the content area next to the menu rail, the categories get icons + item counts, the item rows show the
 // current value, and the simple settings change right in the list (a factory view's `isOn()` / `toggle()` / `summary()` / `step(d)`,
@@ -25,7 +27,7 @@ import { renderSubviewError, scrollSettingsFocusIntoView, settingsHintRow, setti
 
 // The items of the active category (in SETTINGS_MENU order). At the end of the category list there is a virtual "🔍 Search" row (index =
 // SETTINGS_GROUPS.length) — not a category.
-const onSearchRow = () => settingsGroupIndex >= SETTINGS_GROUPS.length;
+export const onSearchRow = () => settingsGroupIndex >= SETTINGS_GROUPS.length;
 export const groupItems = (gi) => (gi >= SETTINGS_GROUPS.length ? [] : SETTINGS_MENU.filter((m) => m.group === SETTINGS_GROUPS[gi].id));
 
 // Subview registry: id -> { open(), handle(gp) } (a quick switch: `isOn()` / `toggle()` only, no subview — settings-toggle.js). Every
@@ -50,19 +52,21 @@ export let settingsMenuFocusIndex = 0; // focus within the ACTIVE category's ite
 export function setSettingsMenuFocusIndex(v) { settingsMenuFocusIndex = v; }
 // The edge state of the category list (left column) = `settingsPanel.states` (the factory refreshes it on open); the item list's is separate
 // (set on a zone switch).
-let settingsItemsButtonStates = {};
+/** @type {Record<string, boolean>} */
+export let settingsItemsButtonStates = {};
 /** @param {typeof settingsItemsButtonStates} v */
 export function setSettingsItemsButtonStates(v) { settingsItemsButtonStates = v; }
 
-// `kind` -> settingsView name for the shared BT subview (settings-bt.js, ipc.js calls it too).
+// `kind` -> settingsView name for the shared BT subview (settings-bt.js, renderer/ipc/bt-pushes.js calls it too).
 export const viewFor = (kind) => 'bt-' + kind;
 
-// Lifecycle on the shared `createOverlay` (renderer/util.js).
+// Lifecycle on the shared `createOverlay` (renderer/controller/overlay-lifecycle.js).
 export const settingsPanel = createOverlay({
     elementId: 'settingsOverlay',
-    // Select opens it (the category list does not watch it) → empty entry state. The main navigation's buttonStates were not updated while the
-    // panel was open: the main branch would misread a still held X/PS (immediate launch / quit), and Share/View (`select`, the panel opener)
-    // would stay "stuck".
+    // Select opens it (the category list does not watch it), or the sidebar menu's ✕ / ▶: those count as held (the next frame stepped into
+    // the item list). The main navigation's buttonStates were not updated while the panel was open: the main branch would misread a still
+    // held X/PS (immediate launch / quit), and Share/View (`select`, the panel opener) would stay "stuck".
+    enterStates: { cross: true, right: true },
     syncOnClose: () => ({ states: buttonStates, keys: HOME_EDGE_KEYS }),
     onOpen: () => {
         settingsView = null;
@@ -87,16 +91,6 @@ export function openSettings() { settingsPanel.open(); }
 
 export function closeSettings(gp) { settingsPanel.close(gp); }
 
-// Item list (items zone) ○/PS: the FOCUS goes back to the left column (category list). Does NOT close the panel.
-function backToCategories(gp) {
-    settingsZone = 'categories';
-    // While we were in the item list, the category list's button watching was not updated — sync the still held back button/X, otherwise the
-    // next frame would see a new press (Circle/PS -> would close the panel immediately).
-    if (gp) syncEdge(settingsPanel.states, gp, ['cancel', 'cross']);
-    renderCategoryList();
-    renderCategoryItems();
-}
-
 // ○/PS from a subview (content zone): back to the item list (right column, items zone) — NOT to the category list and it does NOT close the
 // panel. Every settings-<id>.js calls this.
 export function backToSettingsMenu(gp) {
@@ -110,101 +104,10 @@ export function backToSettingsMenu(gp) {
     renderCategoryItems();
 }
 
-// Menu/subview labels go through `tr()` — `group.<id>` / `menu.<id>` (the tables carry no text of their own).
-export function groupLabel(g) { return tr('group.' + g.id); }
-export function menuLabel(item) { return tr('menu.' + item.id); }
-
-// Left column: ALWAYS only the top-level items (categories), stacked — never their items. `.active` = this category is being previewed on the
-// right (stays marked in the items/content zone too, so you see which category you are in); `.focused` only goes with the 'categories' zone
-// (the focus-frame CSS on `.focused` excludes `.active`).
-export function renderCategoryList() {
-    $('settingsPanelTitle').textContent = tr('settings.title') + (onSearchRow() ? '' : ' — ' + groupLabel(SETTINGS_GROUPS[settingsGroupIndex]));
-    renderCategoryRows(onSearchRow());
-}
-
-// Right column: the focused category's item list — a live preview in the 'categories' zone (without focus marking), the actual navigable
-// list in the 'items' zone. In the 'content' zone it is replaced by the loaded subview (enterSettingsItem() -> view.open()).
-export function renderCategoryItems() {
-    if (onSearchRow()) {
-        $('settingsContent').innerHTML = emptyState(tr('settings.searchTitle'), tr('settings.searchHint'));
-        return;
-    }
-    const items = groupItems(settingsGroupIndex);
-    if (settingsMenuFocusIndex >= items.length) settingsMenuFocusIndex = Math.max(0, items.length - 1);
-    renderItemRows(items);
-}
-
-// The quick actions of a row's subview (factory views only, settings-toggle.js): `on` = a yes/no setting's switch state (`undefined` = the row
-// is not a switch, `null` = a switch whose value is still loading — the list redraws when it arrives), `toggle()` = ✕ flips it right in the
-// item list (a yes/no setting needs no subview); `value` = `summary()`, the current value as text, `step(d)` = ◀▶ changes it. True = something changed.
-export function settingsQuick(item) {
-    const view = item && SETTINGS_VIEWS[item.id];
-    const on = view && view.isOn ? view.isOn() : undefined;
-    const isSwitch = on !== undefined && !!view.toggle;
-    return {
-        on: isSwitch ? on : undefined,
-        // The row's label as a switch (a multi-toggle group down to one row names that row); null = the menu label.
-        label: isSwitch && view.quickLabel ? view.quickLabel() : null,
-        value: view && view.summary ? view.summary() : null,
-        step: view && view.step ? (d) => view.step(d) : null,
-        toggle: isSwitch ? () => view.toggle() : null,
-    };
-}
-
-function renderCategoryRows(searchActive) {
-    const row = (icon, label, count, active, focused) => safeHtml`<div class="settings-item settings-cat${active ? ' active' : ''}${focused ? ' focused' : ''}" aria-label="${label}">${rawHtml(icon)}<span class="settings-cat-label">${label}</span>${count === null ? '' : rawHtml(safeHtml`<span class="settings-cat-count">${count}</span>`)}</div>`;
-    const rows = SETTINGS_GROUPS.map((g, i) => {
-        const active = i === settingsGroupIndex;
-        return row(SETTINGS_GROUP_ICONS[g.id] || '', groupLabel(g), groupItems(i).length, active, settingsZone === 'categories' && active);
-    }).join('') + row(SETTINGS_GROUP_ICONS.search, tr('settings.search'), null, searchActive, settingsZone === 'categories' && searchActive);
-    $('settingsMenuList').innerHTML = rows;
-    if (settingsZone === 'categories') $('settingsPanelHint').innerHTML = settingsHintRow([['confirm', 'hint.enter'], ['back', 'hint.close']]);
-    scrollSettingsFocusIntoView('settingsMenuList');
-}
-
-function renderItemRows(items) {
-    const rows = items.map((item, i) => {
-        const focused = settingsZone === 'items' && i === settingsMenuFocusIndex;
-        const quick = settingsQuick(item);
-        const label = menuLabel(item);
-        // The affordance: a switch (✕ flips it) / ◀▶ = a steppable value / ▸ = a subview.
-        if (quick.toggle) return settingsSwitchRow(quick.label || label, quick.on, focused ? tr('menu.' + item.id + '.desc') : null);
-        const value = quick.value === null ? '' : rawHtml(safeHtml`<span class="settings-row-value">${quick.value}</span>`);
-        const mark = quick.step ? '◀ ▶' : '▸';
-        const main = rawHtml(safeHtml`<span class="settings-row-main"><span class="settings-row-label">${label}</span>${value}<span class="settings-row-mark">${mark}</span></span>`);
-        if (!focused) return safeHtml`<div class="settings-item settings-row">${main}</div>`;
-        const desc = tr('menu.' + item.id + '.desc');
-        return safeHtml`<div class="settings-item settings-row focused" aria-description="${desc}">${main}<span class="settings-item-desc">${desc}</span></div>`;
-    }).join('');
-    $('settingsContent').innerHTML = rows;
-    if (settingsZone === 'items') {
-        const quick = settingsQuick(items[settingsMenuFocusIndex]);
-        $('settingsPanelHint').innerHTML = settingsHintRow([
-            ...(quick.step ? [[null, 'settings.hintChange', '◀▶']] : []),
-            ['confirm', quick.toggle ? 'settings.hintToggle' : 'hint.enter'],
-            ['back', 'hint.back'],
-        ]);
-    }
-    scrollSettingsFocusIntoView('settingsContent');
-}
-
 // A factory view's value changed outside its subview (a quick action, a main push, a lazily loaded switch): redraw the item list if it is on
 // screen.
 export function refreshSettingsItemsIfShown() {
     if (settingsPanel.isOpen() && settingsView === null && (settingsZone === 'categories' || settingsZone === 'items')) renderCategoryItems();
-}
-
-// L2/R2 (category list + item list): the previous / next category, wrapping; the item focus starts at the top.
-function categorySwitchInput(gp) {
-    const step = (d) => {
-        settingsGroupIndex = (((settingsGroupIndex + d) % SETTINGS_GROUPS.length) + SETTINGS_GROUPS.length) % SETTINGS_GROUPS.length;
-        settingsMenuFocusIndex = 0;
-        feedback('nav');
-        renderCategoryList();
-        renderCategoryItems();
-    };
-    edge(settingsPanel.states, 'l2', gp.buttons[BTN.l2]?.pressed, () => step(-1));
-    edge(settingsPanel.states, 'r2', gp.buttons[BTN.r2]?.pressed, () => step(1));
 }
 
 // Opens Settings directly in a subview (e.g. the Log jump after an error toast, renderer/gamepad.js): the left column is on its category,
@@ -261,88 +164,4 @@ export function handleSettingsInput(gp) {
     }
     const view = SETTINGS_VIEWS[settingsView];
     if (view) view.handle(gp);
-}
-
-// Category list (left column): ▲▼ = switch category — the right side shows the new category's item list LIVE, even without entering it. X =
-// enter the item list (focus to the right). ○/PS = close the whole panel.
-function handleCategoriesInput(gp) {
-    categorySwitchInput(gp);
-    // ▶ = into the item list, like ✕ (the two columns sit side by side).
-    edge(settingsPanel.states, 'right', gp.buttons[BTN.right]?.pressed, () => {
-        if (onSearchRow()) { openSettingsSearch(); return; }
-        settingsZone = 'items';
-        settingsItemsButtonStates = { right: true };
-        feedback('nav');
-        renderCategoryList();
-        renderCategoryItems();
-    });
-    if (settingsZone !== 'categories') return;
-    navList(gp, settingsPanel.states, {
-        count: SETTINGS_GROUPS.length + 1,
-        move: (d, repeated) => {
-            const n = SETTINGS_GROUPS.length + 1;
-            settingsGroupIndex = stepIndex(settingsGroupIndex, d, n, repeated);
-            settingsMenuFocusIndex = 0;
-            renderCategoryList();
-            renderCategoryItems();
-        },
-        onSelect: () => {
-            if (onSearchRow()) { openSettingsSearch(); return; }
-            settingsZone = 'items';
-            // The X we entered with is still held at the moment of the zone switch — the items list's edge watching is set to that physical state,
-            // otherwise the next frame would see a fresh press and jump straight into the subview too.
-            settingsItemsButtonStates = { cross: true };
-            renderCategoryList();
-            renderCategoryItems();
-        },
-        onBack: () => closeSettings(gp),
-    });
-}
-
-// Item list (right column, items zone): ▲▼ = item focus, X = load the subview (content zone) — or flip a yes/no row's switch in place —,
-// ○/PS = back to the category list (left focus).
-function handleItemsInput(gp) {
-    const items = groupItems(settingsGroupIndex);
-    const groupBefore = settingsGroupIndex;
-    categorySwitchInput(gp);
-    if (settingsGroupIndex !== groupBefore) return; // L2/R2 switched — `items` is the old category's
-    itemsQuickInput(gp, items);
-    if (settingsZone !== 'items' || settingsView !== null) return;
-    navList(gp, settingsItemsButtonStates, {
-        count: items.length,
-        move: (d, repeated) => {
-            settingsMenuFocusIndex = stepIndex(settingsMenuFocusIndex, d, items.length, repeated);
-            renderCategoryItems();
-        },
-        onSelect: () => {
-            // A yes/no setting flips right in the list; anything else opens its subview.
-            const quick = settingsQuick(items[settingsMenuFocusIndex]);
-            if (quick.toggle) {
-                if (quick.toggle()) renderCategoryItems();
-                return;
-            }
-            enterSettingsItem();
-        },
-        onBack: () => backToCategories(gp),
-    });
-}
-
-// Item list ◀▶: a steppable value changes (held = repeat, clamped at the ends); on any other row ◀ = back to the categories, ▶ = its
-// subview (a switch: ▶ flips it, like ✕).
-function itemsQuickInput(gp, items) {
-    const item = items[settingsMenuFocusIndex];
-    const quick = settingsQuick(item);
-    const side = (key, d) => edgeRepeat(settingsItemsButtonStates, key, gp.buttons[d < 0 ? BTN.left : BTN.right]?.pressed, (repeated) => {
-        if (quick.step) {
-            if (quick.step(d)) { feedback('nav', { repeated }); renderCategoryItems(); }
-            return;
-        }
-        if (repeated) return;
-        if (d < 0) { backToCategories(gp); feedback('back'); return; }
-        if (quick.toggle) { if (quick.toggle()) { feedback('nav'); renderCategoryItems(); } return; }
-        feedback('nav');
-        enterSettingsItem();
-    });
-    side('left', -1);
-    side('right', 1);
 }

@@ -10,9 +10,11 @@ const os = require('os');
 const path = require('path');
 const { tmpDir, withTempHome, mkdirp } = require('../helpers/fs.js');
 const { buildDiscHeader, buildFakeWbfs, buildFakeWia } = require('../helpers/fixtures.js');
+const { coverPath } = require('../../lib/launchers/shared/cover-cache.js');
+const dolphinCoverPath = (id) => coverPath('dolphin', id, 'png'); // the library's own cover store path
 const {
     parseIsoPaths, readGameDirs, dolphinGameId, findInstalledGames,
-    dolphinCoverPath, dolphinNativeCoverPath, resolveDolphinCover, gametdbRegion, gametdbCoverUrl,
+    dolphinNativeCoverPath, resolveDolphinCover, gametdbRegion, gametdbCoverUrl,
     ensureDolphinCovers,
     dolphinGameArgs,
     parseTimePlayed, readTimePlayed,

@@ -10,7 +10,7 @@ const { requireRenderer } = require('../helpers/renderer-env.js');
 const {
     GAME_SOURCES, SOURCE_FILTER_LABELS, EMULATOR_SOURCES, EMULATOR_SOURCE_BY_ID,
     EMULATOR_SOURCE_BY_TYPE, LAUNCHER_ID_TO_GAMES_SOURCE, HEROIC_SOURCE_PRIORITY, pickHeroicSource,
-    gameRowKey, gameListRowFromApi,
+    gameRowKey, gameListRowFromApi, emulatorRowKey,
     launcherGameCounts,
 } = requireRenderer('games-panel/games-panel-sources.js');
 
@@ -27,8 +27,8 @@ test('GAME_SOURCES — every entry has id/label/launch, and launch gives a valid
     }
 });
 
-test('SOURCE_FILTER_LABELS — covers "all"/"retro" + every GAME_SOURCES / EMULATOR_SOURCES id', () => {
-    assert.equal(SOURCE_FILTER_LABELS.all, 'MIND');
+test('SOURCE_FILTER_LABELS — covers "retro" + every GAME_SOURCES / EMULATOR_SOURCES id (ALL is the `games.filterAll` text)', () => {
+    assert.equal(SOURCE_FILTER_LABELS.all, undefined);
     assert.equal(SOURCE_FILTER_LABELS.retro, 'RETRO');
     for (const s of GAME_SOURCES) assert.equal(SOURCE_FILTER_LABELS[s.id], s.label);
     for (const s of EMULATOR_SOURCES) assert.equal(SOURCE_FILTER_LABELS[s.id], s.label);
@@ -90,13 +90,12 @@ test('pickHeroicSource — the first non-empty store in GOG -> Epic -> Amazon or
     assert.equal(pickHeroicSource([{ type: 'retro-system', source: 'gog' }]), null); // wrong type -> does not count
 });
 
-test('EMULATOR_SOURCES — every entry has id/type/label/keyPrefix/idField/subheadKey/launch, and launch gives a valid shape', () => {
+test('EMULATOR_SOURCES — every entry has id/type/label/idField/subheadKey/launch, and launch gives a valid shape', () => {
     assert.ok(EMULATOR_SOURCES.length >= 8);
     for (const s of EMULATOR_SOURCES) {
         assert.equal(typeof s.id, 'string');
         assert.equal(typeof s.type, 'string');
         assert.equal(typeof s.label, 'string');
-        assert.equal(typeof s.keyPrefix, 'string');
         assert.equal(typeof s.idField, 'string');
         assert.equal(typeof s.subheadKey, 'string');
         assert.equal(typeof s.launch, 'function');
@@ -139,7 +138,7 @@ test('customGameRowsFromApi — badge = the launcher name in uppercase, a game o
     assert.deepEqual(rows, [{ type: 'custom-game', id: 'p:1', launcherId: 'custom-citron', name: 'Zelda', path: '/r/z.nsp', cover: null, badge: 'CITRON' }]);
     const src = EMULATOR_SOURCE_BY_TYPE['custom-game'];
     assert.deepEqual(src.launch(rows[0]), { kind: 'custom', params: { launcherId: 'custom-citron', path: '/r/z.nsp' } });
-    assert.equal(`${src.keyPrefix}-${rows[0][src.idField]}`, 'custom-game-p:1', 'the favorite key = the recent key of main');
+    assert.equal(emulatorRowKey(src, rows[0]), 'custom-game-p:1', 'the favorite key = the recent key of main');
     assert.deepEqual(customGameRowsFromApi(null, []), []);
 });
 

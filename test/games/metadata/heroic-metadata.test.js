@@ -172,3 +172,13 @@ test('get — no file at all → null (no throw); a changed file is re-read by i
     fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
     assert.deepEqual(await live.get({ appName: 'g1', runner: 'gog' }), { year: 2002 });
 });
+
+test('facts — concurrent asks share one read of each layer file (a facets build asks for every game at once)', async (t) => {
+    const root = tmpDir('gl-heroic-flight-');
+    const file = writeFile(root, 'store_cache/legendary_library.json', LIB);
+    const fsp = require('node:fs/promises');
+    const reads = t.mock.method(fsp, 'readFile');
+    const m = createHeroicMetadata({ heroicConfigRoot: () => root });
+    await Promise.all(['a1', 'a2', 'a3'].map((appName) => m.facts({ appName, runner: 'legendary' })));
+    assert.equal(reads.mock.calls.filter((c) => c.arguments[0] === file).length, 1);
+});

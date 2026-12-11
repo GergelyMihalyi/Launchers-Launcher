@@ -10,7 +10,7 @@ const { createMonitorSwitch, activeNames } = require('../../lib/output/monitor-s
 const MONITORS = [{ name: 'DP-3', label: 'DP-3 — 2560×1080' }, { name: 'HDMI-A-1', label: 'HDMI-A-1 — 3840×2160' }];
 
 function makeHandlers(over = {}) {
-    const calls = { sent: [], log: [], writeCfg: [], applyMonitor: [], powerOnTv: 0, restoreActive: [], moveWindow: [], order: [] };
+    const calls = { sent: [], log: [], writeCfg: [], applyMonitor: [], powerOnTv: 0, restoreActive: [], moveWindow: [], order: [], follow: [] };
     let displayCfg = { monitor: null, sink: null, ...(over.displayCfg || {}) };
     const monitors = (over.monitors || MONITORS).map((m) => ({ ...m }));
     const h = createMonitorSwitch({
@@ -52,6 +52,10 @@ function makeHandlers(over = {}) {
         sendToRenderer: (ch, payload) => calls.sent.push({ ch, payload }),
         confirmMs: over.confirmMs || 40,
         moveWindowToOutput: async (output) => { calls.moveWindow.push(output); return true; },
+        startupSinkFollow: {
+            follow: async (name) => { calls.follow.push(`follow:${name}`); },
+            cancel: () => { calls.follow.push('cancel'); },
+        },
     });
     return { h, calls };
 }
@@ -224,3 +228,27 @@ test('revertStartupMonitor — the previous output is permanently unavailable: t
     assert.deepEqual(calls.sent.at(-1).payload, { name: 'DP-3', reason: 'timeout', kept: true });
 });
 
+
+test('startup sink follow — after a final switch; with "Keep?" only on ✕, never on a revert; a new switch cancels the old follow', async () => {
+    const direct = makeHandlers({ monitors: MONITORS.map((m) => ({ ...m, active: true })) });
+    await direct.h.setStartupMonitor('DP-3'); // already active: no confirmation → final at once
+    assert.deepEqual(direct.calls.follow, ['cancel', 'follow:DP-3']);
+
+    const confirmed = makeHandlers({ monitors: [{ ...MONITORS[0], active: true }, { ...MONITORS[1] }] });
+    await confirmed.h.setStartupMonitor('HDMI-A-1');
+    assert.deepEqual(confirmed.calls.follow, ['cancel'], 'pending: not yet');
+    confirmed.h.confirmStartupMonitor();
+    assert.deepEqual(confirmed.calls.follow, ['cancel', 'follow:HDMI-A-1']);
+
+    const reverted = makeHandlers({ monitors: [{ ...MONITORS[0], active: true }, { ...MONITORS[1] }] });
+    await reverted.h.setStartupMonitor('HDMI-A-1');
+    await reverted.h.revertStartupMonitor('user');
+    assert.deepEqual(reverted.calls.follow, ['cancel']);
+});
+
+test('startup sink follow — picking the current monitor again re-checks the sink (mends an old mismatch)', async () => {
+    const { h, calls } = makeHandlers({ displayCfg: { monitor: 'DP-3' }, monitors: [{ ...MONITORS[0], active: true }, { ...MONITORS[1] }] });
+    await h.setStartupMonitor('DP-3');
+    assert.deepEqual(calls.order, [], 'no kscreen call, no CEC');
+    assert.deepEqual(calls.follow, ['follow:DP-3']);
+});

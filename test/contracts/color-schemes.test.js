@@ -6,11 +6,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
-const root = path.join(__dirname, '..', '..');
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const { listFiles, readRepoFile: read } = require('../helpers/source-tree.js');
 const { COLOR_SCHEMES, DEFAULT_COLOR_SCHEME } = require('../../lib/prefs.js');
 
 const SCHEME_CSS = 'styles/sidebar/06-sidebar-color-schemes.css';
@@ -41,7 +38,7 @@ test('every COLOR_SCHEMES id has a token block, and mint is the default', () => 
 });
 
 test('the settings rows list exactly the COLOR_SCHEMES ids, in the same order', () => {
-    const src = read('renderer/settings/settings-color-scheme.js');
+    const src = read('renderer/settings/interface/settings-color-scheme.js');
     const table = /const COLOR_SCHEME_ROWS = \[([\s\S]*?)\];/.exec(src);
     assert.ok(table, 'COLOR_SCHEME_ROWS not found');
     const ids = [...table[1].matchAll(/id: '([\w-]+)'/g)].map((m) => m[1]);
@@ -64,10 +61,7 @@ const FIXED_COLOR_RULES = {
 const FORBIDDEN = /rgba\((?:255, 255, 255|94, 224, 184|0, 229, 255|255, 61, 110|255, 107, 107|11, 13, 18|4, 4, 10|6, 8, 12|12, 14, 20|13, 13, 26),|#(?:5ee0b8|0b0d12|141822|f2f4f8|ffb454)\b/i;
 
 test('no stylesheet paints with a literal the colour schemes cannot re-colour', () => {
-    const files = [
-        ...fs.readdirSync(path.join(root, 'styles')).filter((f) => f.endsWith('.css')).map((f) => `styles/${f}`),
-        ...fs.readdirSync(path.join(root, 'styles', 'sidebar')).filter((f) => f.endsWith('.css')).map((f) => `styles/sidebar/${f}`),
-    ];
+    const files = listFiles('styles', '.css');
     const bad = [];
     for (const file of files) {
         const fixed = FIXED_COLOR_RULES[file];

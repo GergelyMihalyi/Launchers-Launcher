@@ -26,24 +26,18 @@ test('isMac — colon-separated 6-octet, upper/lower case OK; nothing else', () 
     assert.ok(!mc.isMac(null));
 });
 
-test('writeSidecar + readSidecar — valid MAC round trip, uppercased', () => {
+test('writeSidecar — a valid MAC, uppercased, one line (what the bt-trigger guard compares)', () => {
     reset();
     assert.equal(mc.writeSidecar('a0:ab:51:12:34:56'), 'A0:AB:51:12:34:56');
     assert.equal(fs.readFileSync(mc.sidecarPath(), 'utf8'), 'A0:AB:51:12:34:56\n');
-    assert.equal(mc.readSidecar(), 'A0:AB:51:12:34:56');
 });
 
-test('writeSidecar(null / invalid) — empty file, readSidecar null', () => {
+test('writeSidecar(null / invalid) — empty file (= any controller)', () => {
     reset();
     mc.writeSidecar('A0:AB:51:12:34:56');
     assert.equal(mc.writeSidecar(null), null);
     assert.equal(fs.readFileSync(mc.sidecarPath(), 'utf8'), '');
-    assert.equal(mc.readSidecar(), null);
+    mc.writeSidecar('A0:AB:51:12:34:56');
     assert.equal(mc.writeSidecar('not-a-mac'), null);
-    assert.equal(mc.readSidecar(), null);
-});
-
-test('readSidecar — missing file -> null (does not throw)', () => {
-    reset();
-    assert.equal(mc.readSidecar(), null);
+    assert.equal(fs.readFileSync(mc.sidecarPath(), 'utf8'), '');
 });

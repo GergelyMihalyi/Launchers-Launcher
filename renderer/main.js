@@ -4,9 +4,13 @@
 import { changelogPanel, closeChangelog, maybeShowChangelog } from './changelog.js';
 import { BTN, synthPadFrame } from './controller/controller-edge.js';
 import { setControllerTypeChangeHandler, setMainControllerType } from './controller/controller-labels.js';
-import { pollControllerStatus, renderControllerStatus, startControllerStatus } from './controller/controller-status.js';
+import {
+    pollControllerStatus, renderControllerStatus, scheduleControllerSettlePolls, startControllerStatus,
+} from './controller/controller-status.js';
+import { OVERLAY_STACK } from './overlay-stack.js';
 import { reportClientError } from './errors.js';
-import { OVERLAY_STACK, pollGamepad } from './gamepad.js';
+import { tickClock } from './format.js';
+import { pollGamepad } from './gamepad.js';
 import { refreshFrameGenGames } from './games-panel/games-panel-frame-gen.js';
 import { refreshMangohudGames } from './games-panel/games-panel-mangohud.js';
 import { refreshProtonGames } from './games-panel/games-panel-proton.js';
@@ -15,18 +19,23 @@ import { gamesSearchKey } from './games-panel/games-panel-search.js';
 import { refreshCustomGameSourceIds } from './games-panel/games-panel-sources.js';
 import { refreshSteamEnvGames } from './games-panel/games-panel-steam-env.js';
 import { gamesPanel } from './games-panel/games-panel.js';
+import { sendHeartbeat } from './heartbeat.js';
 import { cardMenu, handleCardMenuInput } from './home/card-menu.js';
+import { notifyConfigRecovery } from './home/config-recovery-toast.js';
+import { startDownloadStatus } from './home/download-status.js';
+import { notifyMissingHostCommands } from './home/host-commands-toast.js';
 import { onLauncherBlur } from './home/idle.js';
 import { loadSeenTips, showTipOnce } from './home/tips.js';
 import { applyStaticLabels } from './i18n/i18n-static-labels.js';
 import { setActiveLanguage, tr } from './i18n/i18n.js';
-import { kbKey, keyboardPanel } from './keyboard.js';
+import { kbKey, keyboardPanel } from './keyboard/keyboard.js';
 import { handleLauncherInstallInput, launcherInstall } from './launcher-install.js';
+import { onLauncherRefocus } from './launching.js';
 import { handleSettingsInput, settingsPanel } from './settings/settings.js';
 import { openSetupWizard, setupWizard, wizKey } from './setup-wizard/setup-wizard.js';
 import { homeView, isLaunching, setActiveSessionInfo, setLaunchers, setTvCaps } from './state.js';
 import { showStatus } from './toast.js';
-import { FALLBACK_ICON, ignoreError, tickClock } from './util.js';
+import { FALLBACK_ICON, ignoreError } from './util.js';
 
 // The active language (`language` config key). It must be known BEFORE the first card render: the card labels ("Games", the press
 // hint, the badges) go through tr(), and a card drawn before the language arrived would stay in the default language until a switch.
@@ -52,12 +61,12 @@ refreshMangohudGames().catch(ignoreError);
 refreshProtonGames().catch(ignoreError);
 refreshSteamEnvGames().catch(ignoreError); // a Steam game's badges show only with the env wrapper in its launch option
 
-// Launcher icon loader (util.js launcherLoaderHtml): a broken icon file → FALLBACK_ICON. The `error` event does not bubble but can be
-// caught in the capture phase, so a component built with innerHTML needs no later hooking (and no inline `onerror`). The
-// `data-fallback` marker guards against a loop if FALLBACK_ICON itself failed.
+// Launcher icon loader (util.js launcherLoaderHtml) and the download chips (home/download-status.js): a broken icon file → FALLBACK_ICON.
+// The `error` event does not bubble but can be caught in the capture phase, so a component built with innerHTML needs no later hooking
+// (and no inline `onerror`). The `data-fallback` marker guards against a loop if FALLBACK_ICON itself failed.
 document.addEventListener('error', (e) => {
     const el = /** @type {HTMLImageElement} */ (e.target);
-    if (el && el.tagName === 'IMG' && el.classList.contains('loader-icon') && !el.dataset.fallback) {
+    if (el && el.tagName === 'IMG' && (el.classList.contains('loader-icon') || el.classList.contains('dl-icon')) && !el.dataset.fallback) {
         el.dataset.fallback = '1';
         el.src = FALLBACK_ICON;
     }
@@ -69,13 +78,18 @@ document.addEventListener('error', (e) => {
 Promise.allSettled([
     languageReady,
     window.launcher.getTvCapabilities().then((caps) => { setTvCaps(caps || { cec: false }); }),
-]).then(() => { applyStaticLabels(); homeView.renderHints(); });
+]).then(() => { applyStaticLabels(); homeView.renderHints(); }).catch((err) => reportClientError('staticLabels', err));
+
+// A corrupt config.json rescued at this start (lib/config/config-boot.js): one toast after the splash, in the active language — also
+// over the setup wizard a clean start brings up (it explains why the launchers are gone).
+languageReady.then(() => notifyConfigRecovery()).catch(ignoreError);
 
 // First start: if the setup wizard has not run yet, bring it up (renderer/setup-wizard/setup-wizard.js).
 window.launcher.getSetupState()
     .then((s) => {
         if (!s || !s.done) { openSetupWizard(false); return; }
         maybeShowChangelog(); // "What's new" panel after a self-update
+        notifyMissingHostCommands(); // a toast if pactl / flatpak / … is missing (the wizard's Done step reports them itself)
     })
     .catch(ignoreError);
 
@@ -86,6 +100,8 @@ setInterval(tickClock, 10000);
 // Home-screen controller badge: immediate render + BT poll, then a battery refresh every 30 s (only with a visible window).
 // renderer/controller/controller-status.js.
 startControllerStatus();
+// The header's download chips (renderer/home/download-status.js): the push + the current state.
+startDownloadStatus();
 
 // First-use tips (renderer/home/tips.js): after loading the seen list, the home-screen tip with a small delay, if nothing opened
 // meanwhile (panel / launch).
@@ -113,6 +129,7 @@ setControllerTypeChangeHandler(() => {
 window.addEventListener('gamepadconnected', () => {
     showStatus(tr('toast.controllerConnected'));
     pollControllerStatus();
+    scheduleControllerSettlePolls();
 });
 
 // For the badge: a pad disconnecting ONLY refreshes #controllerStatus - it does not affect pollGamepad's merge-all logic (which
@@ -120,15 +137,21 @@ window.addEventListener('gamepadconnected', () => {
 window.addEventListener('gamepaddisconnected', () => {
     renderControllerStatus();
     pollControllerStatus();
+    scheduleControllerSettlePolls();
 });
 
 // When returning from a launcher, Chromium sometimes holds back the pads until a button press; a getGamepads() call on focus regain
 // may "nudge" the state refresh.
-window.addEventListener('focus', () => { navigator.getGamepads(); pollControllerStatus(); });
+// The same focus regain may mean the launcher came forward while the game still runs (renderer/gamepad.js `onLauncherRefocus`).
+window.addEventListener('focus', () => { navigator.getGamepads(); pollControllerStatus(); onLauncherRefocus(); });
 
 // The screensaver only counts with a focused window; the paused rAF loop of a hidden window would not notice a focus loss (see
 // renderer/home/idle.js onLauncherBlur()).
 window.addEventListener('blur', onLauncherBlur);
+
+// Main's hang watchdog (lib/window/renderer-watchdog.js) disarms while the page is hidden (the rAF input loop is paused then) and re-arms
+// when it shows again — tell it at once, not at the next periodic beat (renderer/heartbeat.js).
+document.addEventListener('visibilitychange', () => sendHeartbeat());
 
 // Start the gamepad poll loop (pollGamepad is defined in renderer/gamepad.js).
 requestAnimationFrame(pollGamepad);
@@ -148,7 +171,7 @@ function cardMenuKey(btnIndex) {
 
 // Keyboard fallback (debug / test) — the home screen's keys go to `homeView.handleKey` (its nav helpers are shared with its gamepad input).
 document.addEventListener('keydown', (e) => {
-    // On-screen keyboard open (renderer/keyboard.js) — direct typing fallback.
+    // On-screen keyboard open (renderer/keyboard/keyboard.js) — direct typing fallback.
     if (keyboardPanel.isOpen()) {
         // Ctrl+V / Shift+Insert = paste; other Ctrl/Meta combinations do NOT type a letter (AltGr may arrive as ctrl+alt on Linux — that is
         // a character, not a command).

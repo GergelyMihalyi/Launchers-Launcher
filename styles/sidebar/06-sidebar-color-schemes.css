@@ -1,5 +1,5 @@
 /* styles/sidebar/06-sidebar-color-schemes.css — the colour schemes (Settings → Appearance → Colour scheme, `colorScheme` pref): each is ONE
-   token block on `<html data-color-scheme="…">` (renderer/settings/settings-color-scheme.js `applyColorScheme`). The default "mint" puts no
+   token block on `<html data-color-scheme="…">` (renderer/settings/interface/settings-color-scheme.js `applyColorScheme`). The default "mint" puts no
    attribute on the root — its tokens are the base ones in styles/01-base.css. The blocks match ANY element (not only `:root`): the picker's
    swatches carry the attribute of their own scheme. Every surface draws its colours from these tokens: the translucent lines /
    fills are `color-mix(in srgb, var(--ink) N%, transparent)`, the accent tints `color-mix(… var(--accent) N% …)`, the scrims

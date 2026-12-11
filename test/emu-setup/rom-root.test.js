@@ -1,24 +1,22 @@
 'use strict';
 
-// lib/emu-setup/rom-root.js — the game folder: suggestion, validity, BIOS folder, creation, the flatpak permission plan, file counts.
+// lib/emu-setup/rom-root.js — the game folder's pure rules: suggestion, validity, BIOS folder, the missing layout, the flatpak permission plan.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
-const { tmpDir, mkdirp, writeFile } = require('../helpers/fs.js');
 const {
-    knownRomRoots, suggestedRomRoot, validRomRoot, biosDirFor, romRootDirsFor, createRomRoot, planRootGrants, realDir, folderEntryCounts,
+    knownRomRoots, suggestedRomRoot, validRomRoot, biosSiblingOf, biosDirFor, romRootDirsFor, missingLayoutDirs, planRootGrants,
 } = require('../../lib/emu-setup/rom-root.js');
 const { EMU_SYSTEMS } = require('../../lib/emu-setup/emu-systems.js');
 
-test('suggestedRomRoot — the first existing known layout, else ~/ROMs to be created', () => {
-    const home = tmpDir();
-    assert.deepEqual(suggestedRomRoot(home), { path: path.join(home, 'ROMs'), exists: false });
-    mkdirp(path.join(home, 'retrodeck', 'roms'));
-    assert.deepEqual(suggestedRomRoot(home), { path: path.join(home, 'retrodeck', 'roms'), exists: true });
-    mkdirp(path.join(home, 'Emulation', 'roms'));
-    assert.deepEqual(suggestedRomRoot(home), { path: path.join(home, 'Emulation', 'roms'), exists: true }, 'EmuDeck before RetroDECK');
+test('suggestedRomRoot — the first known layout that is there, else ~/ROMs to be created', () => {
+    const home = '/home/u';
+    assert.deepEqual(suggestedRomRoot(() => false, home), { path: path.join(home, 'ROMs'), exists: false });
+    const there = new Set([path.join(home, 'retrodeck', 'roms')]);
+    assert.deepEqual(suggestedRomRoot((d) => there.has(d), home), { path: path.join(home, 'retrodeck', 'roms'), exists: true });
+    there.add(path.join(home, 'Emulation', 'roms'));
+    assert.deepEqual(suggestedRomRoot((d) => there.has(d), home), { path: path.join(home, 'Emulation', 'roms'), exists: true }, 'EmuDeck before RetroDECK');
     assert.equal(knownRomRoots(home)[0], path.join(home, 'ROMs'));
 });
 
@@ -31,15 +29,16 @@ test('validRomRoot — the flatpak permission rule (absolute, normalized, deep e
     }
 });
 
-test('biosDirFor — the chosen one, the EmuDeck sibling of a `roms` folder when it exists, else <root>/bios', () => {
-    const base = tmpDir();
-    const roms = mkdirp(path.join(base, 'Emulation', 'roms'));
-    assert.equal(biosDirFor(roms, ''), path.join(roms, 'bios'), 'no sibling yet');
-    mkdirp(path.join(base, 'Emulation', 'bios'));
-    assert.equal(biosDirFor(roms, ''), path.join(base, 'Emulation', 'bios'));
-    assert.equal(biosDirFor(roms, '/data/bios'), '/data/bios');
-    assert.equal(biosDirFor('', ''), '');
-    assert.equal(biosDirFor('', '/data/bios'), '/data/bios');
+test('biosDirFor — the chosen one, the EmuDeck sibling of a `roms` folder when it is there, else <root>/bios', () => {
+    const roms = '/data/Emulation/roms';
+    assert.equal(biosSiblingOf(roms), '/data/Emulation/bios');
+    assert.equal(biosSiblingOf('/data/ROMs'), '');
+    assert.equal(biosDirFor(roms, '', false), path.join(roms, 'bios'), 'no sibling yet');
+    assert.equal(biosDirFor(roms, '', true), '/data/Emulation/bios');
+    assert.equal(biosDirFor('/data/ROMs', '', true), '/data/ROMs/bios', 'not a `roms` folder: no sibling');
+    assert.equal(biosDirFor(roms, '/data/bios', true), '/data/bios');
+    assert.equal(biosDirFor('', '', false), '');
+    assert.equal(biosDirFor('', '/data/bios', false), '/data/bios');
 });
 
 test('romRootDirsFor — the system folders under the root (whether they exist or not)', () => {
@@ -48,23 +47,14 @@ test('romRootDirsFor — the system folders under the root (whether they exist o
     assert.deepEqual(romRootDirsFor('steam', '/g'), []);
 });
 
-test('createRomRoot — every system folder + the BIOS folder; existing ones are left alone', () => {
-    const root = path.join(tmpDir(), 'ROMs');
-    const res = createRomRoot(root, path.join(root, 'bios'));
-    assert.equal(res.ok, true);
-    assert.equal(res.created, EMU_SYSTEMS.length + 2);
-    for (const s of EMU_SYSTEMS) assert.ok(fs.statSync(path.join(root, s.folder)).isDirectory());
-    writeFile(root, 'snes/game.sfc', 'x');
-    assert.deepEqual(createRomRoot(root, path.join(root, 'bios')), { ok: true, created: 0 });
-    assert.ok(fs.existsSync(path.join(root, 'snes', 'game.sfc')));
-});
-
-test('createRomRoot — a folder that cannot be made → ok: false with the error', () => {
-    const base = tmpDir();
-    writeFile(base, 'file', 'x');
-    const res = createRomRoot(path.join(base, 'file', 'ROMs'), '');
-    assert.equal(res.ok, false);
-    assert.ok(res.error);
+test('missingLayoutDirs — the game folder, the system folders and the BIOS folder that are not there', () => {
+    const root = '/g/ROMs';
+    const all = missingLayoutDirs(root, '/g/ROMs/bios', new Set());
+    assert.equal(all.length, EMU_SYSTEMS.length + 2);
+    assert.equal(all[0], root);
+    const existing = new Set([root, ...EMU_SYSTEMS.map((s) => path.join(root, s.folder))]);
+    assert.deepEqual(missingLayoutDirs(root, '/g/ROMs/bios', existing), ['/g/ROMs/bios']);
+    assert.deepEqual(missingLayoutDirs(root, '', existing), []);
 });
 
 test('planRootGrants — one permission per app for the whole game folder, only for the folders the sandbox cannot see', () => {
@@ -92,25 +82,4 @@ test('planRootGrants — a symlinked game folder is granted by its target, a sys
         { appId: 'a.b.C', dir: '/mnt/disk/roms' },
         { appId: 'a.b.C', dir: '/mnt/other/nds' },
     ]);
-});
-
-test('folderEntryCounts — non-hidden entries per existing system folder', async () => {
-    const root = tmpDir();
-    writeFile(root, 'snes/a.sfc', 'x');
-    writeFile(root, 'snes/b.sfc', 'x');
-    writeFile(root, 'snes/.hidden', 'x');
-    mkdirp(path.join(root, 'gba'));
-    const counts = await folderEntryCounts(root);
-    assert.equal(counts.snes, 2);
-    assert.equal(counts.gba, 0);
-    assert.equal(counts.psx, undefined);
-    assert.deepEqual(await folderEntryCounts(''), {});
-});
-
-test('realDir — a symlink resolves, a missing path stays as it is', () => {
-    const base = tmpDir();
-    const target = mkdirp(path.join(base, 'target'));
-    fs.symlinkSync(target, path.join(base, 'link'));
-    assert.equal(realDir(path.join(base, 'link')), fs.realpathSync(target));
-    assert.equal(realDir(path.join(base, 'missing')), path.join(base, 'missing'));
 });

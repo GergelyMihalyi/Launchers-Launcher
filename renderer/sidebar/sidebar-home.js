@@ -8,7 +8,8 @@ import { closeSidebarMenu, handleSidebarMenuInput, openSidebarMenu, sbState, sid
 import { renderSidebar, renderSidebarHints, renderSidebarView } from './sidebar-render.js';
 import { handleSectionPopupInput, sectionPopup } from './sidebar-sections.js';
 import { handleShotViewerInput, shotViewer } from './sidebar-shot-viewer.js';
-import { forgetSidebarGridViews, handleSidebarContentInput, refreshSidebarGameCounts, sidebarViewFor } from './sidebar-views.js';
+import { refreshSidebarGameCounts } from './sidebar-launcher-grid.js';
+import { forgetSidebarGridViews, handleSidebarContentInput, sidebarViewFor } from './sidebar-views.js';
 import { BTN, edge, synthPadFrame } from '../controller/controller-edge.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
@@ -88,7 +89,7 @@ setHomeView({
     // A pin / unpin (the details view, the Games panel) — `gamesPanelFavorites` is already fresh. (A game collection's change redraws
     // through `render()` — games-panel-collections.js `applyGameCollections`.)
     onFavoritesChanged() { if (sbInited && sbState.section === 'favorites') { renderSidebarView(); renderSidebarHints(); } },
-    // The tiles' "N games" subtitle (sidebar-views.js) — past its once-a-minute throttle.
+    // The tiles' "N games" subtitle (sidebar-launcher-grid.js) — past its once-a-minute throttle.
     refreshGameCounts() { if (sbInited) refreshSidebarGameCounts(true); },
     renderHints() { renderSidebarHints(); },
     applyStaticLabels() {
@@ -96,7 +97,7 @@ setHomeView({
         if (menu) menu.setAttribute('aria-label', tr('sidebar.menu'));
     },
     // The home screen's own popups (the section create / manage popup, sidebar-sections.js; the zoomed screenshot viewer,
-    // sidebar-shot-viewer.js) — in gamepad.js OVERLAY_STACK.
+    // sidebar-shot-viewer.js) — in overlay-stack.js OVERLAY_STACK.
     overlays: [
         { isOpen: () => sectionPopup.isOpen(), handle: (gp) => handleSectionPopupInput(gp) },
         { isOpen: () => shotViewer.isOpen(), handle: (gp) => handleShotViewerInput(gp) },

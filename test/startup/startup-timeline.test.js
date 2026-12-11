@@ -23,6 +23,17 @@ test('formatTimeline — one log line', () => {
     assert.equal(formatTimeline([{ name: 'appReady', ms: 180 }, { name: 'windowCreated', ms: 640 }]),
         '[startup] appReady 180ms · windowCreated 640ms');
     assert.ok(MARKS.includes('launchersRendered'));
+    assert.ok(MARKS.includes('windowShown'), 'the reveal (lib/startup/window-reveal.js) is recorded too');
+});
+
+test('onMark — the listeners hear every report of a known milestone, a repeated one too; an unknown one never', () => {
+    const tl = createStartupTimeline({ now: () => 1 });
+    const heard = [];
+    tl.onMark((name) => heard.push([name, tl.has(name)]));
+    assert.equal(tl.mark('launchersRendered'), true);
+    assert.equal(tl.mark('launchersRendered'), false, 'recorded once');
+    tl.mark('nope');
+    assert.deepEqual(heard, [['launchersRendered', true], ['launchersRendered', true]], 'already recorded when the listener runs');
 });
 
 test('default clock: the positive ms elapsed since the process start', () => {

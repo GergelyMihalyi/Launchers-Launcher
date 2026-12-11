@@ -1,12 +1,13 @@
 // The RetroArch launcher menu's "Download missing covers" page (card-menu.js, page 'covers'): the systems with their missing boxarts, what
 // the libretro-thumbnails listing has of them + the size (estimated one system after the other), ✕ starts a system / every system or stops
-// the background download (lib/games/retroarch-cover-bulk.js), whose state arrives on `retroarch-covers-state` (renderer/ipc.js).
-// Background: docs/dev/launchers/retroarch.md#download-every-missing-cover
+// the background download (lib/games/retroarch-cover-bulk.js), whose state arrives on `retroarch-covers-state`
+// (renderer/ipc/home-pushes.js). Background: docs/dev/launchers/retroarch.md#download-every-missing-cover
 
 import { navList, stepIndex } from '../controller/controller-edge.js';
+import { formatBytes } from '../format.js';
 import { tr } from '../i18n/i18n.js';
 import { showStatus } from '../toast.js';
-import { $, emptyState, formatBytes, ignoreError, loadingBlock, safeHtml } from '../util.js';
+import { $, emptyState, ignoreError, loadingBlock, safeHtml } from '../util.js';
 import { cardMenu, cardMenuBackToRoot, cardMenuFocus, cardMenuPage, renderCardMenu, setCardMenuFocus, setCardMenuPage } from './card-menu.js';
 
 // `null` = never opened; otherwise { loading, failed, downloadOn, items: [{ system, games, missing, est }] } — `est`: undefined (not asked

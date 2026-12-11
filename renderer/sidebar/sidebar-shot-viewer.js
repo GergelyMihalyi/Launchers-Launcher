@@ -5,7 +5,9 @@
 // shows a note instead of the image. Opened from sidebar-games.js (the thumbnails' focus zone);
 // `homeView.overlays` (sidebar-home.js) lists it. Background: docs/dev/renderer/sidebar.md
 
-import { refreshSidebarGames, sbArtUrl } from './sidebar-games.js';
+import { createOverlay } from '../controller/overlay-lifecycle.js';
+import { refreshSidebarGames } from './sidebar-games.js';
+import { sbArtUrl } from './sidebar-strip-html.js';
 import { BTN, edge, edgePressed, edgeRepeat, stepIndex } from '../controller/controller-edge.js';
 import { activeControllerType, hintChipsHtml } from '../controller/controller-labels.js';
 import { feedback } from '../feedback.js';
@@ -13,7 +15,7 @@ import { overrideKeyOk } from '../games-panel/games-panel-details.js';
 import { tr } from '../i18n/i18n.js';
 import { HOME_EDGE_KEYS, buttonStates } from '../state.js';
 import { showStatus } from '../toast.js';
-import { $, bumpFileUrl, createOverlay, ignoreError } from '../util.js';
+import { $, bumpFileUrl, ignoreError } from '../util.js';
 
 // null | { name, entry, full: string[], index, failed: Set<number>, busy }
 let shotView = null;

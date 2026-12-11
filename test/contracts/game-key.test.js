@@ -5,11 +5,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
-
-const root = path.join(__dirname, '..', '..');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
 
 // Comment-free source, so a key shown in a comment does not count.
 const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1');
@@ -27,9 +23,8 @@ const HAND_MADE = [
 test('no game key is built or parsed by hand outside shared/game-key.js', () => {
     const hits = [];
     for (const dir of ['lib', 'renderer']) {
-        for (const rel of listJsFiles(path.join(root, dir))) {
-            const file = path.join(dir, rel);
-            const lines = strip(fs.readFileSync(path.join(root, file), 'utf8')).split('\n');
+        for (const file of listFiles(dir, '.js')) {
+            const lines = strip(readRepoFile(file)).split('\n');
             lines.forEach((line, i) => {
                 if (HAND_MADE.some((re) => re.test(line))) hits.push(`${file}:${i + 1}: ${line.trim()}`);
             });

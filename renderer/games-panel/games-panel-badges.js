@@ -4,7 +4,9 @@
 // shows them only when its launch option runs the env wrapper (games-panel-steam-env.js `steamKeyWrapped`) — without it none of them
 // reaches the game. Background: docs/dev/games-panel.md#cover-badges
 
+import { parseGameKey, retroarchRomPathOf, steamAppIdOf } from '../../shared/game-key.js';
 import { homeView } from '../state.js';
+import { safeHtml, rawHtml } from '../util.js';
 import { gameFeatureBadges } from './games-panel-feature-rows.js';
 import { gameEnvFeaturesSupported } from './games-panel-game-features.js';
 import { renderGamesPanel } from './games-panel-render.js';
@@ -16,7 +18,7 @@ export function gameCoverBadges(key) {
     if (!key) return '';
     if (steamAppIdOf(key) && !steamKeyWrapped(key)) return '';
     const imgs = gameFeatureBadges(key);
-    return imgs ? `<span class="cover-badges">${imgs}</span>` : '';
+    return imgs ? safeHtml`<span class="cover-badges">${rawHtml(imgs)}</span>` : '';
 }
 
 /**

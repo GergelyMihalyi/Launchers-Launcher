@@ -15,9 +15,10 @@ that is installed on the machine (the distro package for native emulators, the f
 
 ## What it does
 
-- **Settings → Games → Performance overlay** (`renderer/settings/settings-mangohud.js`): on by default (yes/no), layout, position, size,
+- **Settings → Games → Performance overlay** (`renderer/settings/games/settings-mangohud.js`): on by default (yes/no), layout, position, size,
   background, the Custom layout's elements, reset the look; below them the readiness of the host and each emulator with its fixes.
-  A live preview sits beside the rows (`settings-mangohud-preview.js`, `styles/09-mangohud-preview.css`). In the docked item list the
+  The rows come from the status by pure functions (`settings-mangohud-rows.js`: `mangohudViewRows`, the summary, the option stepping,
+  the fix toasts). A live preview sits beside the rows (`settings-mangohud-preview.js`, `styles/09-mangohud-preview.css`). In the docked item list the
   row shows "On · Compact bar" and ◀▶ turns the default off/on.
 - **Game details view:** a "Performance overlay" row (`renderer/games-panel/games-panel-mangohud.js`). ✕ steps it
   Default → On → Off. Default follows the global setting, and the label says which way (`default (on)`). Same games and same key as
@@ -103,7 +104,7 @@ with a TTL (`GAMES_CACHE_TTL_MS`); `{ refresh: true }` and the install invalidat
 - **Apps:** the same launchers as frame generation (`envFeatureLaunchers`, lib/launch/game-launch-env.js: path-based registry emulators, the registry's `freshEnv`
   sources — RecompLauncher —, RetroArch, Heroic, Steam, custom ROM-source launchers). A native one is ready when the host layer is there; a flatpak one when the
   `org.freedesktop.Platform.VulkanLayer.MangoHud//<branch>` extension is installed (the branch from the runtime's metadata, the shared
-  `lib/flatpak.js` `createVulkanLayerExtension`, see [frame-gen.md](frame-gen.md#flatpak)). Both need a **Vulkan renderer**
+  `lib/flatpak/flatpak-vulkan-layer.js` `createVulkanLayerExtension`, see [frame-gen.md](frame-gen.md#flatpak)). Both need a **Vulkan renderer**
   (`rendererState`, lib/frame-gen/emulator-vulkan.js); melonDS has none: unsupported.
 - **Fixes:** "Vulkan" calls the frame-generation wizard's `set-emulator-vulkan` (same backup, same "close it first" rule);
   "install" runs `install-mangohud-layer`, only for an app the fresh status reports as missing it (the renderer sends only an
@@ -141,6 +142,7 @@ with a TTL (`GAMES_CACHE_TTL_MS`); `{ refresh: true }` and the install invalidat
 - **No FPS limit on purpose.** An emulator's speed is tied to its frame rate: limiting a 60 fps game to 30 makes it run at half
   speed — the slowdown the frame-generation warning is about, not a cure for it. The one exception: a Zink game with frame
   generation gets `fps_limit` at the OUTPUT rate (base cap × multiplier) — its only working limiter; with MangoHud off for that game
-  the layer is turned on hidden (`no_display`) just for it ([frame-gen.md](frame-gen.md#known-limits)).
+  the layer is turned on hidden (`no_display`) just for it — or with `read_cfg` when the Steam launch option runs MangoHud itself
+  ([frame-gen.md](frame-gen.md#known-limits)).
 - **No in-game toggle yet.** MangoHud's own toggle is a keyboard key (`Shift_R+F12`). A controller combo through `mangohudctl` and
   MangoHud's control socket (also inside a flatpak sandbox) is the planned 2nd step, see [open-items.md](open-items.md).

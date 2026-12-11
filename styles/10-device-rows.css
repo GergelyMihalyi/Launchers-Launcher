@@ -1,6 +1,6 @@
 /* styles/10-device-rows.css — the device rows of the Settings subviews: Bluetooth headphones / controllers
-   (renderer/settings/settings-bt.js), the pairing question block (settings-bt-pair.js) and the Wi-Fi networks (settings-wifi.js).
-   Split from 04-panels.css (2026-12-05); `.bt-name` / `.bt-disamb` are also the name / dim-suffix spans of other settings rows. */
+   (renderer/settings/devices/settings-bt.js), the pairing question block (settings-bt-pair.js) and the Wi-Fi networks (settings-wifi.js).
+   `.bt-name` / `.bt-disamb` are also the name / dim-suffix spans of other settings rows. */
 
 /* BT device rows (headphones / controller subview) */
 .bt-icon {
@@ -25,7 +25,7 @@
     vertical-align: middle;
 }
 
-/* Wi-Fi subview (renderer/settings/settings-wifi.js): a 4-step signal-strength bar before the SSID. */
+/* Wi-Fi subview (renderer/settings/devices/settings-wifi.js): a 4-step signal-strength bar before the SSID. */
 .wifi-bars {
     display: inline-block;
     margin-right: 0.7em;
@@ -42,7 +42,7 @@
     opacity: 0.25;
 }
 
-/* The last failed connect's reason on the network's row (renderer/settings/settings-wifi.js rowError) — the toast alone was easy to miss. */
+/* The last failed connect's reason on the network's row (renderer/settings/devices/settings-wifi.js rowError) — the toast alone was easy to miss. */
 .wifi-error-tag {
     color: var(--accent2);
     font-size: 0.7rem;

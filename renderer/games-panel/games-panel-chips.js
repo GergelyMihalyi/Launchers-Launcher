@@ -2,19 +2,21 @@
 // search's per-chip match count), their labels and HTML. 'all' (ALL) always, ★ FAVORITE when a game is pinned, every non-empty game
 // collection (games-panel-collections.js — the user's own lists, right after the favorites), then every source actually present
 // (Steam/GOG/Epic/Amazon/…, 'retro', the emulators). The pinned-list chips (★ FAVORITE, a collection) show their stored games in the
-// favorites' row shape (`pinnedSourceRows`); the others narrow the loaded rows (`includeSource`). Background:
+// favorites' row shape (`pinnedSourceRows`); the others narrow the loaded rows (`sourceIncluded`). Background:
 // docs/dev/games-panel.md#the-panel-ui
 
+import { CUSTOM_GAMES_SOURCE_ID } from '../../shared/launcher-registry.js';
 import { tr } from '../i18n/i18n.js';
 import { rawHtml, safeHtml } from '../util.js';
 import { collectionChipIds, gameCollectionById, gameCollections, isGameCollectionId } from './games-panel-collections.js';
 import { facetRows, gamesFacetData, gamesFacetFilter, isFacetFilterActive, retroSystemFacetPasses } from './games-panel-facets.js';
+import { backgroundSourceLoading } from './games-panel-data.js';
 import { favoriteRows } from './games-panel-favorites.js';
 import { gamesHiddenGames, gamesHiddenSources, gamesShowHidden, isGameFiltered } from './games-panel-filter.js';
 import { effectiveViewMode } from './games-panel-nav.js';
 import { gamesPanelQuery, isSearchActive, searchRows } from './games-panel-search.js';
-import { EMULATOR_SOURCES, GAME_SOURCES, SOURCE_FILTER_LABELS } from './games-panel-sources.js';
-import { buildUnifiedRows, effectiveSortMode, sortGameRows, sortKeyOfRow } from './games-panel-unified.js';
+import { EMULATOR_SOURCES, GAME_SOURCES, SOURCE_FILTER_LABELS, favoriteKeyOfRow } from './games-panel-sources.js';
+import { buildUnifiedRows, effectiveSortMode, sortGameRows } from './games-panel-unified.js';
 import { gamesPanelFavorites, gamesPanelRetroUnified, gamesPanelRows, gamesPanelSource, gamesSortModeMap, gamesSortStats, gamesViewModeMap } from './games-panel.js';
 
 export function availableSources() {
@@ -26,7 +28,7 @@ export function availableSources() {
     }
     if (gamesPanelRows.some((r) => r.type === 'retro-system')) out.push('retro');
     for (const s of EMULATOR_SOURCES) {
-        if (gamesPanelRows.some((r) => r.type === s.type)) out.push(s.id);
+        if (gamesPanelRows.some((r) => r.type === s.type) || (s.id === gamesPanelSource && backgroundSourceLoading(s.id))) out.push(s.id);
     }
     return out;
 }
@@ -54,11 +56,6 @@ function pinnedSourceRows(source) {
 export function sourceIncluded(source, hiddenIds, id) {
     if (source === 'all') return !hiddenIds.has(id);
     return source === id;
-}
-
-// Wrapper reading the module state (`gamesPanelSource`/`gamesHiddenSources`) for `filteredGamesRows()`.
-export function includeSource(id) {
-    return sourceIncluded(gamesPanelSource, gamesHiddenSources, id);
 }
 
 export function filterChipLabel(s) {
@@ -113,7 +110,7 @@ export function filteredGamesRows(source = gamesPanelSource, facets = gamesFacet
     const tag = (rows, id) => { const grid = gridOf(id); return rows.map((r) => ({ ...r, grid })); };
     const sortMode = effectiveSortMode(gamesSortModeMap, source);
     const sorted = (rows) => sortGameRows(rows, sortMode, gamesSortStats)
-        .filter((r) => !isGameFiltered(sortKeyOfRow(r)));
+        .filter((r) => !isGameFiltered(favoriteKeyOfRow(r)));
     const gameRows = tag(find(sorted(gamesPanelRows.filter((r) => r.type === 'game' && included(r.source)))), source);
     let retroRows = included('retro') ? gamesPanelRows.filter((r) => r.type === 'retro-system') : [];
     let unifiedRows = [];
@@ -122,7 +119,7 @@ export function filteredGamesRows(source = gamesPanelSource, facets = gamesFacet
             // RETRO chip + search / filter: instead of the system summary, a FLAT list of ROM matches across systems. The copies point to the
             // persistent row via `_src` (the lazy cover patch writes back there).
             const grid = gridOf('retro');
-            unifiedRows = find(gamesPanelRetroUnified).map((r) => ({ ...r, grid, _src: r }));
+            unifiedRows = find(gamesPanelRetroUnified).filter((r) => !isGameFiltered(r.favKey)).map((r) => ({ ...r, grid, _src: r }));
             retroRows = [];
         } else {
             // no ROM set yet: by system name (and its platform / ROMs' data)

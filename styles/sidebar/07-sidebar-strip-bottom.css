@@ -1,0 +1,92 @@
+/* styles/sidebar/07-sidebar-strip-bottom.css — the "game strip at the bottom" layout of the game strip views (Settings → Appearance,
+   `gameStripBottom`; renderer/sidebar/sidebar-games.js draws only the strip then, `body[data-sb-layout="strip-bottom"]`): the strip sits
+   above the hint row, the selected game's name right above its tile, nothing but the game's art above that — the backdrop lighter than
+   under the classic details, darkened only behind the header and the strip. The tiles themselves are the classic ones (02-sidebar-games.css). */
+
+body[data-sb-layout="strip-bottom"] .sb-view {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    overflow: visible;
+}
+
+/* The strip = the clip of its track (renderer/sidebar/sidebar-strip-scroll.js moves the track: the selection stays in the middle while
+   the tiles slide). The height follows the selected tile's name above it (1–2 lines) — the strip is bottom-anchored, so the tiles stay
+   put and only the name grows up. Room around the track for the selection's glow (the margins keep the tiles where they were; the view
+   does not clip here — it holds nothing else). */
+body[data-sb-layout="strip-bottom"] .sb-strip {
+    flex: none;
+    display: block;
+    height: auto;
+    padding: 1.5rem;
+    margin: 0 -1.5rem -1rem;
+}
+
+/* The covers a bit closer than on the classic strip (1.5rem — user request 2026-12-10); still clear of the 5 px focus ring. */
+.sb-strip-track {
+    display: flex;
+    align-items: flex-end;
+    gap: 1rem;
+    width: max-content;
+}
+
+/* The selection: a soft glow of the accent around the tile instead of the ring (user request 2026-12-10). "All games" keeps its dashed
+   edge, a shade lighter, so the glow has a body. */
+body[data-sb-layout="strip-bottom"] .sb-tile.focused {
+    box-shadow: 0 0 1.25rem 0.125rem color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+body[data-sb-layout="strip-bottom"] .sb-tile-all.focused {
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--ink) 40%, transparent);
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+/* The selected tile + its name above it (renderer/sidebar/sidebar-strip-html.js sbCaptionedTileHtml): as wide as the tile — the
+   `width: 0; min-width: 100%` keeps a long name from widening the slot —, at most 2 lines. On the backdrop, not on the art → `--text`. */
+.sb-tile-slot {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+}
+
+.sb-tile-caption {
+    width: 0;
+    min-width: 100%;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-size: 2.25rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--text);
+    text-shadow: 0 0.125rem 0.75rem color-mix(in srgb, var(--shadow) 60%, transparent);
+}
+
+/* The name is above the tile now: not again on the art (a title art stays), and no bottom shade where nothing sits on it. */
+body[data-sb-layout="strip-bottom"] .sb-tile-game.selected .sb-tile-name {
+    display: none;
+}
+
+body[data-sb-layout="strip-bottom"] .sb-tile-game.selected:not(.has-logo)::after {
+    display: none;
+}
+
+/* The empty strip's note (how to pin / add a game) above the lone "All games" tile. */
+body[data-sb-layout="strip-bottom"] .sb-empty {
+    order: -1;
+    margin: 0 0 1rem;
+}
+
+body[data-sb-layout="strip-bottom"] .sb-backdrop.active {
+    opacity: 1;
+}
+
+body[data-sb-layout="strip-bottom"] .sb-backdrop.active::after {
+    background:
+        linear-gradient(0deg, color-mix(in srgb, var(--bg) 92%, transparent) 0%, color-mix(in srgb, var(--bg) 55%, transparent) 30%, color-mix(in srgb, var(--bg) 0%, transparent) 55%),
+        linear-gradient(180deg, color-mix(in srgb, var(--bg) 60%, transparent) 0%, color-mix(in srgb, var(--bg) 0%, transparent) 18%);
+}

@@ -5,7 +5,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const config = require('../../lib/config/config.js');
-const { parseDesktopProfile, normalizeDisplayConfig, activeLayoutArgs, restoreMonitors } = require('../../lib/output/displays.js');
+const {
+    parseDesktopProfile, normalizeDisplayConfig, activeLayoutPlan, restoreMonitors, captureDesktopSnapshot,
+} = require('../../lib/output/displays.js');
+const { kscreenArgs } = require('../../lib/output/displays-kde.js');
+// The restore plan as kscreen-doctor arguments (the KDE backend's shape).
+const activeLayoutArgs = (names, mons) => { const plan = activeLayoutPlan(names, mons); return plan ? kscreenArgs(plan) : null; };
 
 test('parseDesktopProfile — valid profile, disableOthers default true, pinned default false', () => {
     assert.deepEqual(parseDesktopProfile({ monitors: ['DP-3', 'DP-1'], sink: 'alsa_output.x' }), {
@@ -111,7 +116,7 @@ test('activeLayoutArgs — a name that is not connected is dropped; none present
     assert.equal(activeLayoutArgs([], mons), null);
 });
 
-const { startupPlan, activeLayoutPlan } = require('../../lib/output/displays.js');
+const { startupPlan } = require('../../lib/output/displays.js');
 
 test('startupPlan — the chosen one is primary, the others off; with keepOthers nothing turns off', () => {
     const mons = [{ name: 'DP-3' }, { name: 'HDMI-A-1' }, { name: 'DP-1' }];
@@ -167,4 +172,39 @@ test('restoreMonitors — the switch itself fails once (output dropped meanwhile
     const r = await restoreWith({ lists: [[mon('DP-2'), mon('HDMI-A-1')]], applyFails: 1 });
     assert.equal(r.applied.length, 1);
     assert.equal(r.calls, 2);
+});
+
+// captureDesktopSnapshot with the startup monitor as the only active one: "desktop mode" (the desktop profile is that one monitor)
+// refreshes the sink, a restart in TV mode (the profile names other monitors) keeps everything.
+const M_ONLY = [{ name: 'M', active: true, priority: 1 }];
+const snapshotWith = async (display, current) => {
+    config.set('display', display);
+    const logs = [];
+    await captureDesktopSnapshot((m) => logs.push(m), { monitors: M_ONLY, defaultSink: async () => current });
+    return { desktop: config.get('display').desktop, logs };
+};
+
+test('captureDesktopSnapshot — desktop mode (the startup monitor is the desktop): the current default sink is recorded', async () => {
+    const { desktop } = await snapshotWith({ monitor: 'M', sink: 'X', desktop: { monitors: ['M'], sink: 'OLD' } }, 'S');
+    assert.deepEqual(desktop.monitors, ['M']);
+    assert.equal(desktop.sink, 'S');
+});
+
+test('captureDesktopSnapshot — desktop mode, the default is the startup sink (restart): the saved sink stays', async () => {
+    const { desktop } = await snapshotWith({ monitor: 'M', sink: 'X', desktop: { monitors: ['M'], sink: 'OLD' } }, 'X');
+    assert.equal(desktop.sink, 'OLD');
+});
+
+test('captureDesktopSnapshot — restarted in TV mode (the profile names another monitor): skipped, logged', async () => {
+    const { desktop, logs } = await snapshotWith({ monitor: 'M', sink: 'X', desktop: { monitors: ['D'], sink: 'OLD' } }, 'S');
+    assert.deepEqual(desktop.monitors, ['D']);
+    assert.equal(desktop.sink, 'OLD');
+    assert.ok(logs.some((m) => /restarted in TV mode/.test(m)), logs.join(' | '));
+});
+
+test('captureDesktopSnapshot — a desktop with other monitors: the full profile is recorded, a pactl failure keeps the sink', async () => {
+    config.set('display', { monitor: 'TV', desktop: { monitors: ['D'], sink: 'OLD' } });
+    const monitors = [{ name: 'D2', active: true, priority: 2 }, { name: 'D', active: true, priority: 1 }];
+    await captureDesktopSnapshot(() => {}, { monitors, defaultSink: async () => null });
+    assert.deepEqual(config.get('display').desktop, { monitors: ['D', 'D2'], sink: 'OLD', disableOthers: true, pinned: false });
 });

@@ -525,9 +525,47 @@ function buildFakeNds({
     return buf;
 }
 
+// Minimal, uncompressed 32-bit TGA (the fixed shape of the Wii U iconTex.tga): 18-byte header +
+// raw BGRA pixel data. With `bottomUp: true` (the actual storage direction of Wii U icons)
+// the rows are written to the buffer in reverse order (the decoder flips them back).
+function buildFakeTga(width, height, pixelsRgba, { bottomUp = true } = {}) {
+    const header = Buffer.alloc(18);
+    header[2] = 2; // image type: uncompressed truecolor
+    header.writeUInt16LE(width, 12);
+    header.writeUInt16LE(height, 14);
+    header[16] = 32; // bpp
+    header[17] = bottomUp ? 0x08 : 0x28; // alpha bits=8, bit5 (0x20) = origin top/bottom
+
+    const body = Buffer.alloc(width * height * 4);
+    for (let y = 0; y < height; y++) {
+        const srcRow = bottomUp ? (height - 1 - y) : y;
+        for (let x = 0; x < width; x++) {
+            const s = (srcRow * width + x) * 4;
+            const d = (y * width + x) * 4;
+            // TGA truecolor: B, G, R, A storage order.
+            body[d] = pixelsRgba[s + 2];
+            body[d + 1] = pixelsRgba[s + 1];
+            body[d + 2] = pixelsRgba[s];
+            body[d + 3] = pixelsRgba[s + 3];
+        }
+    }
+    return Buffer.concat([header, body]);
+}
+
+// A PSP UMD image: `PSP_GAME/PARAM.SFO` + optional `PSP_GAME/ICON0.PNG` (the PSP counterpart of the PS3 `PS3_GAME/` pattern);
+// `noPspGame` -> an empty `PSP_GAME` folder.
+function buildPspIso({ paramSfo, icon0, noMagic = false, noPspGame = false } = {}) {
+    const game = {};
+    if (!noPspGame) {
+        game['PARAM.SFO'] = paramSfo;
+        if (icon0) game['ICON0.PNG'] = icon0;
+    }
+    return buildFakeIso({ PSP_GAME: game }, { noMagic });
+}
+
 module.exports = {
-    ISO_SECTOR, RAW_SECTOR, RAW_DATA_OFFSET,
+    ISO_SECTOR, RAW_SECTOR, RAW_DATA_OFFSET, buildPspIso,
     isoDirRecord, buildFakeIso, serialToBootLine, buildFakeParamSfo, buildFakePbp, inflatePngPixels, buildFakeZip, msgpackValue,
     buildFakeRdb, buildDiscHeader, buildFakeWbfs, buildFakeWia, lz4CompressBlock, buildFakeCso, buildFakeGcz, buildFakeDolphinCiso,
-    buildFakePfs0, buildFakePs2Bios, packBgr555, buildFakeNds,
+    buildFakePfs0, buildFakePs2Bios, packBgr555, buildFakeNds, buildFakeTga,
 };

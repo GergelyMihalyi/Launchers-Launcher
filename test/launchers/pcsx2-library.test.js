@@ -15,9 +15,11 @@ const { tmpDir, withTempHome, writeFile } = require('../helpers/fs.js');
 const { buildFakeIso, serialToBootLine, buildFakeCso } = require('../helpers/fixtures.js');
 const {
     readGameDirs, extractSerialFromImage, pcsx2GameId, findInstalledGames,
-    pcsx2CoverPath, resolvePcsx2Cover, ps2CoverUrl, ensurePcsx2Covers,
+    resolvePcsx2Cover, ps2CoverUrl, ensurePcsx2Covers,
     pcsx2GameArgs,
 } = require('../../lib/launchers/pcsx2-library.js');
+const { coverPath } = require('../../lib/launchers/shared/cover-cache.js');
+const pcsx2CoverPath = (id) => coverPath('pcsx2', id, 'jpg'); // the library's own cover store
 const { scanRecentFor } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
 
 // A PS2 disc image: a SYSTEM.CNF (with the BOOT2 line) in the root only; `geometry` = buildFakeIso's sector options.

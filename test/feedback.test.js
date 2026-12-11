@@ -2,8 +2,9 @@
 
 // `normalizeFeedback()` of renderer/feedback.js — fills the raw (IPC / config) feedback object
 // into a complete, typed state. `sound`/`rumble`/`motion` default ON, `contrast`
-// default OFF. All three load sites in renderer/ipc.js call it.
-// `createIdleTimer()` — the re-armable one-shot that suspends the sound's AudioContext after a silence.
+// default OFF. All three load sites in renderer/ipc/pref-pushes.js call it.
+// `createIdleTimer()` — the re-armable one-shot that suspends the sound's AudioContext after a silence. `rumble()` — one pad;
+// `feedback()` rumbles only the pad in use (`setRumblePad`).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -80,4 +81,42 @@ test('createIdleTimer — re-arms after it has fired (the next silence suspends 
     touch(); timers.runAll();
     touch(); timers.runAll();
     assert.equal(fired, 2);
+});
+
+function fakePads(t) {
+    const played = [];
+    const pad = (index, connected = true) => ({
+        index, connected,
+        vibrationActuator: { playEffect: (type, spec) => { played.push({ index, type, duration: spec.duration }); return Promise.resolve(); } },
+    });
+    const saved = globalThis.navigator.getGamepads;
+    globalThis.navigator.getGamepads = () => [pad(0), null, pad(2), pad(3, false)];
+    t.after(() => { globalThis.navigator.getGamepads = saved; });
+    return played;
+}
+
+test('rumble — only the connected pad of `padIndex`', (t) => {
+    const { rumble } = requireRenderer('feedback.js');
+    const played = fakePads(t);
+    rumble('identify', 2);
+    assert.deepEqual(played, [{ index: 2, type: 'dual-rumble', duration: 350 }]);
+    played.length = 0;
+    rumble('nav', 3);
+    rumble('nav', 1);
+    rumble(/** @type {any} */ ('nope'), 0);
+    assert.deepEqual(played, [], 'a disconnected / missing pad, an unknown effect: nothing');
+});
+
+test('feedback — rumbles the pad in use (setRumblePad) alone, none while there is none', async (t) => {
+    const { feedback, setRumblePad } = requireRenderer('feedback.js');
+    const played = fakePads(t);
+    t.after(() => setRumblePad(null));
+    setRumblePad(2);
+    feedback('nav');
+    assert.deepEqual(played.map((p) => p.index), [2], 'not every connected pad');
+    played.length = 0;
+    await new Promise((resolve) => { setTimeout(resolve, 60); }); // past the 55 ms feedback throttle
+    setRumblePad(null);
+    feedback('nav');
+    assert.deepEqual(played, []);
 });

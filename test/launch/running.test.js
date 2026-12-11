@@ -10,8 +10,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { tmpDir } = require('../helpers/fs.js');
+const { spawnNamed } = require('../helpers/proc.js');
 const {
-    parseProcessList, createProbe, isLauncherRunning, detectRunningLaunchers, runningProcessNames,
+    parseProcessList, procProcessList, createProbe, isLauncherRunning, detectRunningLaunchers, runningProcessNames,
 } = require('../../lib/launch/running.js');
 
 function tmpHomeWithSteamPid(pid) {
@@ -21,11 +22,12 @@ function tmpHomeWithSteamPid(pid) {
     return home;
 }
 
-test('isLauncherRunning — Steam: with a live steam.pid { running, pid }', async () => {
-    const home = tmpHomeWithSteamPid(process.pid);
+test('isLauncherRunning — Steam: with a live steam.pid { running, pid }', async (t) => {
+    const steam = await spawnNamed('steam', t);
+    const home = tmpHomeWithSteamPid(steam.pid);
     assert.deepEqual(
         await isLauncherRunning({ id: 'steam', name: 'Steam', cmd: 'steam', args: [] }, home),
-        { running: true, pid: process.pid },
+        { running: true, pid: steam.pid },
     );
 });
 
@@ -53,14 +55,15 @@ test('isLauncherRunning — does not throw for a null launcher', async () => {
     assert.deepEqual(await isLauncherRunning(null), { running: false, pid: null });
 });
 
-test('detectRunningLaunchers — returns only the running ones, id → { pid }', async () => {
-    const home = tmpHomeWithSteamPid(process.pid);
+test('detectRunningLaunchers — returns only the running ones, id → { pid }', async (t) => {
+    const steam = await spawnNamed('steam', t);
+    const home = tmpHomeWithSteamPid(steam.pid);
     const found = await detectRunningLaunchers([
         { id: 'steam', cmd: 'steam', args: [] },
         { id: 'ghost', cmd: 'gl-no-such-binary-xyz', args: [] },
     ], home);
     assert.deepEqual([...found.keys()], ['steam']);
-    assert.equal(found.get('steam').pid, process.pid);
+    assert.equal(found.get('steam').pid, steam.pid);
 });
 
 test('parseProcessList — exact name match (cut to 15 characters), the first PID', () => {
@@ -78,6 +81,32 @@ test('parseProcessList — exact name match (cut to 15 characters), the first PI
     assert.equal(parseProcessList(ps, 'Web Content'), 7000); // name with a space
     assert.equal(parseProcessList('', 'x'), null);
     assert.equal(parseProcessList(ps, ''), null);
+});
+
+test('procProcessList — `<pid> <comm>` lines like `ps -o pid=,comm=` (no zombie, no non-pid entry); /proc unreadable → null', () => {
+    const root = tmpDir('gl-proc-');
+    const proc = (pid, stat) => {
+        fs.mkdirSync(path.join(root, pid));
+        fs.writeFileSync(path.join(root, pid, 'stat'), stat);
+    };
+    proc('4242', '4242 (retroarch) S 1 4242\n');
+    proc('7000', '7000 (Web Content) R 1 7000\n');
+    proc('9000', '9000 (steam) Z 1 9000\n'); // a zombie never counts as running
+    fs.mkdirSync(path.join(root, 'self'));
+    fs.mkdirSync(path.join(root, '8000')); // exited between readdir and read: skipped
+    const out = procProcessList(undefined, root);
+    assert.deepEqual(out.split('\n').sort(), ['4242 retroarch', '7000 Web Content']);
+    assert.equal(parseProcessList(out, 'retroarch'), 4242);
+    assert.equal(parseProcessList(out, 'steam'), null);
+    // The owner filter: the temp dirs are ours, another uid sees nothing.
+    assert.equal(procProcessList(process.getuid(), root).split('\n').length, 2);
+    assert.equal(procProcessList(2147483000, root), '');
+    assert.equal(procProcessList(undefined, path.join(root, 'no-such-dir')), null);
+});
+
+test('procProcessList — on the real /proc it sees this test process under its own comm', () => {
+    const self = fs.readFileSync('/proc/self/comm', 'utf8').trim();
+    assert.equal(parseProcessList(procProcessList(process.getuid()), self) !== null, true);
 });
 
 test('createProbe — the Promise of the external command is memoized within a round', () => {

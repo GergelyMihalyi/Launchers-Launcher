@@ -6,18 +6,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { requireRenderer } = require('../helpers/renderer-env.js');
 const {
-    SEARCH_MIN_CHARS, normalizeSearchText, searchTokens, searchCharCount, isSearchActive,
+    SEARCH_MIN_CHARS, searchTokens, searchCharCount, isSearchActive,
     searchRows, pushRecentQuery,
 } = requireRenderer('games-panel/games-panel-search.js');
 
 // --- Live search ---
-
-test('normalizeSearchText — lowercase, accent stripping, punctuation -> space, collapsed spaces', () => {
-    assert.equal(normalizeSearchText('Zelda: Link\'s Awakening (USA)'), 'zelda link s awakening usa');
-    assert.equal(normalizeSearchText('  Pokémon   ÖKÖR-űr  '), 'pokemon okor ur');
-    assert.equal(normalizeSearchText(null), '');
-    assert.equal(normalizeSearchText('!!!'), '');
-});
 
 test('searchTokens / searchCharCount / isSearchActive — the threshold applies to normalized characters without spaces', () => {
     assert.deepEqual(searchTokens('Mario  Kart'), ['mario', 'kart']);

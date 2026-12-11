@@ -8,17 +8,19 @@
 //   - `__e2e.overrides[name]` set by a scenario (which deletes it after) → a Promise with its result — a device list that changes,
 //   - known invoke (`fixtures.INVOKE`) → a Promise with the fixture (function fixture: called with the arguments),
 //   - anything else (send-like action) → recorded in `__e2e.calls`, `Promise.resolve()`.
-// Renderer errors (window error / unhandledrejection / logClientError) go to `__e2e.errors`.
+// Renderer errors (window error / unhandledrejection / logClientError) go to `__e2e.errors`; the input loop's `rendererHeartbeat` payloads
+// to `__e2e.heartbeats` (not `calls` — one every 5 s would only be noise there).
 // `navigator.getGamepads` returns no pad: the machine's real controllers stay out of the tests (see below).
 
 const { INVOKE } = require('./fixtures.js');
 
 const listeners = {};
-const e2e = { errors: [], calls: [], listeners, overrides: {} };
+const e2e = { errors: [], calls: [], heartbeats: [], listeners, overrides: {} };
 e2e.emit = (name, data) => (listeners[name] || []).forEach((cb) => cb(data));
 
 const INITIAL = {
     initialSafeMode: null,
+    initialConfigRecovery: null,
 };
 
 window.launcher = new Proxy({}, {
@@ -27,6 +29,9 @@ window.launcher = new Proxy({}, {
         if (prop in INITIAL) return INITIAL[prop];
         if (prop === 'logClientError') {
             return (payload) => { e2e.errors.push(`[logClientError] ${payload && payload.context}: ${payload && payload.message}`); };
+        }
+        if (prop === 'rendererHeartbeat') {
+            return (state) => { e2e.heartbeats.push(state); };
         }
         if (/^on[A-Z]/.test(prop)) {
             return (cb) => { (listeners[prop] ||= []).push(cb); };

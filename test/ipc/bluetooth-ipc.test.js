@@ -103,8 +103,10 @@ test('bluetooth — pairing: agent questions go out as bt-pair-request, bt-pair-
     const running = ipcMain.send('bt-pair', { kind: 'controller', mac: 'aa:bb:cc:dd:ee:ff' });
     assert.deepEqual(sent[0], ['bt-pair-request', { kind: 'controller', mac: 'aa:bb:cc:dd:ee:ff', type: 'pin', code: null }]);
 
-    await ipcMain.send('bt-pair', { kind: 'controller', mac: '11:22:33:44:55:66' }); // a second pairing meanwhile: dropped
+    await ipcMain.send('bt-pair', { kind: 'headset', mac: '11:22:33:44:55:66' }); // a second pairing meanwhile: refused…
     assert.ok(log.lines.some((l) => /already running/.test(l)));
+    // …with a failure push, so the asking view's busy row is released
+    assert.deepEqual(sent.at(-1), ['bt-device-changed', { kind: 'headset', success: false, action: 'pair', mac: '11:22:33:44:55:66', busy: true }]);
 
     ipcMain.send('bt-pair-respond', { mac: 'AA:BB:CC:DD:EE:FF', accept: true, value: '0000' });
     ipcMain.send('bt-pair-respond', { mac: '11:22:33:44:55:66', accept: true, value: '1' }); // not the pairing device
@@ -116,4 +118,33 @@ test('bluetooth — pairing: agent questions go out as bt-pair-request, bt-pair-
     assert.equal(sent.at(-1)[0], 'bt-device-changed');
     ipcMain.send('bt-pair-respond', { mac: 'AA:BB:CC:DD:EE:FF', accept: true, value: '0000' }); // after the end: dropped
     assert.equal(answers.length, 2);
+});
+
+test('bluetooth — bt-forget runs `remove` and pushes the result (the toast name from the renderer\'s list); an invalid MAC is dropped', async () => {
+    const ipcMain = fakeIpcMain();
+    const sent = [];
+    const calls = [];
+    const log = fakeLog();
+    registerBluetoothIpc({
+        ipcMain, log, sendToRenderer: (ch, p) => sent.push([ch, p]),
+        safeList: async (label, fn) => ({ ok: true, items: await fn() }),
+        evdevPads: { resolveComboPad: () => ({ ok: true, matched: false, mac: null }) },
+        config: { get: (k, d) => d, set: () => {} },
+        bluetooth: /** @type {any} */ ({
+            listBluetoothDevices: async () => [],
+            performBtAction: async (kind, action, mac) => {
+                calls.push([kind, action, mac]);
+                return { kind, success: true, action, mac, name: mac, devices: [] };
+            },
+            performBtPair: async () => ({}),
+            discoverDevices: async () => [],
+            disconnectGamepads: async () => [],
+        }),
+    });
+    await ipcMain.send('bt-forget', { kind: 'headset', mac: 'AA:BB:CC:DD:EE:FF' });
+    await ipcMain.send('bt-forget', { kind: 'headset', mac: '--help' });
+    await ipcMain.send('bt-forget');
+    assert.deepEqual(calls, [['headset', 'remove', 'AA:BB:CC:DD:EE:FF']]);
+    assert.deepEqual(sent, [['bt-device-changed', { kind: 'headset', success: true, action: 'remove', mac: 'AA:BB:CC:DD:EE:FF', name: 'AA:BB:CC:DD:EE:FF', devices: [] }]]);
+    assert.ok(log.lines.some((l) => /BT device forgotten \(AA:BB:CC:DD:EE:FF\)/.test(l)));
 });

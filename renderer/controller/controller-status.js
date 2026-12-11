@@ -3,10 +3,12 @@
 // device); (2) USB/wired — the Gamepad API surplus (padCount − BT-connected), type from `pad.id`, no battery. `controllerChips()` is pure.
 // Background: docs/dev/devices.md#controller-identification-and-battery
 
+import { classifyController } from '../../shared/controller-id.js';
 import { tr } from '../i18n/i18n.js';
 import { openSettingsView } from '../settings/settings.js';
+import { gameHoldsScreen } from '../state.js';
 import { showStatus } from '../toast.js';
-import { $ } from '../util.js';
+import { $, ignoreError, safeHtml, rawHtml } from '../util.js';
 import { CONTROLLER_ICONS } from './controller-icons.js';
 
 const CTRL_STATUS_POLL_MS = 30000; // the battery changes slowly
@@ -21,7 +23,7 @@ let noPadTimer = null;
 let noPadReady = false; // the delay elapsed and there has been no pad since
 let noPadDismissed = false; // closed by the user (for this run)
 
-/** Is the hint visible: no pad, the delay elapsed, not closed, the window is visible. */
+/** Is the hint visible: no pad, the delay elapsed, not closed, the launcher is in use (not hidden, no game in front). */
 export function noPadHintVisible(chipCount, ready, dismissed, hidden) {
     return chipCount === 0 && !!ready && !dismissed && !hidden;
 }
@@ -40,7 +42,7 @@ function updateNoPadHint(chipCount) {
             renderControllerStatus();
         }, NO_PAD_HINT_DELAY_MS);
     }
-    const show = noPadHintVisible(chipCount, noPadReady, noPadDismissed, document.hidden);
+    const show = noPadHintVisible(chipCount, noPadReady, noPadDismissed, document.hidden || gameHoldsScreen());
     if (show) {
         $('noPadHintText').textContent = tr('noPad.text');
         $('noPadHintLink').textContent = tr('noPad.link');
@@ -144,18 +146,18 @@ export function renderControllerStatus() {
     el.innerHTML = chips.map((c, i) => {
         const icon = CONTROLLER_ICONS[c.type] || CONTROLLER_ICONS.generic;
         const bat = (c.battery != null)
-            ? `<span class="ctrl-bat ${c.battery <= 20 ? 'low' : ''}">${c.battery}%</span>`
+            ? safeHtml`<span class="ctrl-bat ${c.battery <= 20 ? 'low' : ''}">${c.battery}%</span>`
             : '';
         const flashCls = i === ctrlFlashChipIndex ? ' flash' : '';
-        return `<span class="ctrl-chip${flashCls}">${icon}${bat}</span>`;
+        return safeHtml`<span class="ctrl-chip${flashCls}">${rawHtml(icon)}${rawHtml(bat)}</span>`;
     }).join('');
     el.hidden = false;
 }
 
-// BT poll (only with a visible window - the launcher is hidden while playing, do not poll bluetoothctl needlessly). Best effort: on error
-// the old list stays.
+// BT poll (not while a game is in front - the launcher is hidden or behind it then, do not poll bluetoothctl needlessly). Best effort: on
+// error the old list stays.
 export async function pollControllerStatus() {
-    if (document.hidden) return;
+    if (document.hidden || gameHoldsScreen()) return;
     try {
         const res = await window.launcher.listBtDevices('controller');
         if (res && res.ok) {
@@ -168,6 +170,16 @@ export async function pollControllerStatus() {
         }
     } catch (_) { /* best effort */ }
     renderControllerStatus();
+}
+
+// After a change (a pad appearing / going, a BT connect / disconnect) BlueZ, the kernel and Chromium settle a moment apart: a poll in
+// between can see a half-gone pad — BlueZ still "connected" with its battery already gone, or Chromium still listing a pad BlueZ dropped
+// (a battery-less "wired" chip). Follow-up polls close that window instead of the next 30 s one; a new change restarts them.
+const CTRL_SETTLE_POLLS_MS = [1500, 5000];
+let ctrlSettleTimers = [];
+export function scheduleControllerSettlePolls() {
+    for (const t of ctrlSettleTimers) clearTimeout(t);
+    ctrlSettleTimers = CTRL_SETTLE_POLLS_MS.map((ms) => setTimeout(() => { pollControllerStatus().catch(ignoreError); }, ms));
 }
 
 export function startControllerStatus() {

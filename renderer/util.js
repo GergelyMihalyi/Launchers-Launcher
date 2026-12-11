@@ -1,12 +1,9 @@
-// Shared renderer helpers for building the UI: HTML escape + the `safeHtml` template, `$`, the launcher-icon loader, the empty state,
-// formatting (clock, size, duration), image fallbacks, and the two controller-driven building blocks every overlay / confirm list uses
-// (`createOverlay`, `createArmedActionList`). The button primitives are renderer/controller/controller-edge.js, the toast
-// renderer/toast.js. No top-level DOM access.
+// The small helpers nearly every renderer view builds its markup with: HTML escaping (`esc`, the `safeHtml` template), `$`, the shared
+// loading / empty-state blocks, image URLs and their fallbacks — plus `ignoreError` for fire-and-forget Promises. Formatting is
+// renderer/format.js, the popup lifecycle renderer/controller/overlay-lifecycle.js, the arm-to-confirm list
+// renderer/controller/armed-action-list.js, the button primitives renderer/controller/controller-edge.js, the toast renderer/toast.js.
+// No top-level DOM access.
 
-import { stepIndex, syncEdge } from './controller/controller-edge.js';
-import { btnGlyph } from './controller/controller-labels.js';
-import { feedback } from './feedback.js';
-import { tr } from './i18n/i18n.js';
 import { launchers } from './state.js';
 
 // HTML escape for every interpolated text not coming from code (sink description, BT device name, launcher name from the hand-editable
@@ -22,9 +19,9 @@ export function esc(s) {
 // through as raw HTML. Ready (trusted, code-built) HTML is marked with `rawHtml(...)`; arrays go in item by item (raw strings escaped,
 // `rawHtml`s not); `null`/`undefined`/`false` → ''.
 //   $('x').innerHTML = safeHtml`<div class="row">${game.name}${rawHtml(tagHtml)}</div>`;
-// Use this in NEW renderer code instead of manual `esc()` chains (existing `esc()` code stays).
+// EVERY renderer HTML template is one of these (`esc()` only outside a template) — test/contracts/html-escape.test.js.
 // The result of a nested `safeHtml` is a string — put it into another template as `rawHtml(...)`.
-/** @param {string} value */
+/** @param {string|number|null|undefined} value */
 export function rawHtml(value) {
     return { __rawHtml: String(value == null ? '' : value) };
 }
@@ -79,15 +76,10 @@ export function launcherLoaderHtml(list, opts) {
     return `<div class="launcher-loader launcher-loader-${size}${o.immediate ? ' launcher-loader-now' : ''}" aria-hidden="true">${imgs}</div>`;
 }
 
-// The loader with the current launcher list's icons (`launchers`, state.js).
+// The loader with the current launcher list's icons (`launchers`, state.js) — what a Settings subview / the Games panel shows while it
+// `await`s, instead of a silent "LOADING..." (default size `md`).
 export function loadingBlock(size, opts) {
     return launcherLoaderHtml(launchers, Object.assign({ size: size || 'md' }, opts));
-}
-
-// Loading indicator while the Settings subviews / Games panel `await`, instead of a silent "LOADING...". The `n` parameter is a leftover
-// of the old row skeleton (so the callers' signature did not change) — the launcher icon loader is a single block, not `n` rows.
-export function skeletonList(n = 4) {
-    return loadingBlock('md');
 }
 
 // Uniform empty state: a faint, centered `title` + an optional `hint` second line. The COMPANION of `renderSubviewError()` (settings.js)
@@ -105,138 +97,9 @@ export function emptyState(title, hint) {
 export const FALLBACK_ICON = 'data:image/svg+xml,'
     + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#8b8b9b"><path d="M7 8h10a4.5 4.5 0 0 1 4.43 3.7l1.02 5.6A2.2 2.2 0 0 1 19.1 19l-2-3.4H6.9L4.9 19a2.2 2.2 0 0 1-3.37-1.7l1.02-5.6A4.5 4.5 0 0 1 7 8Zm.5 2.2v1.6H5.9v1.6h1.6v1.6h1.6v-1.6h1.6v-1.6H9.1v-1.6zm9 .3a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2m-2 2.6a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2"/></svg>');
 
-// --- Clock (header + future places) ---
-// Locale-independent, deterministic formatting (`toLocaleTimeString` would depend on ICU, and it must be stable in
-// test/util.test.js too). `formatClock` -> "14:32", `formatDate` -> "2026. 09. 07.".
-export function formatClock(d) {
-    const p = (n) => String(n).padStart(2, '0');
-    return `${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-export function formatDate(d) {
-    const p = (n) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}. ${p(d.getMonth() + 1)}. ${p(d.getDate())}.`;
-}
-
-// Bytes → "4,2 GB" (base 1024, one decimal below 10; used by the game details file size and the save backups). Missing / negative → ''.
-export function formatBytes(n) {
-    const v = Number(n);
-    if (!Number.isFinite(v) || v < 0) return '';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let x = v;
-    let i = 0;
-    while (x >= 1024 && i < units.length - 1) { x /= 1024; i++; }
-    const r = Math.round(x * 10) / 10;
-    const num = i === 0 || x >= 10 ? String(Math.round(x)) : String(r).replace('.', ',');
-    return `${num} ${units[i]}`;
-}
-
-// Playtime ms -> "2h 15m" / "45m" / "0m" (for the Statistics subview). The h/m letters are understood in both UI languages (games UI
-// convention). Negative / NaN -> "0m".
-export function formatDuration(ms) {
-    const totalMin = Math.max(0, Math.floor(Number(ms) / 60000)) || 0;
-    const h = Math.floor(totalMin / 60);
-    const m = totalMin % 60;
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
-}
-
-// Refreshes the #clock element (called by renderer/main.js at startup + every minute).
-export function tickClock() {
-    const el = $('clock');
-    if (!el) return;
-    const now = new Date();
-    const t = el.querySelector('.clock-time');
-    const dt = el.querySelector('.clock-date');
-    if (t) t.textContent = formatClock(now);
-    if (dt) dt.textContent = formatDate(now);
-}
-
-// Shared "N rows, OPTIONALLY with 2-step confirmation" mechanics (render + arming + reset timer) for quick-power.js and
-// settings-system.js; the two CALL SITES stay separate. It lives here (not in settings-toggle.js) because quick-power.js loads much
-// earlier (a factory call there would throw a ReferenceError). Details: docs/dev/renderer/overview.md#settings-view-factories
-//
-// cfg: { rows, isRowArmed?, onImmediate?, onConfirm, rerender, isStillOpen, armMs? }
-//   - rows: [{ id, labelKey, icon, armed? }] — `armed: false` = no confirmation (`onImmediate`); may also be `() => rows`; a `label`
-//     field overrides `labelKey`, `icon` may be omitted.
-//   - onImmediate(row): IMMEDIATE choice of a non-armed row. onConfirm(row): the 2nd ✕ (`feedback('launch')` already played).
-//   - rerender(): the caller's own render*, after every state change. isStillOpen(): the reset timer only calls `rerender()` then.
-/**
- * @param {Object} cfg
- * @param {Array<Object>|(() => Array<Object>)} cfg.rows
- * @param {(row: any) => boolean} [cfg.isRowArmed]
- * @param {(row: any) => void} [cfg.onImmediate]
- * @param {(row: any) => void} cfg.onConfirm
- * @param {() => void} cfg.rerender
- * @param {() => boolean} cfg.isStillOpen
- * @param {number} [cfg.armMs]
- */
-export function createArmedActionList({
-    rows, isRowArmed, onImmediate, onConfirm, rerender, isStillOpen, armMs = 3000,
-}) {
-    const rowArmed = isRowArmed || ((row) => row.armed !== false);
-    const getRows = typeof rows === 'function' ? rows : () => rows;
-    let focusIndex = 0;
-    let armedIndex = null;
-    let armTimer = null;
-
-    function clearArm() {
-        if (armTimer) { clearTimeout(armTimer); armTimer = null; }
-        armedIndex = null;
-    }
-
-    function rowsHtml() {
-        return getRows().map((row, i) => {
-            const armed = rowArmed(row) && i === armedIndex;
-            const text = row.label != null ? row.label : tr(row.labelKey);
-            const label = armed
-                ? tr('sv.powerConfirm', { confirm: btnGlyph('confirm') })
-                : (row.icon ? `${row.icon}  ${text}` : text);
-            const cls = ['settings-item'];
-            if (i === focusIndex) cls.push('focused');
-            if (armed) cls.push('armed');
-            const section = row.sectionKey ? `<div class="settings-subhead">${esc(tr(row.sectionKey))}</div>` : '';
-            return `${section}<div class="${cls.join(' ')}"><span class="bt-name">${esc(label)}</span></div>`;
-        }).join('');
-    }
-
-    function reset() { focusIndex = 0; clearArm(); }
-
-    function moveFocus(d, repeated) {
-        focusIndex = stepIndex(focusIndex, d, getRows().length, repeated);
-        clearArm();
-        feedback('nav', { repeated });
-        rerender();
-    }
-
-    function select() {
-        const row = getRows()[focusIndex];
-        if (!row) return;
-        if (!rowArmed(row)) { if (onImmediate) onImmediate(row); return; }
-        if (armedIndex === focusIndex) {
-            clearArm();
-            feedback('launch');
-            onConfirm(row);
-            return;
-        }
-        clearArm();
-        armedIndex = focusIndex;
-        feedback('nav');
-        rerender();
-        armTimer = setTimeout(() => {
-            armedIndex = null;
-            armTimer = null;
-            if (isStillOpen()) rerender();
-        }, armMs);
-    }
-
-    return {
-        rowsHtml, reset, moveFocus, select, clearArm,
-    };
-}
-
 // Cover image error fallback: on an `<img>` load error (or for an image that ALREADY failed, if wiring runs later than the innerHTML
-// swap) replaces it with a `.recent-game-noart` caption placeholder (the game details view). `nameOf(img)` gives the caption (default: `alt`), `checkAlreadyFailed` (default false) also handles `img.complete &&
-// naturalWidth === 0`.
+// swap) replaces it with a `.recent-game-noart` caption placeholder (the game details view). `nameOf(img)` gives the caption (default:
+// `alt`), `checkAlreadyFailed` (default false) also handles `img.complete && naturalWidth === 0`.
 export function wireCoverFallback(container, selector, nameOf, checkAlreadyFailed) {
     if (!container) return;
     const getName = nameOf || ((img) => img.getAttribute('alt') || '');
@@ -272,56 +135,3 @@ export function fileUrl(p) {
 // the intent ("the error is deliberately dropped") readable. The error is logged anyway if the called IPC handler logs it
 // (`lib/ipc/ipc-guard.js`).
 export function ignoreError() { /* deliberately empty */ }
-
-// --- Shared lifecycle of popups (overlays) ---
-// Three rules of every controller-driven popup (against "double exit" bugs): (1) on open, the OWN edge state (`ov.states`) is fresh (the
-// opening button may still be held); (2) `.visible` on the overlay element; (3) on close, `syncEdge` of the PARENT edge state to the
-// physical buttons. cfg: { elementId, enterStates (an object OR a function computing from the open() arguments), syncOnClose: () => ({
-// states, keys }) (`states: null` → skipped; only for close() called with `gp`), onOpen(...args) (AFTER the flag + `ov.states`, BEFORE
-// `.visible`), onClose(gp) (AFTER removing `.visible` + the sync) }.
-// Returns: { states, isOpen(), open(...args) → bool, close(gp) → bool, reset() } — `reset()` closes without callbacks.
-// Background: docs/dev/renderer/overview.md#overlays-createoverlay-and-overlay_stack
-/**
- * @param {Object} cfg
- * @param {string} cfg.elementId
- * @param {Object<string, boolean>|((...args: any[]) => Object<string, boolean>)} [cfg.enterStates]
- * @param {() => ({ states: Object|null, keys: string[] })} [cfg.syncOnClose]
- * @param {(...args: any[]) => any} [cfg.onOpen]
- * @param {(gp?: any) => void} [cfg.onClose]
- */
-export function createOverlay({ elementId, enterStates = {}, syncOnClose = null, onOpen = null, onClose = null }) {
-    let openFlag = false;
-    const setVisible = (on) => {
-        const el = typeof document !== 'undefined' ? document.getElementById(elementId) : null;
-        if (el) el.classList.toggle('visible', on);
-    };
-    const ov = {
-        /** @type {Object<string, boolean>} */
-        states: {},
-        isOpen: () => openFlag,
-        open(...args) {
-            if (openFlag) return false;
-            openFlag = true;
-            ov.states = { ...(typeof enterStates === 'function' ? enterStates(...args) : enterStates) };
-            if (onOpen) onOpen(...args);
-            setVisible(true);
-            return true;
-        },
-        close(gp) {
-            if (!openFlag) return false;
-            openFlag = false;
-            setVisible(false);
-            if (gp && syncOnClose) {
-                const target = syncOnClose();
-                if (target && target.states) syncEdge(target.states, gp, target.keys);
-            }
-            if (onClose) onClose(gp);
-            return true;
-        },
-        reset() {
-            openFlag = false;
-            setVisible(false);
-        },
-    };
-    return ov;
-}

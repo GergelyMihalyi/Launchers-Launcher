@@ -1,6 +1,6 @@
 /* styles/sidebar/04-sidebar-grids.css — the sidebar layout's launcher grids (Launchers / Multimedia / user-made sections —
    renderer/sidebar/sidebar-views.js), the popups of this page (the anchored launcher popup, the section form) and the bottom-right button
-   hint row. Continues the cascade of 03-sidebar-games.css. */
+   hint row. Continues the cascade of 03-sidebar-selected-game.css. */
 
 /* --- Launcher grids (Launchers / Multimedia / user-made sections) --- */
 /* The content scrolls when a grid is taller than the screen (many launchers); room for the hint row at the bottom. */
@@ -28,7 +28,6 @@
     justify-content: space-between;
     background: var(--sb-card);
     border: 1px solid var(--sb-line);
-    transition: box-shadow 0.15s ease, background 0.15s ease;
     min-width: 0;
 }
 
@@ -82,6 +81,16 @@
 .sb-card.running .sb-card-sub {
     color: var(--running);
     font-weight: 600;
+}
+
+/* A launcher whose program is gone (lib/launcher-list/launcher-install-state.js): a faded icon + "Not installed" in the warning colour. */
+.sb-card.missing .sb-card-icon {
+    opacity: 0.45;
+    filter: grayscale(1);
+}
+
+.sb-card.missing .sb-card-sub {
+    color: var(--warn);
 }
 
 /* The closing "＋" tile of every group (dashed, like the design's "+ New launcher"). */
@@ -270,13 +279,9 @@
     gap: 0.625rem;
 }
 
-.sb-hint-text {
-    color: var(--sb-text-2);
-    font-weight: 600;
-}
-
-/* Filled, colored button circles: the PlayStation colors by default, the Xbox ones for an Xbox pad (`data-pad`, renderSidebarHints). */
-.sb-hints .btn-icon {
+/* Filled, colored button circles of the hint rows (home, the docked Settings, the game page's docked details): the PlayStation colors by
+   default, the Xbox ones for an Xbox pad (`data-pad`, renderSidebarHints copies it onto the two panel hints). */
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint) .btn-icon {
     width: 2.125rem;
     height: 2.125rem;
     font-size: 1.0625rem;
@@ -285,14 +290,13 @@
     color: #fff;
 }
 
-.sb-hints .btn-x { background: #4f7fe0; }
-.sb-hints .btn-ps { background: #d0463e; }
-.sb-hints .btn-square { background: #c065b4; }
-.sb-hints .btn-triangle { background: #2fa684; }
-.sb-hints[data-pad="xbox"] .btn-x { background: #3ba55d; }
-.sb-hints[data-pad="xbox"] .btn-ps { background: #d0463e; }
-.sb-hints[data-pad="xbox"] .btn-square { background: #2f7fd6; }
-.sb-hints[data-pad="xbox"] .btn-triangle { background: #c9a227; color: #1a1400; }
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint) .btn-x { background: #4f7fe0; }
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint) .btn-ps { background: #d0463e; }
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint) .btn-square { background: #c065b4; }
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint) .btn-triangle { background: #2fa684; }
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint)[data-pad="xbox"] .btn-x { background: #3ba55d; }
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint)[data-pad="xbox"] .btn-square { background: #2f7fd6; }
+:is(.sb-hints, #settingsPanelHint, #gamesDetailsOverlay.docked #gamesDetailsHint)[data-pad="xbox"] .btn-triangle { background: #c9a227; color: #1a1400; }
 
 /* Under a full overlay / the screensaver the home hint row steps back. */
 body:has(.settings-overlay.visible) .sb-hints,

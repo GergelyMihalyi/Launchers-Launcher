@@ -3,7 +3,7 @@
 // Consistency of the Settings sub-view registry (at source level, like
 // ipc-channels.test.js). The `SETTINGS_MENU` array in `renderer/settings/settings-menu.js` is the only
 // source of menu entries; every sub-view registers itself at the bottom of its own
-// `renderer/settings/settings-<id>.js` with `SETTINGS_VIEWS['<id>'] = { open, handle }`. This test
+// `renderer/settings/<topic>/settings-<id>.js` with `SETTINGS_VIEWS['<id>'] = { open, handle }`. This test
 // fails if a menu id has no registration (or vice versa) — exactly the kind of mistake
 // that is easy to make when adding a new sub-view.
 
@@ -11,7 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
 
 const root = path.join(__dirname, '..', '..');
 
@@ -23,11 +23,8 @@ function stripComments(src) {
 
 const settingsSrc = stripComments(fs.readFileSync(path.join(root, 'renderer', 'settings', 'settings-menu.js'), 'utf8'));
 
-const rendererDir = path.join(root, 'renderer');
-
-const allRenderer = listJsFiles(rendererDir)
-    .map((rel) => path.join(rendererDir, rel))
-    .map((abs) => stripComments(fs.readFileSync(abs, 'utf8')))
+const allRenderer = listFiles('renderer', '.js')
+    .map((rel) => stripComments(readRepoFile(rel)))
     .join('\n');
 
 // SETTINGS_MENU = [ { id: '...', group: '...' }, ... ] — only the id block.

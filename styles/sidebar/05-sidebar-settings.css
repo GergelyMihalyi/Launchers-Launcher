@@ -41,9 +41,9 @@
     color: var(--text);
 }
 
-/* The clock + controller badge stay visible in the header line above the docked panel. */
-body:has(#settingsOverlay.visible) .clock,
-body:has(#settingsOverlay.visible) .controller-status {
+/* The clock + controller badge stay visible in the header line above the docked panel — not above a popup opened from Settings (the
+   launcher installer: its scrim covers them). */
+body:has(#settingsOverlay.visible):not(:has(.settings-overlay.visible:not(#settingsOverlay))) :is(.clock, .top-status) {
     z-index: 215;
 }
 
@@ -197,25 +197,4 @@ body:has(#settingsOverlay.visible) .sb-item-bottom {
     gap: 0.625rem;
 }
 
-.settings-hint-text {
-    color: var(--sb-text-2);
-    font-weight: 600;
-}
-
-#settingsPanelHint .btn-icon {
-    width: 2.125rem;
-    height: 2.125rem;
-    font-size: 1.0625rem;
-    font-family: var(--font-body);
-    border: 0;
-    color: #fff;
-}
-
-#settingsPanelHint .btn-x { background: #4f7fe0; }
-#settingsPanelHint .btn-ps { background: #d0463e; }
-#settingsPanelHint .btn-square { background: #c065b4; }
-#settingsPanelHint .btn-triangle { background: #2fa684; }
-#settingsPanelHint[data-pad="xbox"] .btn-x { background: #3ba55d; }
-#settingsPanelHint[data-pad="xbox"] .btn-ps { background: #d0463e; }
-#settingsPanelHint[data-pad="xbox"] .btn-square { background: #2f7fd6; }
-#settingsPanelHint[data-pad="xbox"] .btn-triangle { background: #c9a227; color: #1a1400; }
+/* Its button circles: styles/sidebar/04-sidebar-grids.css (shared with the home hint row). */

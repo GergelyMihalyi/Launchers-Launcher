@@ -13,8 +13,9 @@ const { tmpDir } = require('../helpers/fs.js');
 const { buildFakeParamSfo } = require('../helpers/fixtures.js');
 const {
     parseGamesYaml, parsePersistentSettings, resolveParamSfoPath,
-    resolveIconPath, findInstalledGames, findInstalledGamesCached, findRecentlyPlayed,
+    resolveIconPath, findInstalledGames,
 } = require('../../lib/launchers/rpcs3-library.js');
+const { scanRecentFor } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
 
 test('parseGamesYaml — <TITLE_ID>: <path> pairs, other lines skipped', () => {
     const yml = 'BCES00510: /mnt/games/ps3/Some.Game.PS3/\nNPUB90123: /home/user/ps3/game2/\n\n';
@@ -90,6 +91,16 @@ test('findInstalledGames — games.yml + PARAM.SFO title + ICON0.PNG cover + per
     assert.equal(g.playtimeMs, 142698);
 });
 
+test('findInstalledGames — a path yaml-cpp wrote double-quoted (`&` in the folder name) still finds the title and the cover', () => {
+    const configRoot = tmpDir('gl-rpcs3-cfg-');
+    const gameDir = path.join(tmpDir('gl-rpcs3-lib-'), 'Ratchet & Clank Future - Tools of Destruction [BCES00052]');
+    writeGamesFixture(configRoot, gameDir, 'BCES00052', { TITLE: 'Ratchet & Clank Future: Tools of Destruction', TITLE_ID: 'BCES00052' });
+    fs.writeFileSync(path.join(configRoot, 'games.yml'), `BCES00052: ${JSON.stringify(`${gameDir}/`)}\n`);
+    const [g] = findInstalledGames(configRoot);
+    assert.equal(g.name, 'Ratchet & Clank Future: Tools of Destruction');
+    assert.equal(g.cover, path.join(gameDir, 'PS3_GAME', 'ICON0.PNG'));
+});
+
 test('findInstalledGames — missing PARAM.SFO/cover -> falls back to TITLE_ID, cover null, does not throw', () => {
     const configRoot = tmpDir('gl-rpcs3-cfg-');
     const gameDir = path.join(tmpDir('gl-rpcs3-lib-'), 'NoMeta');
@@ -108,11 +119,7 @@ test('findInstalledGames — missing games.yml -> empty list, does not throw', (
     assert.deepEqual(findInstalledGames(tmpDir('gl-rpcs3-cfg-')), []);
 });
 
-test('findInstalledGamesCached — exported, a function', () => {
-    assert.equal(typeof findInstalledGamesCached, 'function');
-});
-
-test('findRecentlyPlayed — descending by lastPlayedAt, cut to max, recentGames shape', () => {
+test('the scanned rows → recently played (scanRecentFor): descending by lastPlayedAt, cut to max, recentGames shape', () => {
     const configRoot = tmpDir('gl-rpcs3-cfg-');
     const libRoot = tmpDir('gl-rpcs3-lib-');
     const oldDir = path.join(libRoot, 'Old');
@@ -133,7 +140,7 @@ test('findRecentlyPlayed — descending by lastPlayedAt, cut to max, recentGames
         '',
     ].join('\n'));
 
-    const recent = findRecentlyPlayed(configRoot, 5);
+    const recent = scanRecentFor('rpcs3', findInstalledGames(configRoot), 5);
     assert.deepEqual(recent.map((r) => r.key), ['rpcs3-game-BBBB00002', 'rpcs3-game-AAAA00001']);
     assert.equal(recent[0].kind, 'rpcs3');
     assert.deepEqual(recent[0].params, { titleId: 'BBBB00002' });
@@ -143,5 +150,5 @@ test('findRecentlyPlayed — descending by lastPlayedAt, cut to max, recentGames
     // analogous duckstation-library.js fix).
     assert.equal(Number.isNaN(Date.parse(recent[0].lastLaunchedAt)), false);
 
-    assert.equal(findRecentlyPlayed(configRoot, 1).length, 1);
+    assert.equal(scanRecentFor('rpcs3', findInstalledGames(configRoot), 1).length, 1);
 });

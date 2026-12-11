@@ -2,7 +2,7 @@
 
 // Reads what tools/rom-dedupe decides from: RetroArch's system playlists, the ROM files its history / favorites point at, its save / system
 // folders and the ROM files with a save, the copies the launcher keeps a per-ROM setting for (+ its game folder), the folders holding a
-// disc sheet, and the on-disk identity of the candidates.
+// disc sheet, the disk images an `.m3u` lists, and the on-disk identity of the candidates.
 
 const fs = require('fs');
 const os = require('os');
@@ -127,6 +127,34 @@ function sheetDirsOf(playlists) {
     return out;
 }
 
+// One `.m3u` line → the disk file it lists (relative to the m3u's folder; RetroArch's `file|label` form), or null for a comment / blank.
+function m3uEntryFile(line, dir) {
+    const entry = line.trim().split('|')[0].trim();
+    return entry && !entry.startsWith('#') ? path.resolve(dir, entry) : null;
+}
+
+/** The disk images the `.m3u` files of the playlists' ROM folders list (a multi-disk game: moving one leaves the m3u pointing at nothing). */
+function m3uListedFiles(playlists) {
+    const dirs = new Set();
+    for (const pl of playlists) {
+        for (const it of pl.items) if (it && typeof it.path === 'string') dirs.add(path.dirname(splitArchivePath(it.path).file));
+    }
+    const out = new Set();
+    for (const dir of dirs) {
+        let names = [];
+        try { names = fs.readdirSync(dir).filter((n) => path.extname(n).toLowerCase() === '.m3u'); } catch (err) { continue; }
+        for (const name of names) {
+            let text = '';
+            try { text = fs.readFileSync(path.join(dir, name), 'utf8'); } catch (err) { continue; }
+            for (const line of text.split(/\r?\n/)) {
+                const file = m3uEntryFile(line, dir);
+                if (file) out.add(file);
+            }
+        }
+    }
+    return out;
+}
+
 /**
  * The on-disk identity of every candidate (one at a time — the ROM folders may be on NFS).
  * @param {string[]} candidates @param {Map<string, import('./dedupe-plan.js').RomFile>} files
@@ -143,5 +171,5 @@ async function readIdentities(candidates, files, onProgress) {
 }
 
 module.exports = {
-    loadPlaylists, historyFiles, retroarchFolders, filesWithSaves, launcherChoices, sheetDirsOf, readIdentities, saveStem,
+    loadPlaylists, historyFiles, retroarchFolders, filesWithSaves, launcherChoices, sheetDirsOf, m3uListedFiles, readIdentities, saveStem,
 };

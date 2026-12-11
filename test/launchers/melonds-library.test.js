@@ -12,11 +12,13 @@ const { tmpDir, withTempHome } = require('../helpers/fs.js');
 const { inflatePngPixels, buildFakeZip, buildFakeNds, packBgr555 } = require('../helpers/fixtures.js');
 const {
     parseTomlString, parseTomlStringArray, parseRecentEntry,
-    readGameDirs, listZipRomEntries,
+    readGameDirs,
     listZipRomEntriesFromFile, melondsGameId,
-    findInstalledGames, melondsCoverPath, resolveMelondsCover, ensureMelondsCover,
+    findInstalledGames, resolveMelondsCover, ensureMelondsCover,
     melondsGameArgs,
 } = require('../../lib/launchers/melonds-library.js');
+const { coverPath } = require('../../lib/launchers/shared/cover-cache.js');
+const melondsCoverPath = (id) => coverPath('melonds', id, 'png'); // the library's own cover store
 const { decodeNdsIcon } = require('../../lib/launchers/melonds-rom-header.js');
 
 // --- melonDS.toml minimal reader ---
@@ -63,16 +65,7 @@ test('readGameDirs — missing melonDS.toml -> only the manual folders (they exi
 
 // (the `buildFakeZip` fixture + the shared reader's test: test/helpers/fixtures.js, test/launchers/shared/zip-reader.test.js)
 
-test('listZipRomEntries — returns only the entries with a ROM extension (other files in the zip are skipped)', () => {
-    const zip = buildFakeZip([
-        { name: 'game.nds', data: Buffer.from('rom'), method: 0 },
-        { name: 'readme.txt', data: Buffer.from('info'), method: 0 },
-    ]);
-    const entries = listZipRomEntries(zip);
-    assert.deepEqual(entries.map((e) => e.name), ['game.nds']);
-});
-
-test('listZipRomEntriesFromFile — returns the same as the buffer-based listZipRomEntries, from a real file, positioned', () => {
+test('listZipRomEntriesFromFile — only the ROM-extension entries (other files skipped), read positionally from a real file', () => {
     const dir = tmpDir('gl-melonds-zipfile-');
     const zipBuf = buildFakeZip([
         { name: 'a.nds', data: Buffer.from('sima ROM'), method: 0 },
@@ -81,10 +74,10 @@ test('listZipRomEntriesFromFile — returns the same as the buffer-based listZip
     ]);
     const zipPath = path.join(dir, 'multi.zip');
     fs.writeFileSync(zipPath, zipBuf);
-    const fromFile = listZipRomEntriesFromFile(zipPath);
-    const fromBuf = listZipRomEntries(zipBuf);
-    assert.deepEqual(fromFile.map((e) => e.name), fromBuf.map((e) => e.name));
-    assert.deepEqual(fromFile.map((e) => e.localHeaderOffset), fromBuf.map((e) => e.localHeaderOffset));
+    const entries = listZipRomEntriesFromFile(zipPath);
+    assert.deepEqual(entries.map((e) => e.name), ['a.nds', 'b.nds']);
+    assert.equal(entries[0].localHeaderOffset, 0);
+    assert.ok(entries[1].localHeaderOffset > 0);
 });
 
 test('listZipRomEntriesFromFile — nonexistent file -> empty list, does not throw', () => {

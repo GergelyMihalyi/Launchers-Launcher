@@ -147,3 +147,15 @@ test('i18n — every genre and dimension has its label in both tables (the keys 
     const keys = [...GAME_GENRES.map((id) => `games.genre.${id}`), ...['platform', 'genre', 'players'].map((d) => `games.facet.${d}`)];
     for (const lang of ['hu', 'en']) for (const k of keys) assert.ok(I18N[lang][k], `${lang}: ${k}`);
 });
+
+test('facetValuesOf — a collapsed title is played when any of its versions is (only the Europe one in RetroArch\'s history)', () => {
+    const data = { retro: { [SNES]: { platform: 'snes', games: { 'Aladdin (Europe)': { played: true } } } } };
+    const variants = [{ label: 'Aladdin (USA)', path: '/r/a-usa.sfc' }, { label: 'Aladdin (Europe)', path: '/r/a-eu.sfc' }];
+    const drill = facetValuesOf(data, {}, { label: 'Aladdin (USA)', path: '/r/a-usa.sfc', variants }, SNES);
+    const all = facetValuesOf(data, {}, { type: 'unified', favKey: 'x', retroSystem: SNES, name: 'Aladdin (USA)', variants });
+    for (const v of [drill, all]) {
+        assert.equal(v.played, true);
+        assert.equal(facetValuesPass(f({ unplayed: true }), v), false);
+    }
+    assert.equal(facetValuesOf(data, {}, { label: 'Aladdin (USA)' }, SNES).played, false, 'no versions: only its own label');
+});

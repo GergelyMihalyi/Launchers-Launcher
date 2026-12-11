@@ -4,7 +4,7 @@
 // The output of the `lutris --list-games --installed --json` CLI is tested on the pure parsers
 // with a fixture string (the format actually queried on the machine) — `findInstalledGames`
 // (execFileAsync) is only covered on the error branch (nonexistent command -> empty list, no throw),
-// like the non-flatpak branch of `isLauncherInstalled` (test/launcher-list/launcher-list.test.js).
+// like the non-flatpak branch of `detectLauncherInstall` (test/launcher-list/launcher-list.test.js).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -84,9 +84,13 @@ test('findInstalledGames — no added launcher (null) -> empty list, no exec cal
     assert.deepEqual(await findInstalledGames(null), []);
 });
 
-test('findInstalledGames — nonexistent command -> empty list, does not throw', async () => {
+test('findInstalledGames — nonexistent command (ENOENT) -> empty list, does not throw', async () => {
     const games = await findInstalledGames({ id: 'lutris', cmd: 'gl-lutris-nemletezik-xyz', args: [] });
     assert.deepEqual(games, []);
+});
+
+test('findInstalledGames — any other failure rejects (so the TTL cache drops it instead of an empty list for 10 minutes)', async () => {
+    await assert.rejects(findInstalledGames({ id: 'lutris', cmd: 'false', args: [] }));
 });
 
 test('findRecentlyPlayed — sorted by lastLaunchedAt, 0 skipped, cut to max', () => {

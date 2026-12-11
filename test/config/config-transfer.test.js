@@ -49,6 +49,32 @@ test('applyPortableSettings — the key for which config.set throws on a bad typ
     assert.deepEqual(data, { language: 'en', uiScale: 'large' });
 });
 
+test('applyPortableSettings — the favorites and collections are MERGED into the local ones, the other keys overwritten', () => {
+    const data = {
+        language: 'hu',
+        favoriteGames: [{ key: 'own', name: 'Own' }],
+        gameCollections: [{ id: 'collection-a', name: 'Retro', icon: 'star', games: [{ key: 'g1', name: 'G1' }] }],
+    };
+    const res = applyPortableSettings(fakeConfig(data), {
+        language: 'en',
+        favoriteGames: [{ key: 'own', name: 'Other' }, { key: 'new', name: 'New' }],
+        gameCollections: [{ id: 'collection-b', name: 'retro', icon: 'star', games: [{ key: 'g2', name: 'G2' }] }],
+    });
+    assert.deepEqual(res.merged.sort(), ['favoriteGames', 'gameCollections']);
+    assert.deepEqual(res.applied.sort(), ['favoriteGames', 'gameCollections', 'language']);
+    assert.equal(data.language, 'en');
+    assert.deepEqual(data.favoriteGames.map((e) => [e.key, e.name]), [['own', 'Own'], ['new', 'New']]);
+    assert.deepEqual(data.gameCollections.map((c) => [c.id, c.games.map((g) => g.key)]), [['collection-a', ['g1', 'g2']]]);
+});
+
+test('applyPortableSettings — a non-array favorites value is not merged: it goes to the type check and is skipped', () => {
+    const data = { favoriteGames: [{ key: 'own' }] };
+    const config = { ...fakeConfig(data), set: (k, v) => { if (!Array.isArray(v)) throw new TypeError('bad type'); data[k] = v; } };
+    const res = applyPortableSettings(config, { favoriteGames: { key: 'x' } });
+    assert.deepEqual([res.applied, res.skipped, res.merged], [[], ['favoriteGames'], []]);
+    assert.deepEqual(data.favoriteGames, [{ key: 'own' }]);
+});
+
 test('exportFileName — sortable, the name pattern matches; path traversal does not', () => {
     assert.match(exportFileName(new Date(2026, 9, 1, 9, 5, 3)), FILE_NAME_RE);
     assert.equal(exportFileName(new Date(2026, 9, 1, 9, 5, 3)), 'launchers-launcher-settings-2026-10-01_090503.json');

@@ -53,9 +53,10 @@ test('start() — kde-inhibit present: spawns once, a repeated start() does not 
     await dnd.start();
     await dnd.start();
     assert.equal(deps.spawnCalls.length, 1);
-    assert.deepEqual(deps.spawnCalls[0].args, ['--notifications', 'sleep', '86400']);
+    assert.deepEqual(deps.spawnCalls[0].args, ['--notifications', 'tail', '-f', '/dev/null', `--pid=${process.pid}`],
+        'the inhibit ends with the launcher, also after a crash');
     assert.equal(deps.spawnCalls[0].cmd, 'kde-inhibit');
-    assert.ok(deps.logs.some((l) => l.includes('BE')));
+    assert.ok(deps.logs.some((l) => l.includes('"Do not disturb" on')));
 });
 
 test('stop() before start() — no-op, does not throw', () => {
@@ -75,7 +76,7 @@ test('start() then stop() — tries to kill the process group (process.kill), lo
         dnd.stop();
         // two attempts: -pid (process group) then plain pid (fallback), both swallowed
         assert.deepEqual(killArgs, [[-424242, 'SIGTERM'], [424242, 'SIGTERM']]);
-        assert.ok(deps.logs.some((l) => l.includes('KI')));
+        assert.ok(deps.logs.some((l) => l.includes('"Do not disturb" off')));
     } finally {
         deps.restoreProcessKill();
     }

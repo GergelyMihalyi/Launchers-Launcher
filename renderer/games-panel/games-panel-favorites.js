@@ -1,6 +1,7 @@
 // Favorite pinning of the Games panel (△): the key set of the `favoriteGames` config key, the rows of the `★ FAVORITE` filter, the badge,
 // pin/unpin and refreshing the open panel after a cover download. The `gamesPanelFavorites` state lives in games-panel.js.
 
+import { retroarchEntryKey } from '../../shared/game-key.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
 import { homeView, launchers } from '../state.js';
@@ -8,7 +9,9 @@ import { showStatus } from '../toast.js';
 import { ignoreError } from '../util.js';
 import { renderGamesPanel, renderGamesPanelHint } from './games-panel-render.js';
 import { systemGamesView } from './games-panel-search.js';
-import { EMULATOR_SOURCE_BY_ID, EMULATOR_SOURCE_BY_TYPE, GAME_SOURCE_BY_ID, SOURCE_FILTER_LABELS, gameRowKey } from './games-panel-sources.js';
+import {
+    EMULATOR_SOURCE_BY_ID, EMULATOR_SOURCE_BY_TYPE, GAME_SOURCE_BY_ID, SOURCE_FILTER_LABELS, emulatorRowKey, gameRowKey,
+} from './games-panel-sources.js';
 import { gamesPanel, gamesPanelFavorites, gamesPanelFocusIndex, gamesPanelSource, gamesPanelSystem, gamesPanelVisibleRows, setGamesPanelFavorites, setGamesPanelSource } from './games-panel.js';
 
 export function favoriteKeySet() {
@@ -71,7 +74,7 @@ export function focusedGameEntry() {
     if (EMULATOR_SOURCE_BY_TYPE[row.type]) {
         const src = EMULATOR_SOURCE_BY_TYPE[row.type];
         const { kind, params } = src.launch(row);
-        return { key: `${src.keyPrefix}-${row[src.idField]}`, name: row.name, cover: row.cover || null, kind, params };
+        return { key: emulatorRowKey(src, row), name: row.name, cover: row.cover || null, kind, params };
     }
     return null;
 }

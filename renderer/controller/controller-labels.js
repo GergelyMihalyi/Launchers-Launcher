@@ -3,10 +3,11 @@
 // SYMBOL is type-dependent (`controllerSymbols`, controller-id.js); the WORD belongs to the caller (hint context) or `tr()`. Exported
 // (test/controller/controller-labels.test.js). Background: docs/dev/renderer/input.md#button-labels-per-controller-type
 
+import { controllerSymbols } from '../../shared/controller-id.js';
 import { tr } from '../i18n/i18n.js';
-import { esc } from '../util.js';
+import { safeHtml, rawHtml } from '../util.js';
 
-let lclMainControllerType = null;   // the type of the configured main controller (written by ipc.js / main.js)
+let lclMainControllerType = null;   // the type of the configured main controller (written by ipc/pref-pushes.js / main.js)
 let lclLastActivePadType = null;    // the type of the last active pad (written by gamepad.js)
 let lclResolvedControllerType = 'playstation'; // the type LAST RENDERED (for the notify's edge detection)
 let lclTypeChangeHandler = null; // wired to the actual UI redraw by the renderer/main.js init
@@ -26,7 +27,7 @@ function controllerHintSymbols() {
 }
 
 // The .btn-icon CSS class stays STABLE (btn-x / btn-ps / btn-triangle / btn-square / btn-view / btn-start) — only the glyph changes, so
-// styles/*.css + the theme overrides are untouched. `view` = Settings (buttons[8]), `start` = quick system menu (buttons[9],
+// styles/*.css is untouched. `view` = Settings (buttons[8]), `start` = quick system menu (buttons[9],
 // renderer/home/quick-power.js).
 const BTN_ICON_ACTION_CLASS = {
     confirm: 'btn-x', back: 'btn-ps', menu: 'btn-triangle', alt: 'btn-square', home: 'btn-ps',
@@ -37,7 +38,7 @@ const BTN_ICON_ACTION_CLASS = {
 // of a hard-coded `<span …>✕</span>`.
 export function btnIcon(action) {
     const sym = controllerHintSymbols()[action] || '?';
-    return `<span class="btn-icon ${BTN_ICON_ACTION_CLASS[action] || ''}">${sym}</span>`;
+    return safeHtml`<span class="btn-icon ${BTN_ICON_ACTION_CLASS[action] || ''}">${sym}</span>`;
 }
 
 // The raw glyph only (for plain-text hint places: settings-empty "○ BACK").
@@ -71,7 +72,7 @@ export function noteActivePadType(type) {
 /** @param {Array<Array<any>>} rows `[action | null, tr key, text?]` @param {string} cls */
 export function hintChipsHtml(rows, cls) {
     return rows.map(([action, key, text]) => {
-        const icon = action ? btnIcon(action) : `<span class="${cls}-text">${esc(text || '')}</span>`;
-        return `<span class="${cls}">${icon}${esc(tr(key))}</span>`;
+        const icon = action ? btnIcon(action) : safeHtml`<span class="${cls}-text">${text || ''}</span>`;
+        return safeHtml`<span class="${cls}">${rawHtml(icon)}${tr(key)}</span>`;
     }).join('');
 }

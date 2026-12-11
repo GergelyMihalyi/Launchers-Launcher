@@ -35,7 +35,7 @@ the machine.
   long as the game and our launcher comes back on `close`, as with Heroic `--no-gui`. Setup, cloud saves and playtime stay
   its job; `--bigpicture` puts any question before the game into its controller UI. The id is checked against its own link rule
   (`isRecompId`: letters, digits, `-`, `_`, no leading `-`). Registry `idLaunch` → descriptor `launch` id form
-  (`lib/ipc/launch-ipc.js` `launchIdEmulatorGame`, shared with RPCS3); no per-game launch options. **MangoHud and frame generation: yes**
+  (`lib/launch/emulator-game-launch.js` `launchIdEmulatorGame`, shared with RPCS3); no per-game launch options. **MangoHud and frame generation: yes**
   (registry `freshEnv`) — the env goes on the RecompLauncher process and it passes it on to the game; a running instance without it is
   closed on confirmation first, and for frame generation one with ANOTHER setting too — it hands every game its own env
   ([launching.md](../launching.md#recomplauncher-with-frame-generation-or-mangohud); MangoHud verified with TotK Recomp, 2026-12-03;
@@ -43,8 +43,13 @@ the machine.
 - **⚠️ Its window hands ITS env to every game started from it.** A game the player starts in RecompLauncher's own window (not through
   our launcher) gets the env of the launch that opened that window — our launcher never sees that launch, so it cannot ask (machine,
   2026-12-06: TotK launched with 2× stopped at its setup page, HeyListen played from that page ran with 2×). The instance started by a
-  `--play` closes itself when its game ends; it stays only when the game does not start (a setup page, an error) or the player
-  stays in it. Known limit, documented — the setup case is covered below.
+  `--play` is meant to close itself when its game ends (`headless`, its source) — **on the machine it stayed running after every game**
+  (0.95.0 beta 1, 2026-12-10), so we close it ourselves 10 s after the game unless the player keeps it open (the launcher menu's row;
+  `setup` / a running game of it keeps it — [launching.md](../launching.md#closing-the-launcher-after-the-game)). Known limit,
+  documented — the setup case is covered below.
+- **"Playing" markers** (`lib/launchers/recomplauncher-playing.js` `recompGameRunning`): `<data root>/playing/<game folder>` while a game
+  runs, touched every 20 s, removed at its end (BEFORE its playtime booking and save copy) — our `--play` waiter watches the same file.
+  Fresh (< 60 s) = a game of it runs: then it is not closed after our game.
 - **"Not set up" — launched without the env** (`lib/launchers/recomplauncher-setup.js` `recompNeedsSetup`, 2026-12-06): a recomp whose
   Easy Setup still asks for the player's files does not start on `--play`; RecompLauncher's trail says `Play <id>: not set up (copy)
   <the input's label>` and it shows its setup page — which would host the env (above). Its decision (`setup_state::of`, read in its

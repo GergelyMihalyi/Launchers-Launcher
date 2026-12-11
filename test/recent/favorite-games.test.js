@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createFavoriteGames, orderFavoritesByKeys, cleanGameEntry } = require('../../lib/recent/favorite-games.js');
+const { createFavoriteGames, cleanGameEntry, mergeFavoriteGames, MAX_FAVORITE_GAMES } = require('../../lib/recent/favorite-games.js');
 
 function fakeConfig(initial = {}, { failSet = false } = {}) {
     const store = JSON.parse(JSON.stringify(initial));
@@ -66,12 +66,6 @@ test('cleanGameEntry — no usable key → null', () => {
     assert.equal(cleanGameEntry({ key: 'k' }).name, 'k');
 });
 
-test('orderFavoritesByKeys — the named ones in key order, an unnamed one stays in front, unknown / repeated keys ignored', () => {
-    const list = [{ key: 'a' }, { key: 'b' }, { key: 'c' }, { key: 'new' }];
-    assert.deepEqual(orderFavoritesByKeys(list, ['c', 'a', 'x', 'c', 'b']).map((e) => e.key), ['new', 'c', 'a', 'b']);
-    assert.deepEqual(orderFavoritesByKeys(list, []).map((e) => e.key), ['a', 'b', 'c', 'new']);
-});
-
 test('setFavoriteOrder — reorders the stored entries (fields kept), validates the keys; an unchanged order is not written', () => {
     const config = fakeConfig({ favoriteGames: [{ key: 'a', name: 'A', kind: 'steam' }, { key: 'b', name: 'B' }, { key: 'c', name: 'C' }] });
     const u = createFavoriteGames({ config });
@@ -95,4 +89,20 @@ test('setFavoriteOrder — a failed write: ok false + the stored (old) order', (
     assert.equal(r.ok, false);
     assert.deepEqual(r.list.map((e) => e.key), ['a', 'b']);
     assert.match(logs[0], /order save failed: disk full/);
+});
+
+test('mergeFavoriteGames — the local pins keep their order, the new imported ones follow, a pin already here is not doubled', () => {
+    const local = [{ key: 'a', name: 'A' }, { key: 'b', name: 'B' }];
+    const merged = mergeFavoriteGames(local, [{ key: 'b', name: 'B elsewhere' }, { key: 'c', name: 'C' }, { key: 'c', name: 'C again' }]);
+    assert.deepEqual(merged.map((e) => e.key), ['a', 'b', 'c']);
+    assert.equal(merged[1].name, 'B', 'the local entry wins');
+    assert.equal(merged[2].name, 'C');
+});
+
+test('mergeFavoriteGames — imported entries are file data: cleaned, a keyless one dropped; the cap holds', () => {
+    const merged = mergeFavoriteGames([], [{ key: 'x', name: 'X', params: { ok: 1, bad: { deep: true } }, evil: 'drop' }, { name: 'no key' }, null, 7]);
+    assert.deepEqual(merged, [{ key: 'x', name: 'X', cover: null, kind: null, params: { ok: 1 } }]);
+    const many = Array.from({ length: MAX_FAVORITE_GAMES + 5 }, (_, i) => ({ key: `k${i}` }));
+    assert.equal(mergeFavoriteGames([{ key: 'own' }], many).length, MAX_FAVORITE_GAMES);
+    assert.equal(mergeFavoriteGames([{ key: 'own' }], many)[0].key, 'own', 'the local pins are kept first at the cap');
 });

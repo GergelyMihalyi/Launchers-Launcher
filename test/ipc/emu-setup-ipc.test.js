@@ -11,6 +11,7 @@ const { tmpDir, writeFile } = require('../helpers/fs.js');
 const { fakeIpcMain } = require('../helpers/ipc.js');
 const { buildFakePs2Bios } = require('../helpers/fixtures.js');
 const { createEmuSetupHandlers, registerEmuSetupIpc } = require('../../lib/ipc/emu-setup-ipc.js');
+const { scanBiosFolder } = require('../../lib/emu-setup/bios-folder-scan.js');
 
 function setup({ launchers = ['pcsx2', 'duckstation', 'retroarch'] } = {}) {
     const base = tmpDir();
@@ -35,6 +36,7 @@ function setup({ launchers = ['pcsx2', 'duckstation', 'retroarch'] } = {}) {
         romAccessCheck: async () => ({ ok: true, items: calls.access }),
         grantDir: async (appId, dir) => { calls.grants.push({ appId, dir }); return { ok: true }; },
         exec: async (cmd, args) => { calls.exec.push(args.join(' ')); return { stdout: '' }; },
+        scan: async (source, args) => scanBiosFolder(args[0]), // the scan child's BIOS walk, in-process here
     };
     return { base, r, data, calls, deps, h: createEmuSetupHandlers(deps) };
 }
@@ -81,11 +83,11 @@ test('refreshEmuSetup — without a game folder nothing happens; with one it is 
 test('setBiosDir — an existing absolute folder, or back to the default with null / ""', async () => {
     const { h, base, data } = setup();
     await h.setRomRoot(path.join(base, 'ROMs'));
-    assert.deepEqual(h.setBiosDir('/no/such/folder'), { ok: false, reason: 'invalid folder' });
+    assert.deepEqual(await h.setBiosDir('/no/such/folder'), { ok: false, reason: 'invalid folder' });
     const mine = path.join(base, 'mybios');
     fs.mkdirSync(mine);
-    assert.deepEqual(h.setBiosDir(mine), { ok: true, biosDir: mine });
-    assert.deepEqual(h.setBiosDir(null), { ok: true, biosDir: path.join(base, 'ROMs', 'bios') });
+    assert.deepEqual(await h.setBiosDir(mine), { ok: true, biosDir: mine });
+    assert.deepEqual(await h.setBiosDir(null), { ok: true, biosDir: path.join(base, 'ROMs', 'bios') });
     assert.equal(data.biosDir, '');
 });
 

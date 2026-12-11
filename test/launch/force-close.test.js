@@ -7,14 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { tmpDir, writeFile } = require('../helpers/fs.js');
-const { parseProcStat, readProcessTable, descendantPids, createForceClose } = require('../../lib/launch/force-close.js');
-
-test('parseProcStat — comm with spaces and parentheses, ppid after the LAST ")"', () => {
-    assert.deepEqual(parseProcStat('1234 (Web Content) S 1200 1234 1234 0 -1'), { comm: 'Web Content', ppid: 1200 });
-    assert.deepEqual(parseProcStat('55 (a) b) (c) R 7 55 55'), { comm: 'a) b) (c', ppid: 7 });
-    assert.equal(parseProcStat('garbage'), null);
-    assert.equal(parseProcStat(''), null);
-});
+const { readProcessTable, descendantPids, createForceClose } = require('../../lib/launch/force-close.js');
 
 test('readProcessTable — numeric dirs only, unreadable entries skipped', () => {
     const root = tmpDir('proc-');

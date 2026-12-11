@@ -19,7 +19,7 @@ function setup(status, { running = false } = {}) {
     registerFrameGenSetupIpc({
         ipcMain, log: fakeLog(), getLaunchers: () => LAUNCHERS,
         frameGen: { freshStatus: async () => status, invalidate: () => { calls.invalidate++; } },
-        spawnGame: (...a) => calls.spawn.push(a),
+        spawnGame: (launch) => calls.spawn.push(launch),
         onHostInstall: (active) => calls.host.push(active),
         installer: {
             install: async () => { calls.install++; return { ok: true, version: '2.0.0' }; },
@@ -59,7 +59,9 @@ test('remove-lsfg-vk-legacy — the foreground guard pauses only for a system pa
 test('open-lossless-steam — Big Picture via the added Steam launcher: library page when installed, else the store', async () => {
     const { ipcMain, calls } = setup(BASE);
     await ipcMain.invoke('open-lossless-steam');
-    assert.deepEqual(calls.spawn, [['steam', 'flatpak', ['run', 'com.valvesoftware.Steam', '-gamepadui', '-tenfoot', 'steam://nav/games/details/993090']]]);
+    assert.deepEqual(calls.spawn, [{
+        appId: 'steam', cmd: 'flatpak', args: ['run', 'com.valvesoftware.Steam', '-gamepadui', '-tenfoot', 'steam://nav/games/details/993090'],
+    }]);
     assert.equal(losslessSteamUri(false), 'steam://store/993090');
 });
 

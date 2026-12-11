@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { tmpDir } = require('./helpers/fs.js');
 const http = require('http');
-const { downloadFile } = require('../lib/net.js');
+const { downloadFile, redirectAllowed } = require('../lib/net.js');
 
 function startServer(handler) {
     return new Promise((resolve) => {
@@ -191,4 +191,97 @@ test('downloadFileDetailed — the extra headers reach the server, also after a 
     } finally {
         srv.server.close();
     }
+});
+
+// --- The download observer (the top bar's download chips, lib/downloads/download-activity.js) + `opts.onProgress` ---
+
+test('setDownloadObserver — every download is reported once: its target path, the byte progress (across a redirect), the outcome', async () => {
+    const { downloadFileDetailed, setDownloadObserver } = require('../lib/net.js');
+    const body = Buffer.alloc(64 * 1024, 7);
+    const { server, base } = await startServer((req, res) => {
+        if (req.url === '/moved') {
+            res.writeHead(302, { location: '/file' });
+            res.end();
+            return;
+        }
+        res.writeHead(200, { 'content-length': String(body.length) });
+        res.end(body);
+    });
+    const seen = [];
+    setDownloadObserver((url, dest) => {
+        const rec = { url, dest, progress: [], ended: null };
+        seen.push(rec);
+        return { progress: (received, total) => rec.progress.push([received, total]), end: (ok) => { rec.ended = ok; } };
+    });
+    const own = [];
+    const dest = tmpDest('big.bin');
+    try {
+        const res = await downloadFileDetailed(`${base}/moved`, dest, { onProgress: (received, total) => own.push([received, total]) });
+        assert.equal(res.ok, true);
+    } finally {
+        setDownloadObserver(null);
+        server.close();
+    }
+    assert.equal(seen.length, 1, 'the redirect is the same download, not a second one');
+    assert.equal(seen[0].dest, dest);
+    assert.equal(seen[0].ended, true);
+    const last = seen[0].progress[seen[0].progress.length - 1];
+    assert.deepEqual(last, [body.length, body.length], 'the Content-Length is the total');
+    assert.deepEqual(own, seen[0].progress, 'the caller\'s own onProgress gets the same calls');
+});
+
+test('setDownloadObserver — a throwing observer never breaks a download; a failed one ends with false', async () => {
+    const { downloadFileDetailed, setDownloadObserver } = require('../lib/net.js');
+    const { server, base } = await startServer((req, res) => {
+        if (req.url === '/missing') { res.writeHead(404); res.end(); return; }
+        res.end('ok');
+    });
+    let ended = null;
+    try {
+        setDownloadObserver(() => { throw new Error('observer bug'); });
+        assert.equal((await downloadFileDetailed(`${base}/x`, tmpDest())).ok, true);
+        setDownloadObserver(() => ({ progress: () => { throw new Error('progress bug'); }, end: (ok) => { ended = ok; } }));
+        assert.equal((await downloadFileDetailed(`${base}/x`, tmpDest())).ok, true);
+        assert.equal(ended, true);
+        assert.equal((await downloadFileDetailed(`${base}/missing`, tmpDest())).ok, false);
+        assert.equal(ended, false);
+    } finally {
+        setDownloadObserver(null);
+        server.close();
+    }
+});
+
+test('redirectAllowed — never from https down to http, only http(s) targets', () => {
+    const u = (s) => new URL(s);
+    assert.equal(redirectAllowed(u('https://a.org/x'), u('https://cdn.b.org/y')), true);
+    assert.equal(redirectAllowed(u('http://a.org/x'), u('https://a.org/x')), true, 'an upgrade is fine');
+    assert.equal(redirectAllowed(u('http://a.org/x'), u('http://b.org/y')), true);
+    assert.equal(redirectAllowed(u('https://a.org/x'), u('http://a.org/x')), false);
+    assert.equal(redirectAllowed(u('https://a.org/x'), u('file:///etc/passwd')), false);
+    assert.equal(redirectAllowed(u('http://a.org/x'), u('ftp://a.org/x')), false);
+});
+
+test('downloadFile — a redirect to a non-http(s) URL and a non-http(s) start URL: false, nothing written', async () => {
+    const { server, base } = await startServer((req, res) => {
+        res.writeHead(302, { location: 'file:///etc/hostname' });
+        res.end();
+    });
+    const dest = tmpDest();
+    assert.equal(await downloadFile(`${base}/start`, dest), false);
+    server.close();
+    assert.equal(await downloadFile('file:///etc/hostname', dest), false);
+    assert.equal(fs.existsSync(dest), false);
+});
+
+test('downloadFile — a body cut short of its Content-Length (the server closed early): false, no file', async () => {
+    const { server, base } = await startServer((req, res) => {
+        res.writeHead(200, { 'content-length': '100' });
+        res.write('0123456789');
+        setTimeout(() => res.socket.end(), 30);
+    });
+    const dest = tmpDest();
+    assert.equal(await downloadFile(`${base}/x`, dest), false);
+    server.close();
+    assert.equal(fs.existsSync(dest), false);
+    assert.deepEqual(fs.readdirSync(path.dirname(dest)), [], 'no temp file left');
 });

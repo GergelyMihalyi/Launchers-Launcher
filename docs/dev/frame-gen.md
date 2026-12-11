@@ -44,7 +44,7 @@ Main side: `lib/frame-gen/` holds these modules:
 - `lsfg-vk.js`: host layer detection, Lossless Scaling on Steam (`findLosslessInstall`: installed, beta branch, DLL) and the env
   builder;
 - `lsfg-flatpak.js`: the sandbox checks and the extension install (the branch lookup / install itself is the shared
-  `lib/flatpak.js` `createVulkanLayerExtension`, also used by MangoHud — [mangohud.md](mangohud.md));
+  `lib/flatpak/flatpak-vulkan-layer.js` `createVulkanLayerExtension`, also used by MangoHud — [mangohud.md](mangohud.md));
 - `frame-gen-store.js`: the stored choices;
 - `frame-gen-rules.js`: the pure rules — a launcher's readiness (`appReady`), the display the game shows on (`frameGenDisplay`) and
   the PC-game base-FPS cap (`fpsCapEnv`); which launchers the env-only features reach is `envFeatureLaunchers` in
@@ -153,7 +153,7 @@ with TV mode or a monitor switch.
 
 ## The setup wizard
 
-`renderer/settings/settings-frame-gen.js` (view, step navigation, actions) + `settings-frame-gen-steps.js` (each step's rows from the
+`renderer/settings/games/settings-frame-gen.js` (view, step navigation, actions) + `settings-frame-gen-steps.js` (each step's rows from the
 status, pure). It opens on the first step that is not done; ◀▶ or the Next/Back rows move between steps, △ re-reads the status. Every
 change is armed (✕ ✕); opening Steam and the light mode act at once. The game details view adds a "Set up frame generation…" row while
 a multiplier is on but the emulator is not ready; it closes the details and the Games panel and opens the wizard, because Settings
@@ -214,7 +214,8 @@ row changes it) and matches the key the launch uses: `frameGenRowKey` (RetroArch
   `flatpak info --show-metadata <runtime>` → the `version` (or the first of `versions`) under
   `[Extension org.freedesktop.Platform.VulkanLayer]`. Verified on the machine: `org.kde.Platform` 6.10 and 6.11 both want **25.08**,
   `org.freedesktop.Platform` 26.08 wants 26.08. The spacing around `=` differs between runtimes. The format-drift probe is
-  `flatpak-runtime-metadata`.
+  `flatpak-runtime-metadata`. The lookup is shared by MangoHud and lsfg-vk (`createBranchResolver`, `lib/flatpak/flatpak-vulkan-layer.js`):
+  one `--show-runtime` per app at a time (a game's details ask for both rows together), and a runtime ref's metadata is read once.
 - Extension: `org.freedesktop.Platform.VulkanLayer.lsfgvk//<branch>`. Flathub has 24.08, 25.08 and 26.08 (checked 2026-12). It is
   installed with `flatpak install --user --noninteractive flathub <ref>`, after `remote-add --user --if-not-exists`. The IPC timeout
   is overridden for `install-frame-gen-layer`.
@@ -280,7 +281,10 @@ row changes it) and matches the key the launch uses: `frameGenRowKey` (RetroArch
   OUTPUT: `fps_limit` = base cap × multiplier (60 × 2 = 120 on the 120 Hz TV), which holds the game at the base cap. Applied to the
   merged env when it has `MESA_LOADER_DRIVER_OVERRIDE=zink` + `LSFGVK_MULTIPLIER` + `DXVK_FRAME_RATE` (Heroic spawn and the Steam
   env file alike; an `fps_limit` already in the config is left alone). MangoHud off for the game → `MANGOHUD=1` with
-  `no_display,fps_limit=…`: the layer only limits. Needs the MangoHud Vulkan layer (host package for Steam, the extension for a
+  `no_display,fps_limit=…`: the layer only limits — **unless the Steam launch option runs MangoHud itself** (`mangohud %command%`,
+  `MANGOHUD=1`; `launchOptionRunsMangoHud`): then `read_cfg,fps_limit=…`, the user's own `MangoHud.conf` and overlay kept (`no_display`
+  hid the overlay the user turned on, review 2026-12-09). Heroic's own MangoHud switch is not read yet (its config key is unverified on
+  this machine — open-items). Needs the MangoHud Vulkan layer (host package for Steam, the extension for a
   flatpak Heroic) — without it nothing limits. With vsync on, the display already holds the output at the refresh rate; the limit
   matters without vsync / with VRR. Log: `[frame-gen] <key>: Zink — FPS cap through MangoHud (fps_limit=120)`.
 - **No pacing choice** (`LSFGVK_PACING_MODE`), deliberately (2026-12-05): there is only one pacing behaviour. The lsfg-vk.dev

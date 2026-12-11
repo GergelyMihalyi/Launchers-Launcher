@@ -1,5 +1,5 @@
 {
-    "//": "Build-free type checking of the renderer (renderer/**/*.js) — `npm run typecheck` / `test/contracts/typecheck.test.js`. The renderer files are native ES modules (`import` / `export`); the `shared/*.js` classic scripts index.html loads before them and the type of `window.launcher` (preload.js `api`) are declared in renderer/globals.d.ts.",
+    "//": "Build-free type checking of the renderer (renderer/**/*.js) — `npm run typecheck` / `test/contracts/typecheck.test.js`. The renderer files are native ES modules (`import` / `export`; the shared/*.js ES modules come in through the imports); the type of `window.launcher` (preload.js `api`) is declared in renderer/globals.d.ts.",
     "compilerOptions": {
         "checkJs": true,
         "allowJs": true,

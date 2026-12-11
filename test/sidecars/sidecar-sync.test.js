@@ -18,6 +18,7 @@ function makeDeps(over = {}) {
         autostart: { writeSidecar: (v) => calls.push(['auto', v]) },
         xdgAutostart: {
             isAutostartEntryPresent: () => false,
+            isAutostartEntryCurrent: () => false,
             writeAutostartEntry: (root) => calls.push(['xdg-write', root]),
             removeAutostartEntry: () => calls.push(['xdg-remove']),
         },
@@ -39,8 +40,21 @@ test('resyncSidecars — writes every sidecar per the config, the XDG entry only
 test('resyncSidecars — with a matching XDG state it does not touch the entry', () => {
     const { deps, calls } = makeDeps();
     deps.xdgAutostart.isAutostartEntryPresent = () => true;
+    deps.xdgAutostart.isAutostartEntryCurrent = () => true;
     resyncSidecars(deps);
     assert.ok(!calls.some((c) => c[0].startsWith('xdg-')));
+});
+
+test('resyncSidecars — an entry present but for another folder (the install moved) is rewritten; off → removed', () => {
+    const { deps, calls } = makeDeps();
+    deps.xdgAutostart.isAutostartEntryPresent = () => true;
+    resyncSidecars(deps);
+    assert.ok(calls.some((c) => c[0] === 'xdg-write' && c[1] === '/repo'));
+    const off = makeDeps();
+    off.deps.prefs.getStartWithSystem = () => false;
+    off.deps.xdgAutostart.isAutostartEntryPresent = () => true;
+    resyncSidecars(off.deps);
+    assert.ok(off.calls.some((c) => c[0] === 'xdg-remove'));
 });
 
 test('resyncSidecars — one failing step logs, but the others run', () => {

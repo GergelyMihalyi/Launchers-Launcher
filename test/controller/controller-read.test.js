@@ -10,7 +10,7 @@ const { requireRenderer } = require('../helpers/renderer-env.js');
 const { BTN } = requireRenderer('controller/controller-edge.js');
 const {
     AXIS_THRESHOLD, STICK_RELEASE,
-    aggregatePad, detectActivePadType, stickDirection, withDpadPressed, foldLeftStick,
+    aggregatePad, trackActivePad, padType, stickDirection, withDpadPressed, foldLeftStick,
 } = requireRenderer('controller/controller-read.js');
 
 const pad = (buttons, axes = []) => ({
@@ -48,40 +48,53 @@ test('different button/axis count: aligns to the longest', () => {
     assert.equal(gp.axes.length, 1);
 });
 
-// detectActivePadType — which connected pad is showing activity right now (button OR
-// stick above the deadzone), its type via classifyController(). The button labels follow it
-// when no main controller is set (renderer/controller/controller-labels.js).
-const idPad = (id, buttons = [], axes = []) => ({
+// trackActivePad — the PHYSICAL pad in use = the one with the last FRESH input (a button newly pressed, a stick newly pushed past
+// AXIS_THRESHOLD); the labels follow its type, the navigation rumble goes to it alone. Module state: each test starts with `[]` (reset).
+const idPad = (index, id, buttons = [], axes = []) => ({
+    index,
     id,
     buttons: buttons.map((b) => ({ pressed: b > 0.5, value: b })),
     axes,
 });
+const DS = 'DualSense Wireless Controller (Vendor: 054c Product: 0ce6)';
+const DS4 = 'Wireless Controller (Vendor: 054c Product: 09cc)';
+const XBOX = 'Xbox Wireless Controller (Vendor: 045e Product: 0b13)';
 
-test('detectActivePadType — no active pad -> null', () => {
-    assert.equal(detectActivePadType([]), null);
-    assert.equal(detectActivePadType([idPad('Xbox Wireless Controller', [0, 0], [0.05])]), null);
+test('trackActivePad — no pad / no input yet -> null', () => {
+    assert.equal(trackActivePad([]), null);
+    assert.equal(trackActivePad([idPad(0, XBOX, [0, 0], [0.3])]), null, 'a stick under the threshold is no input');
 });
 
-test('detectActivePadType — a button press marks the pad active', () => {
-    assert.equal(
-        detectActivePadType([idPad('Xbox Wireless Controller (Vendor: 045e Product: 0b13)', [0, 1])]),
-        'xbox',
-    );
+test('trackActivePad — a button press picks the pad, and it stays picked after the release', () => {
+    trackActivePad([]);
+    assert.equal(trackActivePad([idPad(0, DS, [0, 0]), idPad(1, XBOX, [0, 1])]).index, 1);
+    assert.equal(trackActivePad([idPad(0, DS, [0, 0]), idPad(1, XBOX, [0, 0])]).index, 1);
 });
 
-test('detectActivePadType — stick deflection above the deadzone counts as activity too', () => {
-    assert.equal(
-        detectActivePadType([idPad('DualSense Wireless Controller (Vendor: 054c Product: 0ce6)', [], [0.9, 0])]),
-        'dualsense',
-    );
+test('trackActivePad — a stick pushed past AXIS_THRESHOLD is fresh input too', () => {
+    trackActivePad([]);
+    assert.equal(trackActivePad([idPad(0, DS, [0], [0, 0]), idPad(1, XBOX, [0], [0, 0.9])]).index, 1);
 });
 
-test('detectActivePadType — gives the type of the FIRST active pad', () => {
-    const pads = [
-        idPad('DualSense Wireless Controller (Vendor: 054c Product: 0ce6)', [0, 0]),
-        idPad('Xbox Wireless Controller (Vendor: 045e Product: 0b13)', [1, 0]),
-    ];
-    assert.equal(detectActivePadType(pads), 'xbox');
+test('trackActivePad — another pad\'s fresh press takes over; a held button / drifting stick does not take it back', () => {
+    trackActivePad([]);
+    trackActivePad([idPad(0, DS4, [1, 0], [0.8]), idPad(1, DS, [0, 0])]);
+    assert.equal(trackActivePad([idPad(0, DS4, [1, 0], [0.8]), idPad(1, DS, [0, 1])]).index, 1);
+    assert.equal(trackActivePad([idPad(0, DS4, [1, 0], [0.8]), idPad(1, DS, [0, 0])]).index, 1, 'pad 0 only holds what it held');
+    assert.equal(trackActivePad([idPad(0, DS4, [1, 1], [0.8]), idPad(1, DS, [0, 0])]).index, 0, 'a new button on pad 0');
+});
+
+test('trackActivePad — the pad in use disconnects -> null, and a pad later in its slot is not picked without a press', () => {
+    trackActivePad([]);
+    trackActivePad([idPad(0, DS, [1])]);
+    assert.equal(trackActivePad([]), null);
+    assert.equal(trackActivePad([idPad(0, XBOX, [0])]), null);
+});
+
+test('padType — the classified type of the pad, null for none', () => {
+    assert.equal(padType(idPad(0, XBOX)), 'xbox');
+    assert.equal(padType(idPad(0, DS)), 'dualsense');
+    assert.equal(padType(null), null);
 });
 
 // stickDirection — the left stick as one D-pad direction (up = negative y, like the Gamepad API).

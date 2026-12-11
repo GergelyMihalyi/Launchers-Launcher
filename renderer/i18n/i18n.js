@@ -4,7 +4,7 @@
 // every user-visible string goes through `tr('<area>.<name>')`; `hu` is COMPLETE. A new key: into BOTH tables. Background:
 // docs/dev/renderer/overview.md#html-building-and-i18n
 
-import { esc } from '../util.js';
+import { safeHtml } from '../util.js';
 import { I18N_EN } from './i18n-en.js';
 import { I18N_HU } from './i18n-hu.js';
 
@@ -44,6 +44,6 @@ export function tr(key, params) {
 // caller adds the leading space if needed.
 export function currentTag(text, opts) {
     const useParen = (opts && opts.paren) || text == null;
-    const shown = esc(text == null ? tr('lang.current') : text);
-    return `<span class="audio-current-tag">${useParen ? `(${shown})` : shown}</span>`;
+    const shown = text == null ? tr('lang.current') : text;
+    return safeHtml`<span class="audio-current-tag">${useParen ? `(${shown})` : shown}</span>`;
 }

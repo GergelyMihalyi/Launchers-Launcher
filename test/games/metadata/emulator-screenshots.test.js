@@ -37,6 +37,8 @@ test('retroarch — empty / `default` folder or `screenshots_in_content_dir` →
     const root = tmpDir('gl-es-ra-cfg-');
     writeFile(root, 'retroarch.cfg', 'screenshot_directory = "default"\n');
     assert.deepEqual(await names(shots.retroarchShotDirs(root, rom)), ['Mario-261204-101500.png']);
+    // the ROM's own folder may be a sleeping NAS: it is listed out of process (lib/dir-list-probe.js)
+    assert.equal((await shots.retroarchShotDirs(root, rom))[0].gameFolder, true);
     writeFile(root, 'retroarch.cfg', `screenshot_directory = "~/elsewhere"\nscreenshots_in_content_dir = "true"\n`);
     assert.deepEqual(await names(shots.retroarchShotDirs(root, rom)), ['Mario-261204-101500.png']);
     const sorted = tmpDir('gl-es-ra-sorted-');
@@ -50,6 +52,7 @@ test('retroarch — empty / `default` folder or `screenshots_in_content_dir` →
     writeFile(home, 'shots/Mario-261204-101500.png', 'png');
     writeFile(root, 'retroarch.cfg', 'screenshot_directory = "~/shots"\n');
     assert.deepEqual(await names(shots.retroarchShotDirs(root, rom, home)), ['Mario-261204-101500.png']);
+    assert.equal((await shots.retroarchShotDirs(root, rom, home))[0].gameFolder, false);
 });
 
 test('pcsx2 — by the serial in `<title>_<SERIAL>_<YYYYMMDDHHMMSS>.<ext>`, in `[Folders] Snapshots` + its "organize by game" subfolders', async () => {

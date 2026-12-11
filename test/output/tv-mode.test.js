@@ -1,15 +1,29 @@
 'use strict';
 
 // lib/output/tv-mode.js — restoring the desktop audio on TV-mode EXIT. `resolveDesktopSink`
-// is a pure decision helper; the no-op branch of `restoreDesktopAudio` (no desktop.sink) is covered too.
-// XDG_CONFIG_HOME to a temp directory BEFORE the `require` (like config.test.js).
+// is a pure decision helper; `restoreDesktopAudio` runs against a fake `pactl` on PATH (like audio.test.js).
+// XDG_CONFIG_HOME to a temp directory and PATH BEFORE the `require` (PACTL_OPTS copies `process.env` at require time).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { useTempConfigHome } = require('../helpers/fs.js');
+const path = require('node:path');
+const { useTempConfigHome, tmpDir } = require('../helpers/fs.js');
 
 const { reset } = useTempConfigHome('gl-tvmode-exit-');
+const pactlDir = tmpDir('fake-pactl-tv-');
+const stateDir = path.join(pactlDir, 'state');
+fs.mkdirSync(stateDir);
+fs.writeFileSync(path.join(pactlDir, 'pactl'), `#!/bin/bash
+S="${stateDir}"
+case "$1 $2" in
+    "list sinks") for n in $(cat "$S/sinks"); do printf 'Sink #1\\n\\tName: %s\\n' "$n"; done ;;
+    "get-default-sink ") cat "$S/default" ;;
+    "set-default-sink "*) printf '%s' "$2" > "$S/default" ;;
+    "list short") ;;
+esac
+`, { mode: 0o755 });
+process.env.PATH = `${pactlDir}:${process.env.PATH}`;
 const config = require('../../lib/config/config.js');
 const { resolveDesktopSink, restoreDesktopAudio } = require('../../lib/output/tv-mode.js');
 
@@ -65,6 +79,55 @@ test('resolveDesktopSink — empty/null input -> null', () => {
     assert.equal(resolveDesktopSink('', SINKS), null);
     assert.equal(resolveDesktopSink(null, SINKS), null);
     assert.equal(resolveDesktopSink(undefined, SINKS), null);
+});
+
+test('resolveDesktopSink — the prefix fallback never gives the sink being left (the TV on the same GPU)', () => {
+    const tv = 'alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra2';
+    const sinks = `Sink #42\n\tName: ${tv}\n`;
+    assert.equal(resolveDesktopSink('alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra3', sinks, tv), null);
+    assert.equal(resolveDesktopSink('alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra3', sinks), tv);
+});
+
+const TV = 'alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra2';
+const DESKTOP = 'alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra3';
+const setSinks = (names) => fs.writeFileSync(path.join(stateDir, 'sinks'), names.join('\n'));
+const setDefault = (name) => fs.writeFileSync(path.join(stateDir, 'default'), name);
+const getDefault = () => fs.readFileSync(path.join(stateDir, 'default'), 'utf8');
+
+test('restoreDesktopAudio — waits for the desktop monitor\'s own sink to come back, then switches to it', async () => {
+    reset();
+    config.set('display', { monitor: 'DP-3', desktop: { monitors: ['HDMI-A-1'], sink: DESKTOP } });
+    setSinks([TV]); setDefault(TV);
+    let sleeps = 0;
+    const sleep = async () => { sleeps += 1; if (sleeps === 2) setSinks([TV, DESKTOP]); };
+    const result = await restoreDesktopAudio(() => {}, { tries: 5, sleep });
+    assert.equal(result, DESKTOP);
+    assert.equal(getDefault(), DESKTOP);
+    assert.equal(sleeps, 2, 'stops polling once the sink is there');
+});
+
+test('restoreDesktopAudio — the desktop sink never comes back -> skipped, the TV sink is not "restored"', async () => {
+    reset();
+    config.set('display', { monitor: 'DP-3', desktop: { monitors: ['HDMI-A-1'], sink: DESKTOP } });
+    setSinks([TV]); setDefault(TV);
+    const logs = [];
+    const result = await restoreDesktopAudio((m) => logs.push(m), { tries: 3, sleep: async () => {} });
+    assert.equal(result, null);
+    assert.equal(getDefault(), TV);
+    assert.ok(logs.some((m) => /is not in the list — skipped/.test(m)), `log: ${logs.join(' | ')}`);
+});
+
+test('restoreDesktopAudio — the poll ends by its time budget even with tries left (slow pactl): the fallback still gets its turn', async () => {
+    reset();
+    config.set('display', { monitor: 'DP-3', desktop: { monitors: ['HDMI-A-1'], sink: DESKTOP } });
+    setSinks([TV, 'alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra4']); setDefault(TV);
+    let t = 0;
+    let sleeps = 0;
+    const sleep = async () => { sleeps += 1; t += 1000; };
+    const result = await restoreDesktopAudio(() => {}, { tries: 10, intervalMs: 500, budgetMs: 2500, sleep, now: () => t });
+    assert.equal(sleeps, 3, 'not the 9 sleeps the tries would allow');
+    assert.equal(result, 'alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra4', 'the renumbered sink by the prefix fallback');
+    assert.equal(getDefault(), 'alsa_output.pci-0000_0a_00.1.hdmi-stereo-extra4');
 });
 
 test('restoreDesktopAudio — no desktop.sink profile -> logged no-op, null', async () => {

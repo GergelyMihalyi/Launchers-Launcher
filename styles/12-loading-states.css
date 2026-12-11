@@ -23,9 +23,9 @@
 
 /* Launcher icon loader (renderer/util.js launcherLoaderHtml / loadingBlock): the icons of the active launchers in a row, lighting up one
    after another in a WAVE (`--i` = the icon's index → a staggered animation-delay). Only transform / opacity (the drop-shadow only at the
-   peak) → cheap. Color only from a token (--accent). The sizes are vh-clamp()s. FLICKER GUARD: the component fades in from opacity:0 with a 150 ms delay (pure CSS, no JS timer), so for panel loads of a
-   few ms the content replaces it before anything shows. `.launcher-loader-now` = no delay/fade (launch overlay, refresh, installer, BT
-   search: long and/or often redrawn places). */
+   peak) → cheap. Color only from a token (--accent). The sizes are vh-clamp()s. FLICKER GUARD: the component fades in from opacity:0
+   with a 150 ms delay (pure CSS, no JS timer), so for panel loads of a few ms the content replaces it before anything shows.
+   `.launcher-loader-now` = no delay/fade (launch overlay, refresh, installer, BT search: long and/or often redrawn places). */
 .launcher-loader {
     --loader-size: clamp(36px, 5vh, 90px);
     display: flex;

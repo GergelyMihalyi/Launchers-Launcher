@@ -93,10 +93,3 @@ test('extractPbpSerial — the PARAM.SFO DISC_ID in the gamedb\'s form + the pac
     fs.writeFileSync(bad, 'not a pbp');
     assert.deepEqual(extractPbpSerial(bad), { serial: null, title: null });
 });
-
-test('the library module re-exports the same readers', () => {
-    const lib = require('../../lib/launchers/duckstation-library.js');
-    assert.equal(lib.extractSerialFromDisc, extractSerialFromDisc);
-    assert.equal(lib.resolveCueDataFile, resolveCueDataFile);
-    assert.equal(lib.extractPbpSerial, extractPbpSerial);
-});

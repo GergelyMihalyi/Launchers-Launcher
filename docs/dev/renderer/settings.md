@@ -1,8 +1,14 @@
 # Settings panel, setup wizard, shared pickers
 
-Code: `renderer/settings/*` (`settings.js` = the frame, `settings-subview-kit.js` = the shared sub-view building blocks —
+Code: `renderer/settings/*` (`settings.js` = the frame — state, zones, the input dispatcher —, `settings-columns.js` = the two columns' drawing (the
+category list + the item list with the quick values, `settingsQuick`), `settings-columns-input.js` = the two columns' gamepad input, `settings-subview-kit.js` = the shared sub-view building blocks —
 `setSubviewFrame`, the hint chips, `renderSubviewError`, `renderFlatSections`, `settingsSwitchRow` —, `settings-list-subview.js` = the list
-sub-view factory, `settings-<id>.js` = one sub-view each),
+sub-view factory, the other shared pickers / factories (`settings-select`, `settings-toggle`, `settings-dir-browse`,
+`settings-simple-prefs`), `settings-menu.js`, `settings-search.js` — the frame and the kit stay in the folder's root; `<topic>/settings-<id>.js`
+= one sub-view each, by topic: `launchers/` (the launcher list, the add wizard, variants, ROM folders, order, updates), `games/` (view,
+frame generation, MangoHud, Proton, playtime, the emulator setup, ROM folder access), `devices/` (Bluetooth, controllers, Wi-Fi),
+`interface/` (look, language, keyboard layout, screen filter, tips, accessibility, feedback), `output/` (audio, the startup display,
+TV mode), `system/` (update, backups, transfer, diagnostics, log, power)),
 `renderer/setup-wizard/*` (`setup-wizard.js` core + one file per bigger step).
 
 ## Contents
@@ -29,9 +35,10 @@ category even after focus moved right).
 
 - **Eight categories** (`SETTINGS_GROUPS`; ordered by expected frequency; reorganised 2026-12-05, user decision): `sound`
   Sound (output, BT audio devices, volume step/limit, navigation sound) · `games` Games · `apps` Launchers · `devices`
-  Controllers (BT controllers, main controller, controls, rumble, idle disconnect, PS + Select) · `tv` TV mode (startup display
-  & audio, displays & TV/CEC, apps closed on entering, exit hold, start on controller / at login, always on top, do not
-  disturb) · `look` Appearance (size, colour scheme, language, keyboard layout, brightness, night mode, accessibility, tips — brightness / night mode only
+  Controllers (BT controllers, main controller, controls, the on-screen keyboard layout — moved here from Appearance 2026-12-10 to make
+  room —, rumble, idle disconnect, turn off on quit, PS + Select) · `tv` TV mode (startup display
+  & audio, displays & TV/CEC, exit hold, start on controller, apps to close on controller start — right under its switch —,
+  start at login, always on top, do not disturb) · `look` Appearance (size, colour scheme, game strip at the bottom, language, brightness, night mode, accessibility, tips — brightness / night mode only
   filter the launcher's own surface) · `energy` Power and network (Wi-Fi, Power management, Sleep timer, Auto sleep,
   Screensaver — the screensaver stays next to auto sleep: the two idle steps are set together) · `system` System (+ Clear
   cache: maintenance). Place a new item **by its role**; **at most 8 items per category** (`settings-views.test.js`).
@@ -42,7 +49,9 @@ category even after focus moved right).
 - **Navigation:** categories ▲▼ = switch category (the right side previews the item list live, without entering —
   the user's wording: "when I land on a main item, all its settings appear on the right"); ✕ = items zone (+
   `settingsItemsButtonStates = { cross: true }`, because the entering ✕ is still down and would otherwise enter the
-  sub-view too — fixed 2026-09-14); ○/PS = `closeSettings()`. Items ▲▼ = focus, ✕ = `enterSettingsItem()` — **or, on a
+  sub-view too — fixed 2026-09-14; ▶ likewise: `{ right: true, heldRight: true }` — the held ▶ that entered does not
+  step the focused row's quick value ◀▶, not even past the repeat delay, until released); ○/PS = `closeSettings()`.
+  Opening the panel (`enterStates: { cross: true, right: true }`) treats the sidebar menu's still held ✕ / ▶ the same way. Items ▲▼ = focus, ✕ = `enterSettingsItem()` — **or, on a
   yes/no row, flips its switch in place** (see below) —, ○/PS =
   `backToCategories()` (not closing). Content: the view's own handler, ○/PS = `backToSettingsMenu()` (back to the item
   list, not closing). **Only from the category list does ○/PS close the panel.** There is no live preview at
@@ -52,16 +61,16 @@ category even after focus moved right).
   `navList(gp, states, { count, move, onSelect, onBack })` — **a list sub-view gets all of the below from `createListSubview`**
   ([List subviews](#list-subviews)); the rules here are for the views with their own logic.
 - **Opening a sub-view = `setSubviewFrame({ title, hint?, skeleton? })`** (title + `subviewHint` + loading indicator in
-  one call; the `skeletonList(n)`'s `n` is dead). A hint that differs from the list's is written by the view itself.
+  one call). A hint that differs from the list's is written by the view itself.
 - `openXxxView()` async functions: after each `await`, (a) `if (settingsView !== '…') return` (a stale-render
   guard), (b) `if (!res.ok) { renderSubviewError('…'); return; }` — `list-*` handlers return `{ ok, items }`. Before the
-  `await`: `skeletonList()`. At 0 items: `emptyState(title, hint)`.
+  `await`: `loadingBlock()`. At 0 items: `emptyState(title, hint)`.
 - **Long lists scroll:** `.settings-panel { max-height … }` and `.settings-list { flex: 1; min-height: 0; overflow-y: auto
   }` (without `min-height: 0` a flex column would not shrink below its content); every `renderXxx()` ends with
   `scrollSettingsFocusIntoView()` (`requestAnimationFrame` + `scrollIntoView({ block: 'nearest' })` on
   `.settings-item.focused`) — **a new sub-view's render must call it**.
 - **HTML escape:** `renderXxx()` builds `innerHTML` from strings — any non-code text (device name, sink description,
-  launcher name) is escaped (prefer `safeHtml`; icon/SVG markup stays raw).
+  launcher name) is escaped — markup is built with `safeHtml` (icon/SVG markup as `rawHtml(...)`, renderer/overview.md).
 - **Related views share code:** `bt-headset` and `bt-controller` use one generic `openBtDeviceView(kind)` /
   `renderBtDeviceList(kind)` / `toggleBtDevice(kind)` / `handleBtDeviceInput(gp, kind)` quartet with per-kind state in
   `btState = { headset: {…}, controller: {…} }` (so edge states don't collide) — follow this when two views are 90 % the
@@ -76,7 +85,7 @@ category even after focus moved right).
 Two places: (1) a `SETTINGS_MENU` row `{ id, label, group }` in `settings-menu.js` (the menu tables; `settings.js` is the frame) (`group` an existing category; also the
 i18n keys `menu.<id>` **and** `menu.<id>.desc`), (2) **a simple preference view = one factory call in
 `renderer/settings/settings-simple-prefs.js`** (`createToggleSubview` / `createPrefSelectSubview` with `pref:` —
-[overview.md](overview.md#settings-view-factories)); anything with its own logic = `renderer/settings/settings-<id>.js` + its `<script src>` (after
+[overview.md](overview.md#settings-view-factories)); anything with its own logic = `renderer/settings/<topic>/settings-<id>.js` (the folder of its topic, above) + its `<script src>` (after
 `settings.js`, before `ipc.js`) that registers `SETTINGS_VIEWS['<id>'] = { open: openXxxView, handle: handleXxxInput }`
 (the registry is declared empty first in `settings.js`; the registering line stays a **literal**, which
 `test/contracts/settings-views.test.js` matches at source level). `enterSettingsItem()` / `handleSettingsInput()` work
@@ -92,7 +101,9 @@ where the small bugs came from: a missing `.catch`, a wrong hint, no stale guard
 
 - **the frame**: `tr(titleKey || 'menu.<id>')` + the hint (`hint`: the confirming verb's tr key, default `hint.select`; `null` = ▲▼ +
   back only, a read-only list; a function = the whole hint HTML) + the loader while `load()` is pending;
-- **the entry edge state** `{ cross: true }`, ▲▼ (`navList`, held = repeat), ○/PS = `backToSettingsMenu`;
+- **the entry edge state** `{ cross: true }`, ▲▼ (`navList`, held = repeat), ○/PS = `backToSettingsMenu`; a ▲▼ step only **moves the
+  `.focused` class** (`moveFocusedRow`, `settings-subview-kit.js`) — a full `render()` only when the row count no longer matches, a row is
+  armed or `busy()` (the add-launcher wizard's list steps do the same);
 - **`load()`** (also on `reload()`, e.g. "✕ = refresh"): after the `await` a **stale guard** (`settingsView !== id` → nothing is drawn);
   `{ ok: false }` **or a rejection** → `renderSubviewError(tr(errorKey))` (a rejection also goes to the log as `settings:<id>`);
 - **rows** (`rows(data)`, default `data.items`) or **`sections(data)`** (titled sections with one flat focus, `renderFlatSections`); no rows
@@ -101,9 +112,9 @@ where the small bugs came from: a missing `.catch`, a wrong hint, no stale guard
   `keyOf(row)` keeps it on the same row when `setData(data)` replaces the data (a push, the live sink refresh) — the pure rule is
   `listFocusAfter`;
 - **✕** = `onSelect(row, ctx)` — the focused row, or `null` on an empty / failed list (a refresh view reloads then too); `ctx` = `{ gp,
-  data, render, reload, setFocus }`; **`armed: { onConfirm, onImmediate?, isRowArmed? }`** turns the rows into 2-step ones (util.js
-  `createArmedActionList`: the 1st ✕ arms, the 2nd executes — power, settings backups, transfer, ROM permissions, clear cache);
-  `busy()` ignores ✕ while an action runs and shows `busyHtml()`; `input(gp, states, ctx)` = the view's extra buttons (the log's L2/R2 /
+  data, render, reload, setFocus }`; **`armed: { onConfirm, onImmediate?, isRowArmed? }`** turns the rows into 2-step ones
+  (`controller/armed-action-list.js` `createArmedActionList`: the 1st ✕ arms, the 2nd executes — power, settings backups, transfer,
+  ROM permissions, clear cache); `busy()` ignores ✕ while an action runs and shows `busyHtml()`; `input(gp, states, ctx)` = the view's extra buttons (the log's L2/R2 /
   □). The returned object: `open`, `handle`, `render`, `reload`, `setData`, `setFocus`, `data()`, `rows()`, `focusedRow()`, `armed`.
 
 On it: language, main controller, grid or list, playtime, log, audio output, button layout, launcher updates, power, settings backups,
@@ -139,7 +150,7 @@ mirrors input dispatch). **The `.settings-panel` base rule (`max-height: 82vh`, 
 ## Yes/no rows = a switch in the item list
 
 User decision (2026-12-02): a yes/no setting is changed **right in the item list** — no On/Off sub-view to
-step into. `settingsQuick(item)` (`settings.js`) asks the row's view for `isOn()`: `undefined` = not a switch (▸ sub-view),
+step into. `settingsQuick(item)` (`settings-columns.js`) asks the row's view for `isOn()`: `undefined` = not a switch (▸ sub-view),
 `null` = a switch still loading (dimmed `.pending`), `true`/`false` = its state. Such a row is drawn by `settingsSwitchRow()`:
 label + **`settingsSwitch(on)`** (`settings-toggle.js`) at the end; ✕ (and ▶) calls the view's `toggle()`, the
 hint says "Toggle". Which rows: every `createToggleSubview` without `warning` (start on login / controller connect, always on top,
@@ -179,7 +190,7 @@ a hidden `.sr-only` "On"/"Off" (the a11y announcer reads the row's text).
   ○·PS (`revert-startup-monitor`) work. Expiry/○ → the previous `display.monitor` is written back (null → delete)
   + **`startupOutputs.maybePowerOnTv()`** (the previous one may be the CEC TV, which could have been turned off
   during the countdown — it stayed dark live, 2026-09-24) + `displays.restoreActiveMonitors(prevActive)` (pure core
-  `activeLayoutArgs`); if the previous output is not connected, `revertRetryMs` (4 s) later one more try, then the
+  `activeLayoutPlan`); if the previous output is not connected, `revertRetryMs` (4 s) later one more try, then the
   visible monitor stays (also in the config; `monitor-config-reverted { kept: true }`). During a pending switch a
   newer choice keeps the **first** (proven visible) state as the restore target; `forceQuitCleanup` →
   `abandonPendingMonitor()` restores only the config, synchronously. **Serialised switching** (a live bug, 2026-09-24:
@@ -202,15 +213,19 @@ a hidden `.sr-only` "On"/"Off" (the a11y announcer reads the row's text).
   → auto-add; the IPC first runs `flatpak remote-add --user --if-not-exists flathub …` — on Fedora flathub is often only a
   system remote and a `--user install` would fail otherwise; `LC_ALL=C` + `flatpakErrorLine`; `flatpak-install-progress` /
   `-done` pushes; **on entry every edge key of `launcherInstall.states` is `true`** (`enterStates`)); otherwise `addLauncher(id)`. Detection
-  (`listLauncherCatalog()`) runs once on entry; `launchers-changed` rebuilds the rows from the **cached** catalog (focus
-  restored by id; "LAUNCHERS UPDATED" toast, else "ORDER SAVED"). **"＋ Add other program…"** =
+  (`listLauncherCatalog()`, `{ ok, items }` — a failed one shows `err.launcherCatalog`) runs once on entry; `launchers-changed` rebuilds the
+  rows from the **cached** catalog (focus restored by id; "LAUNCHERS UPDATED" toast, else "ORDER SAVED"). The list's HTML is the pure
+  `launchersListHtml` (`settings-launchers-list.js`); the sub-flows over it (folder path, □ row menu, add wizard, ROM flows, variant pick)
+  are ONE `LAUNCHERS_SUBFLOWS` table — the topmost open one both draws and takes the input. **"＋ Add other program…"** =
   `createLauncherAddFlow({ isActive, scroll, onClose })` (`settings-launcher-add.js`, lazily, own `buttonStates`; each step's title / hint /
-  HTML is one `LAUNCHER_ADD_STEP_VIEWS` row in `settings-launcher-add-views.js`): `source`
+  HTML is one `LAUNCHER_ADD_STEP_VIEWS` row in `settings-launcher-add-views.js`; the pure rules — id, filter, name guess, icon / category
+  choices, payload, the step tables — are `settings-launcher-add-rules.js`): `source`
   (installed app / type a command / pick a program from a folder) → `apps` (`list-installed-apps`: flatpak + native
   `.desktop`, icon thumbnails, `FLATPAK`/`SYSTEM` + `(ADDED)` badges; **△ = filter** with the docked live keyboard, ○
-  clears the filter first) **or** 3 `openKeyboard` steps (name → command → arguments) **or** `createDirBrowser` →
-  `find-launcher-executables { dir }` (no id: every executable in the folder) → pick → name (guessed from the file
-  name) → `preview`: a card preview (icon + name + command line, `--preview-accent` frame) + rows Add / Name / Icon (the
+  clears the filter first) **or** 3 `openKeyboard` steps (name → command → arguments; `askTypedLauncher`, `settings-launcher-add-typed.js`) **or** the folder source
+  (`createLauncherAddFolderSource`, `settings-launcher-add-folder.js` — its own `browse` / `exec` state behind the wizard's one `folder`
+  step): `createDirBrowser` → `find-launcher-executables { dir }` (no id: every executable in the folder) → pick → name (guessed from
+  the file name) → `preview`: a card preview (icon + name + command line, `--preview-accent` frame) + rows Add / Name / Icon (the
   program's own icon / none / `assets/icons/*`) / Category (◀▶ or ✕: Automatic = the main-side default, the built-in
   ones, the user sections — `launcherAddCategoryChoices`; the sidebar's "＋" tiles preset it via `openLauncherAddFor(category)`
   → `open({ category })`; the payload's `category` is stored by main only when it differs from the default) / Colour (◀▶
@@ -221,7 +236,7 @@ a hidden `.sr-only` "On"/"Off" (the a11y announcer reads the row's text).
   (`settings-launcher-row-menu.js`: `launcherRowMenu` + the lazily created flows; `launcherRowHasMenu`): "Switch variant" (only
   if both are present) · "Set folder manually…" · "Clear manual folder" (a `nativeCmd` entry) · the custom ROM source
   (`launcherCanHaveRomSource`) · "ROM folders…" (melonDS: `launcherHasRomDirs` → `createRomDirsFlow`,
-  `settings-melonds-rom-dirs.js`, the `melondsRomDirs` list); the catalog row shows the manual path. Both-installed → `openVariantPick(entry)` (Flatpak (RECOMMENDED) / Native,
+  `settings-melonds-rom-dirs.js`, the `melondsRomDirs` list); the catalog row shows the manual path. Both-installed → `openVariantPick(entry)` (`settings-launcher-variant-pick.js`; Flatpak (RECOMMENDED) / Native,
   `VARIANT_PICK_ORDER`) on the same `launchersViewButtonStates`.
 - **Launcher order** (`launcher-order`): grab-and-drop. A grabbed element is moved by ▲▼ in the `orderList` array (no
   wrapping); ✕ grabs/drops; ○/PS drops a held item, with empty hands `commitOrder()` (IPC only on a real change) +
@@ -244,11 +259,17 @@ a hidden `.sr-only` "On"/"Off" (the a11y announcer reads the row's text).
   (Version / System commands / Displays / Audio devices / BT headset / BT
   controllers / Launcher catalog) — plus "Last start", "Graphical platform", "Desktop environment", "ROM folder access". The action
   rows are a table (`DIAG_ACTIONS`: glyph, "running" badge, what ✕ does), not branches. Version
-  = `get-app-info` (`{ version, electron, node, chrome, gpu, ozone, desktop, formatDrift, backgroundErrors, … }`);
+  = `get-app-info` (`{ version, electron, node, chrome, gpu, ozone, desktop, formatDrift, backgroundErrors, execStats, … }`; the
+  "External commands" row = `execStatsSummary(execStats)`: the spawn rate per minute since start + the three most spawned,
+  [../infrastructure.md](../infrastructure.md#process-execution-and-logging); the "Installed copies" row = `installedCopiesRows(installedCopies)`:
+  UP TO DATE / NOT INSTALLED (neutral) / a `tag-warn` "DIFFERS: <names>" followed by one plain row per fix command — the copy names
+  through the `INSTALLED_COPY_KEYS` table, [../install-update.md](../install-update.md#installed-copies-the-drift-check));
   System commands = `get-selftest`, a missing row is a red `tag-warn` badge and the section ends with a **"＋ Install the
   missing ones"** row (✕ → `runHostPackageInstall()`; the wizard's "Done" step does the same with □ — `wizInstallMissing()`);
-  the rest re-call the existing `list*` IPCs. Sections are `{ ok, items }` ("QUERY FAILED" on `ok:false`). A new query = a new
-  `diagSections` object. Version history is the root `CHANGELOG.md`.
+  the rest re-call the existing `list*` IPCs. Sections are `{ ok, items }` ("QUERY FAILED" on `ok:false`), built from the query
+  results by `diagnosticsSections()` (`settings-diagnostics-sections.js`, with `execStatsSummary` / `installedCopiesRows`; the view's
+  state, actions and input stay in `settings-diagnostics.js`). A new query = a new section object there. Version history is the root
+  `CHANGELOG.md`.
 - **Log** (`log`): see [../infrastructure.md](../infrastructure.md#process-execution-and-logging); on entry the **newest** line
   is focused, ✕ = refresh; on a terminal-less kiosk it is the only way to see why something did not start.
 - **Update** (`update`, `system`): on entry `check-update` (`git fetch` + `status`/`rev-list HEAD..@{u}`/`diff --name-only`,
@@ -269,15 +290,16 @@ a hidden `.sr-only` "On"/"Off" (the a11y announcer reads the row's text).
 - **Sleep timer** (`sleep-timer`): Off/30/60/90 min through `navList`; **deliberately not in `config.json`** — it is a
   session-only state in the `createSystemPower()` closure (an auto-arming sleep timer at startup would be wrong on a kiosk;
   cleared on relaunch/crash-restart — accepted). A warning push (`sleep-timer-warning`) in the last minute; the reply
-  `sleep-timer-changed { minutes, endsAt }`. A persisted timer would be a separate decision.
+  `sleep-timer-changed { minutes, endsAt }`, pushed at its end too (also when a suspend outlived the deadline: no second suspend,
+  `lib/system-power.js`). A persisted timer would be a separate decision.
 - **Setup re-run** (`setup-rerun`): not a real view — its `open()` closes Settings and opens the wizard.
-- **Bluetooth devices** (`settings-bt.js` + the pairing questions in `settings-bt-pair.js`): [../devices.md](../devices.md#bluetooth),
-  [PIN pairing](../devices.md#pin-pairing). **Wi-Fi** (`settings-wifi.js`): [../devices.md](../devices.md#wi-fi-nmcli); **Save backup** (`settings-save-backup.js`, in System since 2026-12-06 — Games was full): see
+- **Bluetooth devices** (`settings-bt.js` + its list HTML in `settings-bt-list-html.js` + the pairing questions in `settings-bt-pair.js` + △ forget in
+  `settings-bt-forget.js`): [../devices.md](../devices.md#bluetooth), [PIN pairing](../devices.md#pin-pairing), [forgetting](../devices.md#forgetting-a-device). **Wi-Fi** (`settings-wifi.js` + connecting in `settings-wifi-connect.js`): [../devices.md](../devices.md#wi-fi-nmcli); **Save backup** (`settings-save-backup.js`, in System since 2026-12-06 — Games was full): see
   [../launchers/README.md](../launchers/README.md#save-backup); **Emulator setup** (`settings-emu-setup.js`, Games; also the
   launcher menu's "Emulator setup…" row of an emulator): game folder, BIOS folder, BIOS copy, RetroArch scan, the checklist — the
   actions are the `EMU_SETUP_ACTIONS` table, the checklist words the `EMU_CHECK_TEXT` literal-key table
   ([../emu-setup.md](../emu-setup.md#checklist)); **ROM-folder permissions** (`settings-rom-access.js`, in the Launchers
-  category since 2026-12-03 — it is a per-emulator flatpak setting); **Performance overlay** (`settings-mangohud.js` + its preview,
+  category since 2026-12-03 — it is a per-emulator flatpak setting); **Performance overlay** (`settings-mangohud.js` + its pure rows `settings-mangohud-rows.js` + its preview,
   value rows with ◀▶ and a second in-view list for the Custom elements: [../mangohud.md](../mangohud.md#settings-view)); **Proton**
   (`settings-proton.js`: the switch defaults on `createMultiToggleSubview`, rows from the pref's keys: [../proton.md](../proton.md)); **Games
   cache** (`settings-games-cache.js`, two-step confirm via `createArmedActionList`, whose `rows` may be a function and
@@ -289,14 +311,22 @@ a hidden `.sr-only` "On"/"Off" (the a11y announcer reads the row's text).
 
 On first start (`get-setup-state` → `{ done: false }`, asked by `main.js` `initLaunchers()` afterwards) a standalone fullscreen
 wizard (`#setupOverlay`, reusing `.settings-*` CSS) runs: **welcome → language → keyboard → launchers → game folder → startup monitor →
-audio device → main controller → controls → done** (`WIZ_SEQ`). Files: `renderer/setup-wizard/setup-wizard.js` (steps, input, commit),
-`wizard-keyboard.js`, `wizard-launchers.js`, `wizard-games-folder.js`, `wizard-controller.js` (the controller step's rows),
-`wizard-done.js`. A step's rows come from `wizRows()`; a step may add a note above them (`WIZ_STEP_NOTE`) and a preview below them
-(`WIZ_STEP_PREVIEW`, called with `wizFocus` — redrawn with every focus move). `wizStepInfo(i, skipped)` (pure, tested) returns
+audio device → main controller → controls → done** (`WIZ_SEQ`). Files: `renderer/setup-wizard/setup-wizard.js` (the core: state,
+overlay + loading, stepping, commit, input), `wizard-steps.js` (the pure step sequence: `WIZ_SEQ`, `wizStepInfo`, `wizStepFrom`,
+`wizListNote`), `wizard-render.js` (`renderWizStep` + the hint row), the steps' rows: `wizard-choice-steps.js` (language, startup
+monitor, audio device), `wizard-keyboard.js`, `wizard-launchers.js`, `wizard-games-folder.js`, `wizard-controller.js` (the controller
+step's rows), `wizard-done.js`. A step's rows come from `wizRows()` (one `WIZ_STEP_ROWS` builder per list step); a step may add a note
+above them (`WIZ_STEP_NOTE`) and a preview below them (`WIZ_STEP_PREVIEW`, called with `wizFocus` — redrawn with every focus move). `wizStepInfo(i, skipped)` (pure, tested) returns
 `{ id, counter }` — only the "k / n" counter, **without `tr()`** (the label is resolved
 by `wizStepLabel(id) => tr(WIZ_LABEL_KEY[id])`); the "real" steps are `WIZ_REAL`. A step can be **skipped by the state**
 (`wizSkippedSteps()`): it is jumped over both ways and not counted (`wizStepFrom(from, dir, skipped)`, pure). (The Layout and Theme steps went with the
 classic layout, 2026-12-02.)
+- **Loading:** the lists, the stored choices and the catalog come in one `Promise.all` (`base`), `get-emu-setup` apart (`emu` — its
+  game-folder probe waits up to 8 s on a sleeping NAS, and it held every list back). A step needs its queries (`WIZ_STEP_NEEDS`:
+  launchers / games / done both — the game-folder step's skip depends on `emu` —, monitor / sink / controller `base`): until they
+  answer it shows the loader and takes no ✕ / □ (`wizStepReady`), so the late answer can never overwrite a choice, and a ✕ click-through
+  cannot commit empty lists (it sent `mainController: null` and erased the stored main controller, 2026-12-09). A reopened wizard's
+  load counter drops the answers of the earlier opening.
 - The `controls` step shows only the
 `controlsHelpGridHtml()` grid (no focus; the panel is wider there via `:has(.controls-help)`, the e2e checks it fits without
 scrolling). The **"Done" step checks**: `wizCheckSummary(wizChoices, wizData)` → ⚠ rows for chosen-but-not-installed launchers
@@ -309,7 +339,8 @@ first, then the chosen launchers from Flathub in ONE transaction (`install-flatp
 - **Launchers step:** the `list-launcher-catalog` rows with ☑/☐ (common first, then installed); **✕ toggles** (does not advance),
   a "▸ Next" row advances. **Default ☑:** the installed `common` ones + the already active launchers. `wizData.addLaunchers`
   (catalog ids) → `finish-setup` → copied into `customLaunchers` (the renderer silences the `launchers-changed` toast with
-  `suppressLaunchersToast`). A not installed one has **two ways, side by side** (`wizard-launchers.js`, 2026-12-06): ☑ = the "Done"
+  `suppressLaunchersToast`; `finish-setup` answers an `addLaunchers` array with EXACTLY ONE push, even when nothing was new — a
+  re-run that added nothing used to leave the flag on, and it swallowed the next "order saved", 2026-12-09). A not installed one has **two ways, side by side** (`wizard-launchers.js`, 2026-12-06): ☑ = the "Done"
   step installs it from Flathub (the sub-line says "can be installed at the end"), or **□ = the path of a copy already on the
   machine** (AppImage, own build — the shared `createLauncherPathFlow`, see below); the **focused** not-installed row spells its □
   action out in its sub-line (`wizLauncherSub`, pure — test/setup-wizard/wizard-launchers.test.js), the hint bar too; the step note
@@ -346,6 +377,12 @@ first, then the chosen launchers from Flathub in ONE transaction (`install-flatp
   `close(null)` — closing without `gp` sets the still-held ✕ to `true` in the caller), the launcher-add flow and the manual
   launcher path. Optional `ui: { content, title, hint }` (DOM ids), `isActive()`, `scroll()` — the default is the Settings
   panel; the wizard supplies its own `#setup*` elements. **Do not write a new browser.**
+  **A listing is one request** (the `browse-dir` probe waits up to its timeout on a sleeping NAS): `isOpen()` is already true
+  while it is out (the loader stays, only ○ acts — it cancels the browser, `onClose(gp)`), an answer superseded by a newer
+  listing / `reset()` / `close()` is dropped (a load counter), and the fresh edge state is `{ cross: true, cancel: true }` (the ✕
+  that opened it or the ○ that came back from a caller's list — the launcher-path pick list — is inert until released). A caller
+  whose own data arrives while the browser is open **stores it and only skips its drawing** (`loadEmuSetup`, `openSaveBackupView`):
+  the browser's ○ then draws it — a view re-entered during a slow listing has nothing else.
 - **`createLauncherPathFlow({ viewId, ui, isActive, scroll, apply, onDone, onClose })`** (`settings-launcher-path.js`) →
   `{ open(entry), handle(gp), clear(entry, onCleared), isOpen(), reset() }`: `createDirBrowser` → in the chosen folder the main
   process looks for the program (`find-launcher-executables`) → one (name) match is taken at once, several / a `guess` → a

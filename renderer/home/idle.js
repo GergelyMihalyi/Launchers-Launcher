@@ -1,16 +1,20 @@
 // Idle screensaver: after X minutes of gamepad inactivity a black overlay where the icons of the active launchers spin and bounce + a faint,
-// ALSO bouncing clock (a static overlay is itself a burn-in risk on OLED). `lastInputAt`/`noteActivity(gp)` run at the start of
+// ALSO bouncing clock (a static overlay is itself a burn-in risk on OLED). The motion is compositor animations (renderer/home/attract-motion.js:
+// no JavaScript per frame — ~5 % CPU instead of the earlier rAF loop's ~16 %). `lastInputAt`/`noteActivity(gp)` run at the start of
 // `pollGamepad()` every frame — any button/stick movement resets it immediately. FOCUS-DEPENDENT: only starts and counts with a focused
-// window; on focus return it counts FROM ZERO (`resolveIdleFocus()` detects the edge). `isIdle`/`stepAxis`/`resolveIdleFocus` are pure
+// window; on focus return it counts FROM ZERO (`resolveIdleFocus()` detects the edge). `isIdle`/`resolveIdleFocus` are pure
 // (test/home/idle.test.js). Background: docs/dev/renderer/home.md#screensaver
 
+import { formatClock } from '../format.js';
 import { lastInputAt, setLastInputAt } from '../gamepad.js';
+import { sendHeartbeat } from '../heartbeat.js';
 import { launchers } from '../state.js';
-import { $, FALLBACK_ICON, formatClock } from '../util.js';
+import { $, FALLBACK_ICON } from '../util.js';
+import { animateBounce, animateSpin } from './attract-motion.js';
 import { checkIdlePower } from './idle-power.js';
 
 // The idle time is the Settings → Power and network → "Screensaver" picker (`idleTimeout` pref, in minutes, 0 = off) — loaded and refreshed by
-// renderer/ipc.js through `setIdleTimeoutMinutes()`. Default: 3 minutes.
+// renderer/ipc/pref-pushes.js through `setIdleTimeoutMinutes()`. Default: 3 minutes.
 export let idleMs = 3 * 60 * 1000;
 
 export function setIdleTimeoutMinutes(minutes) {
@@ -26,11 +30,15 @@ const ATTRACT_CLOCK_SPEED = 55; // px/s - the clock floats slower than the icons
 
 let idleVisible = false;
 let idleHadFocus = true; // whether the window was focused in the previous checkIdle() round (for edge detection)
-let attractIcons = [];
-let attractClock = null; // { el, x, y, vx, vy, w, h } - the bouncing clock (does not spin, readable)
-let attractClockText = '';
-let attractFrameHandle = null;
-let attractLastTs = null;
+/** @type {Animation[]} */
+let attractAnimations = []; // every running bounce / spin — cancelled on hide (an infinite animation outlives its removed element)
+let attractClockTimer = null; // the clock's text refresh (the motion is an animation, the text is not)
+let attractRespawn = null; // the `resize` listener while the screensaver is up: the bounce bounds are fixed per spawn
+
+// Is the screensaver up — the `idle` flag of the heartbeat (renderer/heartbeat.js).
+export function screensaverVisible() {
+    return idleVisible;
+}
 
 export function isIdle(lastInputAt, now, thresholdMs) {
     return now - lastInputAt >= thresholdMs;
@@ -45,17 +53,6 @@ export function resolveIdleFocus(hasFocus, hadFocus, now, lastInputAt) {
     return { run: true, hadFocus: true, lastInputAt };
 }
 
-// One axis (x OR y) step + "DVD logo" wall bounce: if the move would take the icon out of [0, boundMax - size], the position is clamped to
-// the bound and the velocity flips sign. Pure function (no DOM/Date.now) - `dt` and the velocity (`v`, px/s) are explicit parameters, so
-// it is deterministically testable.
-export function stepAxis(pos, v, dt, size, boundMax) {
-    let next = pos + v * dt;
-    const max = Math.max(0, boundMax - size);
-    if (next < 0) { next = 0; v = -v; }
-    else if (next > max) { next = max; v = -v; }
-    return { pos: next, v };
-}
-
 function randRange(min, max) {
     return min + Math.random() * (max - min);
 }
@@ -64,101 +61,73 @@ function randSigned(min, max) {
     return (Math.random() < 0.5 ? -1 : 1) * randRange(min, max);
 }
 
-// The icons of the active (actually launchable) launchers — the `launchers` global of renderer/state.js.
-function spawnAttractIcons() {
+// One bouncing mover: an X wrapper (`.attract-mover`, absolutely placed) > a Y wrapper > `content` — each axis its own triangle-wave
+// animation (renderer/home/attract-motion.js), so the content's own transform (the icon's spin) stays free. `width` × `height` = the
+// content's box (left out: measured after rendering); the speed is a random value in `speedMin`…`speedMax` per axis.
+function spawnMover(overlay, content, { width = 0, height = 0, speedMin, speedMax }) {
+    const mover = document.createElement('div');
+    mover.className = 'attract-mover';
+    const yBox = document.createElement('div');
+    yBox.appendChild(content);
+    mover.appendChild(yBox);
+    overlay.appendChild(mover);
+    const maxX = Math.max(0, window.innerWidth - (width || content.offsetWidth));
+    const maxY = Math.max(0, window.innerHeight - (height || content.offsetHeight));
+    const x = animateBounce(mover, 'X', randRange(0, maxX), randSigned(speedMin, speedMax), maxX);
+    const y = animateBounce(yBox, 'Y', randRange(0, maxY), randSigned(speedMin, speedMax), maxY);
+    for (const anim of [x, y]) if (anim) attractAnimations.push(anim);
+}
+
+// The icons of the active (actually launchable) launchers — the `launchers` global of renderer/state.js — + the clock.
+function spawnAttract() {
     const overlay = $('idleOverlay');
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    attractIcons = launchers.map((l) => {
-        const el = document.createElement('img');
-        el.className = 'attract-icon';
-        el.src = l.icon;
-        el.alt = '';
-        el.addEventListener('error', () => { el.src = FALLBACK_ICON; }, { once: true });
-        overlay.appendChild(el);
-        return {
-            el,
-            x: randRange(0, Math.max(0, w - ATTRACT_ICON_SIZE)),
-            y: randRange(0, Math.max(0, h - ATTRACT_ICON_SIZE)),
-            vx: randSigned(ATTRACT_SPEED_MIN, ATTRACT_SPEED_MAX),
-            vy: randSigned(ATTRACT_SPEED_MIN, ATTRACT_SPEED_MAX),
-            rot: randRange(0, 360),
-            vr: randSigned(ATTRACT_SPIN_MIN, ATTRACT_SPIN_MAX),
-        };
-    });
-    spawnAttractClock(overlay, w, h);
-    attractLastTs = null;
-    attractFrameHandle = requestAnimationFrame(attractTick);
-}
-
-// A discreet, faint clock next to the spinning icons - it BOUNCES too (a static clock would itself be a burn-in risk on OLED), but does
-// NOT spin (readability) and moves slower. Its size is measured after rendering (the font/`vh` clamp decides it).
-function spawnAttractClock(overlay, w, h) {
-    const el = document.createElement('div');
-    el.className = 'attract-clock';
-    attractClockText = formatClock(new Date());
-    el.textContent = attractClockText;
-    overlay.appendChild(el);
-    const cw = el.offsetWidth || 200;
-    const ch = el.offsetHeight || 80;
-    attractClock = {
-        el,
-        x: randRange(0, Math.max(0, w - cw)),
-        y: randRange(0, Math.max(0, h - ch)),
-        vx: randSigned(ATTRACT_CLOCK_SPEED * 0.8, ATTRACT_CLOCK_SPEED * 1.2),
-        vy: randSigned(ATTRACT_CLOCK_SPEED * 0.8, ATTRACT_CLOCK_SPEED * 1.2),
-        w: cw,
-        h: ch,
-    };
-}
-
-function attractTick(ts) {
-    if (attractLastTs === null) attractLastTs = ts;
-    // A possible big frame drop (tab switch, GC pause) is counted as at most 50 ms, so the icon does not "teleport" after a long pause.
-    const dt = Math.min(0.05, (ts - attractLastTs) / 1000);
-    attractLastTs = ts;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    for (const icon of attractIcons) {
-        const stepX = stepAxis(icon.x, icon.vx, dt, ATTRACT_ICON_SIZE, w);
-        icon.x = stepX.pos;
-        icon.vx = stepX.v;
-        const stepY = stepAxis(icon.y, icon.vy, dt, ATTRACT_ICON_SIZE, h);
-        icon.y = stepY.pos;
-        icon.vy = stepY.v;
-        icon.rot = (icon.rot + icon.vr * dt) % 360;
-        icon.el.style.transform = `translate(${icon.x}px, ${icon.y}px) rotate(${icon.rot}deg)`;
+    for (const l of launchers) {
+        const img = document.createElement('img');
+        img.className = 'attract-icon';
+        img.src = l.icon;
+        img.alt = '';
+        img.addEventListener('error', () => { img.src = FALLBACK_ICON; }, { once: true });
+        spawnMover(overlay, img, {
+            width: ATTRACT_ICON_SIZE, height: ATTRACT_ICON_SIZE, speedMin: ATTRACT_SPEED_MIN, speedMax: ATTRACT_SPEED_MAX,
+        });
+        const spin = animateSpin(img, randRange(0, 360), randSigned(ATTRACT_SPIN_MIN, ATTRACT_SPIN_MAX));
+        if (spin) attractAnimations.push(spin);
     }
-    if (attractClock) {
-        const c = attractClock;
-        const sx = stepAxis(c.x, c.vx, dt, c.w, w);
-        c.x = sx.pos; c.vx = sx.v;
-        const sy = stepAxis(c.y, c.vy, dt, c.h, h);
-        c.y = sy.pos; c.vy = sy.v;
-        c.el.style.transform = `translate(${c.x}px, ${c.y}px)`;
+    // A discreet, faint clock - it BOUNCES too (a static clock would itself be a burn-in risk on OLED), but does NOT spin (readability) and
+    // moves slower. Its size is measured after rendering (the font / `vh` clamp decides it); the text is checked once a second.
+    const clock = document.createElement('div');
+    clock.className = 'attract-clock';
+    clock.textContent = formatClock(new Date());
+    spawnMover(overlay, clock, { speedMin: ATTRACT_CLOCK_SPEED * 0.8, speedMax: ATTRACT_CLOCK_SPEED * 1.2 });
+    attractClockTimer = setInterval(() => {
         const t = formatClock(new Date());
-        if (t !== attractClockText) { attractClockText = t; c.el.textContent = t; }
-    }
-    attractFrameHandle = requestAnimationFrame(attractTick);
+        if (clock.textContent !== t) clock.textContent = t;
+    }, 1000);
 }
 
-function stopAttractIcons() {
-    if (attractFrameHandle) { cancelAnimationFrame(attractFrameHandle); attractFrameHandle = null; }
+function stopAttract() {
+    for (const anim of attractAnimations) anim.cancel();
+    attractAnimations = [];
+    if (attractClockTimer) { clearInterval(attractClockTimer); attractClockTimer = null; }
     $('idleOverlay').innerHTML = '';
-    attractIcons = [];
-    attractClock = null;
 }
 
 function showIdleOverlay() {
     idleVisible = true;
-    spawnAttractIcons();
+    spawnAttract();
+    // A resolution change under the screensaver (TV mode, a monitor hot-plug): the bounce bounds are per spawn → spawn again.
+    attractRespawn = () => { stopAttract(); spawnAttract(); };
+    window.addEventListener('resize', attractRespawn);
     $('idleOverlay').classList.add('visible');
+    sendHeartbeat(); // main hears the screensaver change at once
 }
 
 function hideIdleOverlay() {
     idleVisible = false;
-    stopAttractIcons();
+    if (attractRespawn) { window.removeEventListener('resize', attractRespawn); attractRespawn = null; }
+    stopAttract();
     $('idleOverlay').classList.remove('visible');
+    sendHeartbeat();
 }
 
 // The launcher window lost the focus (blur - hiding on a game launch, or another window came forward). `checkIdle()` is a no-op from
@@ -170,20 +139,24 @@ export function onLauncherBlur() {
     if (idleVisible) hideIdleOverlay();
 }
 
+// `true` = the screensaver was hidden by input in this frame: the caller swallows that press (it only woke the screen).
+/** @returns {boolean} */
 export function checkIdle() {
     // The screensaver ONLY counts/starts with a focused window. `document.hasFocus()` covers both the "hidden (game running)" AND the "another
     // window is in front" cases; on focus return `resolveIdleFocus` resets `lastInputAt` to `now` -> a fresh count.
-    const f = resolveIdleFocus(document.hasFocus(), idleHadFocus, Date.now(), lastInputAt);
+    const now = performance.now(); // the monotonic clock of `lastInputAt` (renderer/gamepad.js)
+    const f = resolveIdleFocus(document.hasFocus(), idleHadFocus, now, lastInputAt);
     idleHadFocus = f.hadFocus;
     setLastInputAt(f.lastInputAt);
     // Idle suspend / controller disconnect (renderer/home/idle-power.js) — the same focus decision and timestamp, regardless of whether the
     // screensaver is on or off.
-    checkIdlePower(f.run, Date.now(), lastInputAt);
+    checkIdlePower(f.run, now, lastInputAt);
     if (!f.run || !idleMs) {
         if (idleVisible) hideIdleOverlay();
-        return;
+        return false;
     }
-    const idle = isIdle(lastInputAt, Date.now(), idleMs);
+    const idle = isIdle(lastInputAt, now, idleMs);
     if (idle && !idleVisible) showIdleOverlay();
-    else if (!idle && idleVisible) hideIdleOverlay();
+    else if (!idle && idleVisible) { hideIdleOverlay(); return true; }
+    return false;
 }

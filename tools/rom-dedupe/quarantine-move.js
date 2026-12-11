@@ -39,7 +39,12 @@ function moveFile(from, to) {
         fs.rmSync(to, { force: true });
         throw new Error(`copy size differs: ${to}`);
     }
-    fs.unlinkSync(from);
+    try {
+        fs.unlinkSync(from);
+    } catch (err) {
+        fs.rmSync(to, { force: true }); // a read-only ROM share: the copy would stay in the run folder, untracked
+        throw err;
+    }
     return { copied: true };
 }
 
@@ -60,7 +65,8 @@ function appendLine(runDir, obj) {
 }
 
 /**
- * Moves one surplus copy into the run and records it. The copy that stays must still be there.
+ * Moves one surplus copy into the run and records it. The copy that stays must still be there — before AND after the move (a path
+ * of the same file the plan did not catch would take it along: the move is undone then).
  * @param {string} runDir
  * @param {{ file: string, keeper: string, refs: Array<{ playlist: string, path: string }> }} move
  */
@@ -68,6 +74,10 @@ function quarantineFile(runDir, move) {
     if (!fs.existsSync(move.keeper)) throw new Error(`the copy that stays is gone: ${move.keeper}`);
     const to = quarantinePath(runDir, move.file);
     const { copied } = moveFile(move.file, to);
+    if (!fs.existsSync(move.keeper)) {
+        moveFile(to, move.file);
+        throw new Error(`the copy that stays went with the move (the same file by another path?): ${move.keeper}`);
+    }
     const refs = move.refs.map((r) => ({ playlist: r.playlist, path: r.path }));
     appendLine(runDir, { type: 'move', from: move.file, to, keeper: move.keeper, refs });
     return { to, copied };

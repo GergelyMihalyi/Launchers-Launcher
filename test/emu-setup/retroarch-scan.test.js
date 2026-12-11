@@ -4,20 +4,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
-const { tmpDir, mkdirp, writeFile } = require('../helpers/fs.js');
 const { retroarchScanTargets, createRetroarchScanner } = require('../../lib/emu-setup/retroarch-scan.js');
 
 test('retroarchScanTargets — the RetroArch systems with something in them, not the ones of an added standalone emulator', () => {
-    const root = tmpDir();
-    writeFile(root, 'snes/a.sfc', 'x');
-    writeFile(root, 'psx/b.chd', 'x');
-    writeFile(root, 'gba/.hidden', 'x');
-    mkdirp(path.join(root, 'nes'));
-    assert.deepEqual(retroarchScanTargets(root, ['retroarch']).map((t) => t.folder).sort(), ['psx', 'snes']);
-    assert.deepEqual(retroarchScanTargets(root, ['retroarch', 'duckstation']).map((t) => t.folder), ['snes']);
-    assert.deepEqual(retroarchScanTargets(root, [])[0].system, 'Sony - PlayStation');
-    assert.deepEqual(retroarchScanTargets('', ['retroarch']), []);
+    const root = '/g';
+    const counts = { snes: 1, psx: 3, gba: 0, nes: 0 };
+    assert.deepEqual(retroarchScanTargets(root, ['retroarch'], counts).map((t) => t.folder).sort(), ['psx', 'snes']);
+    assert.deepEqual(retroarchScanTargets(root, ['retroarch', 'duckstation'], counts).map((t) => t.folder), ['snes']);
+    assert.deepEqual(retroarchScanTargets(root, [], counts)[0], { folder: 'psx', dir: '/g/psx', system: 'Sony - PlayStation' });
+    assert.deepEqual(retroarchScanTargets('', ['retroarch'], counts), []);
 });
 
 test('scan — the flatpak variant runs `flatpak run … --scan=<dir>` per folder, one run at a time; a failure is counted', async () => {

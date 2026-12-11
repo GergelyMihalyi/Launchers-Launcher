@@ -1,9 +1,10 @@
 // Full-screen overlays: launch loading bar, TV-mode exit progress, volume bar. DOM manipulation only, minimal state (volume hide timer).
 
 import { btnGlyph } from './controller/controller-labels.js';
+import { formatDuration } from './format.js';
 import { tr } from './i18n/i18n.js';
 import { setLaunchSessionName } from './state.js';
-import { $, fileUrl, formatDuration, loadingBlock } from './util.js';
+import { $, fileUrl, loadingBlock } from './util.js';
 
 // `launcherId` (optional): id of the launched launcher — its icon is highlighted in the icon loader ("what is starting"). For a game launch
 // `kind` (steam/heroic/retroarch/…) matches the launcher id; if there is no such launcher, nothing is highlighted, the wave runs anyway.
@@ -64,9 +65,10 @@ export function playtimeReminderText(summary, hours, t = tr, fmt = formatDuratio
     return t('toast.playtimeReminder', { time: fmt(today) });
 }
 
-// The game exited, main is bringing the launcher back (`launcher-returning` push, ~1.5 s before `app-closed`): the loading screen stays
-// (it covers the desktop), but without the "<name> STARTING..." text and the "hold ○ = cancel" row — and the cancel input is off
-// (`loadingReturning`, read by gamepad.js handleLaunchCancelInput).
+// The game took the screen (the launcher stepped behind it) or exited / failed (main brings the launcher back, `app-closed` follows) — the
+// `launcher-returning` push: whatever of the launcher shows from now on is the way back. The loading screen stays (it covers the desktop),
+// but without the "<name> STARTING..." text and the "hold ○ = cancel" row — and the cancel input is off (`loadingReturning`, read by
+// launching.js handleLaunchCancelInput).
 export let loadingReturning = false;
 export function showLoadingReturning() {
     loadingReturning = true;
@@ -103,7 +105,7 @@ export function showExitLabel() {
 
 // Volume (L1/R1)
 let volumeHideTimeout = null;
-// L1/R1 step in % — Settings → Sound → "Volume step" (`volumeStep` pref); loaded/refreshed by renderer/ipc.js. The cap
+// L1/R1 step in % — Settings → Sound → "Volume step" (`volumeStep` pref); loaded/refreshed by renderer/ipc/pref-pushes.js. The cap
 // (`volumeMax`) is applied by main.
 export let volumeStep = 5;
 /** @param {typeof volumeStep} v */

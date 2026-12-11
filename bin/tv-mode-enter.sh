@@ -13,7 +13,7 @@
 # Sidecar format (one per line):
 #   flatpak <app-id>         flatpak kill <id>   (stops the whole flatpak sandbox)
 #   native  <process-name>   pkill -TERM -x <name>   (EXACT name match, never -f!)
-#   cmd     <shell-command>  bash -lc '<command>'
+#   cmd     <shell-command>  bash -lc '<command>'   (stdin /dev/null, at most CMD_TIMEOUT_SEC)
 #
 # ⚠️ There is INTENTIONALLY NO `pkill -f <pattern>` fallback: a user pattern (e.g. "vscode")
 # would also match system (non-flatpak) apps and kill them. `flatpak kill` stops the
@@ -22,11 +22,25 @@
 set -uo pipefail
 
 LOG="$HOME/.local/share/launchers-launcher-bt-trigger.log"
+# The BT trigger's log (it calls this script): the same cap and `.1` rotation as
+# bin/launchers-launcher-bt-trigger.sh, checked before every append here too — so the file stays
+# bounded when only this script writes it (a `cmd` line's output included).
+LOG_MAX=$((1024 * 1024))
 SIDECAR="$HOME/.local/share/launchers-launcher-tvmode"
 SOCKET="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/launchers-launcher.sock"
 UID_NUM="$(id -u)"
+# A `cmd` line's time limit (then SIGTERM, 5 s later SIGKILL): a hanging command must not hold the launcher's start back.
+CMD_TIMEOUT_SEC="${TV_MODE_CMD_TIMEOUT:-60}"
+# The pause between closing the programs and starting the launcher (0 in the tests).
+SETTLE_SEC="${TV_MODE_SETTLE_SEC:-1}"
 
-log() { printf '[%s] tv-mode-enter: %s\n' "$(date -Is)" "$1" >> "$LOG"; }
+rotate_log() {
+    if [ -f "$LOG" ] && [ "$(stat -c%s "$LOG" 2>/dev/null || echo 0)" -gt "$LOG_MAX" ]; then
+        mv -f "$LOG" "$LOG.1" 2>/dev/null || true
+    fi
+}
+
+log() { rotate_log; printf '[%s] tv-mode-enter: %s\n' "$(date -Is)" "$1" >> "$LOG"; }
 
 # `cmd` lines run a shell command: only if the sidecar is ours (owned by the user) and
 # neither group nor others can write it. flatpak/native lines
@@ -40,8 +54,8 @@ sidecar_trusted() {
 
 close_flatpak() {
     local app="$1"
-    if flatpak ps --columns=application 2>/dev/null | grep -qx "$app"; then
-        flatpak kill "$app" 2>/dev/null || true
+    if timeout 10 flatpak ps --columns=application 2>/dev/null | grep -qxF -- "$app"; then
+        timeout 10 flatpak kill "$app" 2>/dev/null || true
         log "flatpak kill $app"
     fi
 }
@@ -66,7 +80,8 @@ if [ -s "$SIDECAR" ]; then
     log "entering — closing programs ($SIDECAR)"
     ALLOW_CMD=1
     sidecar_trusted || { ALLOW_CMD=0; log "the sidecar is not trusted (not ours / writable by others) — cmd lines are skipped"; }
-    while IFS= read -r line || [ -n "$line" ]; do
+    # The sidecar on fd 3, not stdin: nothing a line runs can read (swallow) the lines after it.
+    while IFS= read -r line <&3 || [ -n "$line" ]; do
         [ -z "$line" ] && continue
         case "$line" in \#*) continue ;; esac
         kind="${line%% *}"
@@ -81,15 +96,20 @@ if [ -s "$SIDECAR" ]; then
             cmd)
                 if [ "$ALLOW_CMD" != 1 ]; then log "cmd skipped (untrusted sidecar): $rest"; continue; fi
                 # `bash -lc` for the login shell's PATH/functions (e.g. `dev` from .bashrc) —
-                # NOT `su`, that would ask for a password from a non-root process.
-                bash -lc "$rest" >> "$LOG" 2>&1 \
-                    && log "cmd OK: $rest" || log "cmd failed / did not run: $rest"
+                # NOT `su`, that would ask for a password from a non-root process. stdin is /dev/null: a command
+                # that reads it (read, ssh, ffmpeg, mpv …) gets EOF instead of waiting.
+                rotate_log
+                timeout --kill-after=5 "$CMD_TIMEOUT_SEC" bash -lc "$rest" < /dev/null >> "$LOG" 2>&1
+                rc=$?
+                if [ "$rc" -eq 0 ]; then log "cmd OK: $rest"
+                elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then log "cmd timed out (${CMD_TIMEOUT_SEC} s): $rest"
+                else log "cmd failed / did not run (exit code $rc): $rest"; fi
                 ;;
             *)
                 log "unknown sidecar line: $line"
                 ;;
         esac
-    done < "$SIDECAR"
+    done 3< "$SIDECAR"
 else
     log "entering — no program to close (empty/missing sidecar)"
 fi
@@ -98,8 +118,9 @@ fi
 # No "already running?" check here: the watcher skips the message itself while the launcher's lock PID lives
 # (bin/launchers-launcher-watcher.sh). A process-name match could not tell them apart — the bt-trigger's and the
 # watcher's own command lines contain the name too.
-sleep 1
+sleep "$SETTLE_SEC"
 if command -v ncat >/dev/null 2>&1; then
+    rotate_log
     if echo "launch" | ncat --send-only -U "$SOCKET" 2>>"$LOG"; then
         log "launch message sent ($SOCKET)"
     else

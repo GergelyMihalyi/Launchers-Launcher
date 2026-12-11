@@ -1,7 +1,7 @@
 'use strict';
 
 // lib/frame-gen/lsfg-flatpak.js — the sandbox check and the extension install of lsfg-vk (the shared VulkanLayer branch parser:
-// test/flatpak.test.js).
+// test/flatpak/flatpak-vulkan-layer.test.js).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

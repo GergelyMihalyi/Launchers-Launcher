@@ -58,7 +58,7 @@ async function fileIdentity(file, { whole = false } = {}) {
     }
     const own = members.get('');
     const signature = isZip && own ? `zip ${own.crc}:${own.size}` : signatureOf(members);
-    return { ok: true, signature, size: stat.size, members };
+    return { ok: true, signature, size: stat.size, members, inode: `${stat.dev}:${stat.ino}` };
 }
 
 module.exports = { fileIdentity, signatureOf };

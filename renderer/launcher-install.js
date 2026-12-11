@@ -1,13 +1,16 @@
-// In-app flatpak installer overlay: ✕ on a not-installed catalog row of the Launchers subview → `openLauncherInstall(entry)`; "Install" →
+// In-app flatpak installer overlay: ✕ on a not-installed catalog row of the Launchers subview, or on the "Install from Flathub" row of a
+// missing launcher's launcher menu (renderer/home/card-menu.js) → `openLauncherInstall(entry, ownerStates, ownerKeys)`; "Install" →
 // `install-flatpak` IPC, the % lines arrive on the `flatpak-install-progress` push (`liInstallProgress`/`liInstallDone`); success → main
-// auto-adds + `launchers-changed`; a failure shows its reason (`errorKey`) with "Try again" / "Close".
+// auto-adds + `launchers-changed` (an already added launcher: its variant repair + install recheck); a failure shows its reason
+// (`errorKey`) with "Try again" / "Close".
 
-import { BTN, edge } from './controller/controller-edge.js';
+import { BTN, edge, edgePressed } from './controller/controller-edge.js';
 import { btnIcon } from './controller/controller-labels.js';
+import { createOverlay } from './controller/overlay-lifecycle.js';
 import { feedback } from './feedback.js';
 import { tr } from './i18n/i18n.js';
 import { showStatus } from './toast.js';
-import { $, createOverlay, esc, loadingBlock, rawHtml, safeHtml } from './util.js';
+import { $, loadingBlock, rawHtml, safeHtml } from './util.js';
 
 export let liEntry = null;          // { id, name, flathubId }
 export let liState = 'confirm';     // 'confirm' | 'running' | 'done' | 'error'
@@ -16,17 +19,18 @@ let liError = '';            // flatpak's own line (shown under the reason)
 /** @type {{ errorKey: string, params: Record<string, string> } | null} */
 let liReason = null;
 let liFocus = 0;             // 0 = Install / Try again, 1 = Cancel / Close
-let liOwnerStates = null;    // the calling subview's *ButtonStates (syncEdge on close)
+let liOwnerStates = null;    // the caller's edge states (syncEdge on close): a subview's *ButtonStates / the home screen's buttonStates
+let liOwnerKeys = ['cross', 'cancel'];
 
-// Lifecycle on the shared `createOverlay` (renderer/util.js).
+// Lifecycle on the shared `createOverlay` (renderer/controller/overlay-lifecycle.js).
 export const launcherInstall = createOverlay({
     elementId: 'launcherInstallOverlay',
     // The X that selected the row may STILL be held — every edge key is set to "pressed" so they only fire on release + a fresh press.
     // Without this the confirm screen "skips".
     enterStates: { cross: true, close: true, cancel: true, up: true, down: true },
-    // The calling subview's (Launchers) button watching did not run while the installer was open.
-    syncOnClose: () => ({ states: liOwnerStates, keys: ['cross', 'cancel'] }),
-    onOpen: (entry, ownerStates) => {
+    // The caller's button watching did not run while the installer was open.
+    syncOnClose: () => ({ states: liOwnerStates, keys: liOwnerKeys }),
+    onOpen: (entry, ownerStates, ownerKeys) => {
         liEntry = entry;
         liState = 'confirm';
         liPct = 0;
@@ -34,13 +38,16 @@ export const launcherInstall = createOverlay({
         liReason = null;
         liFocus = 0;
         liOwnerStates = ownerStates || null;
+        liOwnerKeys = ownerKeys || ['cross', 'cancel'];
         renderLauncherInstall();
     },
 });
 
-export function openLauncherInstall(entry, ownerStates) {
+// `ownerKeys`: the caller's edge keys synced on close (the Launchers subview: ✕ / ○; the home screen: HOME_EDGE_KEYS).
+/** @param {{ id: string, name: string, flathubId: string }} entry @param {object} [ownerStates] @param {string[]} [ownerKeys] */
+export function openLauncherInstall(entry, ownerStates, ownerKeys) {
     if (!entry) return;
-    launcherInstall.open(entry, ownerStates);
+    launcherInstall.open(entry, ownerStates, ownerKeys);
 }
 
 function closeLauncherInstall(gp) { launcherInstall.close(gp); }
@@ -53,12 +60,12 @@ export function renderLauncherInstall() {
         // bar/% is patched.
         let run = c.querySelector('.li-running');
         if (!run) {
-            c.innerHTML = `<div class="li-running">${loadingBlock('md', { immediate: true })}`
-                + `<div class="li-status">${esc(tr('li.installing'))}</div>`
+            c.innerHTML = safeHtml`<div class="li-running">${rawHtml(loadingBlock('md', { immediate: true }))}`
+                + safeHtml`<div class="li-status">${tr('li.installing')}</div>`
                 + '<div class="li-bar"><div class="li-bar-fill"></div></div>'
                 + '<div class="li-pct"></div></div>';
             run = c.querySelector('.li-running');
-            $('launcherInstallHint').innerHTML = `<span>${esc(tr('li.pleaseWait'))}</span>`;
+            $('launcherInstallHint').innerHTML = safeHtml`<span>${tr('li.pleaseWait')}</span>`;
         }
         const fill = /** @type {HTMLElement} */ (run.querySelector('.li-bar-fill'));
         fill.classList.toggle('li-bar-indeterminate', liPct <= 0);
@@ -69,8 +76,8 @@ export function renderLauncherInstall() {
         return;
     }
     if (liState === 'done') {
-        c.innerHTML = `<div class="li-status">${esc(tr('li.done'))}</div>`;
-        $('launcherInstallHint').innerHTML = `<span>${btnIcon('confirm')} / ${btnIcon('back')} ${esc(tr('hint.close'))}</span>`;
+        c.innerHTML = safeHtml`<div class="li-status">${tr('li.done')}</div>`;
+        $('launcherInstallHint').innerHTML = safeHtml`<span>${rawHtml(btnIcon('confirm'))} / ${rawHtml(btnIcon('back'))} ${tr('hint.close')}</span>`;
         return;
     }
     if (liState === 'error') {
@@ -81,14 +88,14 @@ export function renderLauncherInstall() {
             + liRows(tr('li.retry'), tr('li.close'));
     } else {
         // confirm
-        c.innerHTML = `<div class="li-status">${esc(tr('li.confirm'))}</div>`
-            + `<div class="li-cmd">flatpak install flathub ${esc(liEntry ? liEntry.flathubId : '')}</div>`
+        c.innerHTML = safeHtml`<div class="li-status">${tr('li.confirm')}</div>`
+            + safeHtml`<div class="li-cmd">flatpak install flathub ${liEntry ? liEntry.flathubId : ''}</div>`
             + liRows(tr('li.install'), tr('li.cancel'));
     }
-    $('launcherInstallHint').innerHTML = `
-        <span>▲▼ ${esc(tr('hint.nav'))}</span>
-        <span>${btnIcon('confirm')} ${esc(tr('hint.select'))}</span>
-        <span>${btnIcon('back')} ${esc(tr('hint.close'))}</span>`;
+    $('launcherInstallHint').innerHTML = safeHtml`
+        <span>▲▼ ${tr('hint.nav')}</span>
+        <span>${rawHtml(btnIcon('confirm'))} ${tr('hint.select')}</span>
+        <span>${rawHtml(btnIcon('back'))} ${tr('hint.close')}</span>`;
 }
 
 /** The two choice rows (confirm: Install / Cancel; error: Try again / Close). @param {string} first @param {string} second */
@@ -97,7 +104,7 @@ function liRows(first, second) {
         + safeHtml`<div class="settings-item ${liFocus === 1 ? 'focused' : ''}"><span class="bt-name">${second}</span></div>`;
 }
 
-// Called by renderer/ipc.js on the flatpak-install-progress / -done pushes.
+// Called by renderer/ipc/home-pushes.js on the flatpak-install-progress / -done pushes.
 export function liInstallProgress(data) {
     if (!launcherInstall.isOpen() || !liEntry || data.id !== liEntry.id) return;
     liPct = Math.max(liPct, Math.min(100, data.pct | 0));
@@ -135,7 +142,7 @@ export function handleLauncherInstallInput(gp) {
     if (liState === 'running') return; // main allows one install at a time
     if (liState === 'done') {
         edge(launcherInstall.states, 'close',
-            gp.buttons[BTN.cross]?.pressed || gp.buttons[BTN.circle]?.pressed || gp.buttons[BTN.ps]?.pressed,
+            edgePressed(gp, 'cross') || edgePressed(gp, 'cancel'),
             () => closeLauncherInstall(gp));
         return;
     }
@@ -146,6 +153,6 @@ export function handleLauncherInstallInput(gp) {
         if (liFocus === 1) closeLauncherInstall(gp);
         else startLauncherInstall();
     });
-    edge(launcherInstall.states, 'cancel', gp.buttons[BTN.circle]?.pressed || gp.buttons[BTN.ps]?.pressed,
+    edge(launcherInstall.states, 'cancel', edgePressed(gp, 'cancel'),
         () => closeLauncherInstall(gp));
 }

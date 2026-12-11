@@ -13,8 +13,8 @@ const { tmpDir } = require('../helpers/fs.js');
 const {
     parsePlaylist, countPlaylistItems, countPlaylistGames, playlistLabels, systemNameFromFile, listPlaylistFiles,
     findSystemCounts, findSystemCountsCached, findGamesForSystem, findAllGames,
-    coreForSystem, systemsForCore, isSystemDirName, corePathForSystem, retroarchThumbnailLabel, resolveRetroarchThumbnail,
-    libretroThumbnailUrl, ensureRecentThumbnails, MAX_PLAYLIST_BYTES, installedCoreForSystem, coreInfoDatabases,
+    isSystemDirName, retroarchThumbnailLabel, resolveRetroarchThumbnail,
+    ensureRecentThumbnails, MAX_PLAYLIST_BYTES,
 } = require('../../lib/launchers/retroarch-library.js');
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -217,18 +217,7 @@ test('findGamesForSystem — does NOT read/parse an .lpl above MAX_PLAYLIST_BYTE
     }
 });
 
-test('coreForSystem — gives the installed core file name for a known system, null for an unknown one', () => {
-    assert.equal(coreForSystem('Nintendo - Nintendo Entertainment System'), 'mesen_libretro.so');
-    assert.equal(coreForSystem('Sega - Mega Drive - Genesis'), 'genesis_plus_gx_libretro.so');
-    // No PSP core installed on the machine (PSP is handled by a separate PPSSPP launcher).
-    assert.equal(coreForSystem('Sony - PlayStation Portable'), null);
-    assert.equal(coreForSystem('Unknown Rendszer'), null);
-});
-
-test('systemsForCore — the systems of one core file (a multi-system core: all of them); isSystemDirName — one folder name only', () => {
-    assert.deepEqual(systemsForCore('mednafen_supafaust_libretro.so'), ['Nintendo - Super Nintendo Entertainment System']);
-    assert.equal(systemsForCore('genesis_plus_gx_libretro.so').length, 4);
-    assert.deepEqual(systemsForCore('DETECT'), []);
+test('isSystemDirName — one folder name only', () => {
     assert.equal(isSystemDirName('Sony - PlayStation'), true);
     for (const bad of ['Nintendo - SNES / SFC', 'a\\b', '..', '.', '', null]) assert.equal(isSystemDirName(bad), false, String(bad));
 });
@@ -253,18 +242,6 @@ test('resolveRetroarchThumbnail — resolves thumbnails/<System>/Named_Boxarts/<
     );
     assert.equal(resolveRetroarchThumbnail(root, 'Nintendo - Nintendo Entertainment System', 'No Such'), null);
     assert.equal(resolveRetroarchThumbnail(root, 'No System', 'Anything'), null);
-});
-
-test('libretroThumbnailUrl — <base>/<System>/Named_Boxarts/<cleaned label>.png, URL-encoded', () => {
-    assert.equal(
-        libretroThumbnailUrl('Sony - PlayStation', 'CTR - Crash Team Racing (USA)'),
-        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/CTR%20-%20Crash%20Team%20Racing%20(USA).png',
-    );
-    // The & -> _ cleanup (retroarchThumbnailLabel) runs before encoding.
-    assert.equal(
-        libretroThumbnailUrl('Sega - Mega Drive - Genesis', 'Addams Family, The'),
-        'https://thumbnails.libretro.com/Sega%20-%20Mega%20Drive%20-%20Genesis/Named_Boxarts/Addams%20Family%2C%20The.png',
-    );
 });
 
 test('ensureRecentThumbnails — downloads only the entry without a cover, good URL + target path, cover in place', async () => {
@@ -342,57 +319,6 @@ test('ensureRecentThumbnails — with the listing: its name from the mirror, sav
         ['https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_Entertainment_System/master/Named_Boxarts/1942%20(Japan%2C%20USA)%20(En).png']);
     assert.equal(entries[0].cover, path.join(root, 'thumbnails', nes, 'Named_Boxarts', '1942 (Japan, USA) (Capcom).png'));
     assert.equal(entries[1].cover, null);
-});
-
-test('corePathForSystem — gives a path only if the core file is actually on disk', () => {
-    const root = tmpDir('gl-ra-cores-');
-    fs.mkdirSync(path.join(root, 'cores'));
-    fs.writeFileSync(path.join(root, 'cores', 'mesen_libretro.so'), '');
-
-    // `[]` = do not look at the machine's real system libretro / core info folders (machine-independent test).
-    assert.equal(
-        corePathForSystem(root, 'Nintendo - Nintendo Entertainment System', [], []),
-        path.join(root, 'cores', 'mesen_libretro.so'),
-    );
-    // Listed in the table, but the file is not on disk (e.g. a removed core) -> null.
-    assert.equal(corePathForSystem(root, 'Nintendo - Nintendo 64', [], []), null);
-    assert.equal(corePathForSystem(root, 'Unknown Rendszer', [], []), null);
-});
-
-test('corePathForSystem — native distro package: also searches the libretro folder of the system (after cores/)', () => {
-    const root = tmpDir('gl-ra-cores-');
-    const sysDir = tmpDir('gl-ra-syscores-');
-    fs.writeFileSync(path.join(sysDir, 'mesen_libretro.so'), '');
-    assert.equal(corePathForSystem(root, 'Nintendo - Nintendo Entertainment System', [sysDir]),
-        path.join(sysDir, 'mesen_libretro.so'));
-    fs.mkdirSync(path.join(root, 'cores'));
-    fs.writeFileSync(path.join(root, 'cores', 'mesen_libretro.so'), '');
-    assert.equal(corePathForSystem(root, 'Nintendo - Nintendo Entertainment System', [sysDir]),
-        path.join(root, 'cores', 'mesen_libretro.so'));
-});
-
-test('installedCoreForSystem / corePathForSystem — a core of the online updater whose info file names the system', () => {
-    const root = tmpDir('gl-ra-cores-');
-    const infoDir = tmpDir('gl-ra-info-');
-    fs.mkdirSync(path.join(root, 'cores'));
-    fs.writeFileSync(path.join(root, 'cores', 'snes9x_libretro.so'), '');
-    fs.writeFileSync(path.join(root, 'cores', 'genesis_plus_gx_libretro.so'), '');
-    fs.writeFileSync(path.join(infoDir, 'snes9x_libretro.info'), 'display_name = "Snes9x"\ndatabase = "Nintendo - Super Nintendo Entertainment System"\n');
-    fs.writeFileSync(path.join(root, 'cores', 'genesis_plus_gx_libretro.info'),
-        'database = "Sega - Mega Drive - Genesis|Sega - Mega-CD - Sega CD|Sega - Game Gear"\n');
-    assert.equal(installedCoreForSystem(root, 'Sega - Mega-CD - Sega CD', [infoDir]), path.join(root, 'cores', 'genesis_plus_gx_libretro.so'));
-    assert.equal(installedCoreForSystem(root, 'Nintendo - Super Nintendo Entertainment System', [infoDir]),
-        path.join(root, 'cores', 'snes9x_libretro.so'));
-    assert.equal(installedCoreForSystem(root, 'Nintendo - Nintendo 64', [infoDir]), null);
-    assert.equal(installedCoreForSystem(path.join(root, 'missing'), 'Sega - Game Gear', [infoDir]), null);
-    // the table's core is missing → the installed one with a matching info file
-    assert.equal(corePathForSystem(root, 'Nintendo - Super Nintendo Entertainment System', [], [infoDir]),
-        path.join(root, 'cores', 'snes9x_libretro.so'));
-});
-
-test('coreInfoDatabases — the systems of the database line', () => {
-    assert.deepEqual(coreInfoDatabases('a = "b"\ndatabase = "X | Y|Z"\n'), ['X', 'Y', 'Z']);
-    assert.deepEqual(coreInfoDatabases('nothing'), []);
 });
 
 // A corrupt item (null / number / without path) must not throw away the whole playlist.

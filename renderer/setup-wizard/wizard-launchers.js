@@ -6,9 +6,10 @@ import { syncEdge } from '../controller/controller-edge.js';
 import { btnGlyph } from '../controller/controller-labels.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
-import { createLauncherPathFlow } from '../settings/settings-launcher-path.js';
+import { createLauncherPathFlow } from '../settings/launchers/settings-launcher-path.js';
 import { ignoreError } from '../util.js';
-import { renderWizStep, setupWizard, wizChoices, wizData, wizFocus, wizNext } from './setup-wizard.js';
+import { setupWizard, wizChoices, wizData, wizFocus, wizNext } from './setup-wizard.js';
+import { renderWizStep } from './wizard-render.js';
 
 function wizLauncherChecked(id) {
     return wizData.addLaunchers.includes(id);
@@ -48,8 +49,9 @@ function getWizPathFlow() {
 // After saving the manual path: fresh detection, the launcher checked, and its NATIVE variant chosen — with the flatpak also
 // installed the row is 'both' now, and the default (flatpak) would ignore the path just given.
 export async function wizReloadCatalog(id) {
-    const catalog = await window.launcher.listLauncherCatalog().catch(() => null);
-    if (!setupWizard.isOpen() || !Array.isArray(catalog)) return;
+    const res = await window.launcher.listLauncherCatalog().catch(() => null);
+    const catalog = res && res.ok ? res.items : null;
+    if (!setupWizard.isOpen() || !catalog) return;
     const byId = new Map(catalog.map((c) => [c.id, c]));
     wizChoices.catalog = wizChoices.catalog.map((c) => byId.get(c.id) || c);
     if (!wizData.addLaunchers.includes(id)) wizData.addLaunchers = [...wizData.addLaunchers, id];

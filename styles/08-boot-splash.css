@@ -6,7 +6,7 @@
 
    The BASE style of every part is that final frame; the animations only supply the `from` state (`both` fill) — so with
    `:root[data-motion="off"] * { animation: none !important }` (01-base.css) a static logo remains (no controller), no extra rule needed.
-   Theme-independent colors on purpose: the theme is not necessarily applied at the first paint.
+   Color-scheme-independent colors on purpose: the scheme is not necessarily applied at the first paint.
 
    Timeline (the `sp-total` animation on the root = 3.4s; boot-splash.js waits for its end):
      0.0-0.5s  the scene fades in (the controller + the D-pad-rocket seated in the pad)

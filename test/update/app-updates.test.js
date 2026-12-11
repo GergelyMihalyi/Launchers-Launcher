@@ -22,8 +22,8 @@ test('flatpakTargets — only the added flatpak launchers, grouped by installati
     ];
     const g = flatpakTargets(launchers, installed);
     assert.deepEqual([...g.keys()].sort(), ['system', 'user']);
-    assert.deepEqual(g.get('user'), [{ appId: 'net.pcsx2.PCSX2', name: 'PCSX2' }]);
-    assert.deepEqual(g.get('system'), [{ appId: 'org.libretro.RetroArch', name: 'RetroArch' }]);
+    assert.deepEqual(g.get('user'), [{ appId: 'net.pcsx2.PCSX2', name: 'PCSX2', id: 'pcsx2' }]);
+    assert.deepEqual(g.get('system'), [{ appId: 'org.libretro.RetroArch', name: 'RetroArch', id: 'retroarch' }]);
 });
 
 test('installationArgs — user / system / a named installation', () => {
@@ -67,6 +67,7 @@ function makeUpdater(over = {}) {
         },
         nativeUpdaters: over.nativeUpdaters || { rpcs3: () => ({ run: async () => ({ status: 'updated', from: 'a', to: 'b' }) }) },
         now: () => 10 * 3600000 * 24,
+        ...(over.downloads ? { downloads: over.downloads } : {}),
     });
     return { updater, calls, pushes, state: () => saved };
 }
@@ -137,4 +138,42 @@ test('runOnce — a native updater is only used for a NATIVE launcher (a flatpak
     });
     await updater.runOnce();
     assert.equal(nativeCalls, 0);
+});
+
+// --- The top bar's download chips (lib/ipc/downloads-ipc.js) ---
+
+function fakeDownloads() {
+    const events = [];
+    return {
+        events,
+        begin: (id, kind) => {
+            events.push([id, 'begin', kind]);
+            return { progress: (pct) => events.push([id, 'progress', pct]), end: (ok) => events.push([id, 'end', ok]) };
+        },
+    };
+}
+
+test('runOnce — a flatpak update group\'s launchers each get an update job while it runs (ok / failed by the exit code)', async () => {
+    const downloads = fakeDownloads();
+    const { updater } = makeUpdater({
+        downloads,
+        run: async (args) => (args.includes('--system') ? { code: 1, out: 'error: x' } : { code: 0, out: '' }),
+        nativeUpdaters: { rpcs3: () => ({ run: async () => ({ status: 'up-to-date', to: 'b' }) }) },
+    });
+    await updater.runOnce();
+    const ev = downloads.events;
+    assert.deepEqual(ev.filter((e) => e[0] === 'pcsx2'), [['pcsx2', 'begin', 'update'], ['pcsx2', 'end', true]]);
+    assert.deepEqual(ev.filter((e) => e[0] === 'retroarch'), [['retroarch', 'begin', 'update'], ['retroarch', 'end', false]]);
+    assert.deepEqual(ev.filter((e) => e[0] === 'rpcs3'), [], 'a native updater that downloaded nothing shows nothing');
+});
+
+test('runOnce — a native updater\'s job starts with its download (its %), and ends by its status', async () => {
+    const downloads = fakeDownloads();
+    const { updater } = makeUpdater({
+        downloads,
+        launchers: [L('rpcs3', 'rpcs3', [], 'RPCS3')],
+        nativeUpdaters: { rpcs3: () => ({ run: async ({ onProgress }) => { onProgress(10); onProgress(80); return { status: 'failed', reason: 'sha256 mismatch' }; } }) },
+    });
+    await updater.runOnce();
+    assert.deepEqual(downloads.events, [['rpcs3', 'begin', 'update'], ['rpcs3', 'progress', 10], ['rpcs3', 'progress', 80], ['rpcs3', 'end', false]]);
 });

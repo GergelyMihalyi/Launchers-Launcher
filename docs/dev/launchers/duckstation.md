@@ -12,6 +12,10 @@ under `inis/` like PCSX2; byte-identical format, `parsePlaytime` shared). Networ
   2026-12-05 when it neared the size ceiling) on the shared disc-image readers (`withDiscImageReader`, the `.cue`
   resolver — [README](README.md#disc-images)), re-exported by the library; per-file results are cached by `mtime+size`
   (`scan-meta-cache`, `{ serial, title }`, version 3 since the reader learned more geometries).
+- **The resources folder lives in `lib/launchers/duckstation-resources.js`** (split from the library 2026-12-08):
+  `createDuckstationResources(DUCKSTATION_FLATPAK_ID)` — the candidate folders (both flatpak roots × the older / AppImage-based layout,
+  then the native ones), the first one with a `gamedb.yaml`, and `gamedb.yaml` / `discsets.yaml` read once per found location. The
+  library builds the one instance and re-exports `duckstationResourcesDirs` / `duckstationGameDbFile` / `duckstationDiscSerials`.
 - **Serial/title by real ISO9660 traversal, not text search.** An early "SYSTEM.CNF is at the disc start, a big-window
   substring search will do" assumption **failed live**: on the user's "Street Fighter Alpha 3" / "Tekken 3" discs the
   `SYSTEM.CNF` *contents* were hundreds of MB from its directory entry (the authoring tool scatters files). The shared
@@ -33,11 +37,11 @@ under `inis/` like PCSX2; byte-identical format, `parsePlaytime` shared). Networ
   beside a `.cue`, and adding bare `.bin` would list one game twice. A `.chd` → `detectSectorGeometry` returns `null`
   early → file-name title, no serial/cover (accepted).
 - **`.pbp` (PSX2PSP / PS1 Classics eboot):** the serial is the embedded PARAM.SFO's `DISC_ID` (`extractPbpSerial` on the
-  shared `shared/pbp-reader.js`, only the 40-byte header + the PARAM.SFO are read): `SLUS01017` → `SLUS-01017`, the
+  `lib/launchers/shared/pbp-reader.js`, only the 40-byte header + the PARAM.SFO are read): `SLUS01017` → `SLUS-01017`, the
   gamedb's form. Its `TITLE` is the name fallback when the gamedb has none. Verified 2026-12-05: all 76 of the user's
   `.pbp` files carry a `DISC_ID` (before this they had no serial, so no name, cover or playtime).
 - **Title:** from DuckStation's own `gamedb.yaml` (`lookupGameEntry`, the schema identical to PCSX2's `GameIndex.yaml`,
-  read only inside the serial's own block). **Its location moved with the flatpak build:** `files/bin/resources/` (older)
+  read only inside the serial's own block; the text's key index is built once per scan — 107 lookups 39 ms → 8 ms, 2026-12-09). **Its location moved with the flatpak build:** `files/bin/resources/` (older)
   → `files/squashfs-root/usr/bin/resources/` (the build that unpacks the official AppImage, seen 2026-12-05) —
   `duckstationResourcesDirs()` lists both, for the user and the system installation. When DuckStation is set up but no
   `gamedb.yaml` is found, main logs it once at startup (the descriptor's `onStartup`; the scan itself runs in a worker

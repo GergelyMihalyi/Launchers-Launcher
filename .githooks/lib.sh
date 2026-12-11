@@ -33,5 +33,6 @@ run_tests() {
         echo "[hook] no Node >= $(node_major_required) (not even Electron's) — the tests are skipped" >&2
         return 0
     fi
-    ELECTRON_RUN_AS_NODE=1 "$node" --test --require ./test/helpers/setup.js "$@"
+    # The TAP reporter: the hooks grep its `not ok` / `# pass|fail` lines (Node >= 24 prints the spec report even into a pipe).
+    ELECTRON_RUN_AS_NODE=1 "$node" --test --test-reporter=tap --require ./test/helpers/setup.js "$@"
 }

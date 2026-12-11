@@ -65,6 +65,17 @@ test('quarantineFile — refuses when the copy that stays is gone; moveFile neve
     assert.equal(fs.readFileSync(keeper, 'utf8'), 'other');
 });
 
+test('quarantineFile — a path of the keeper itself (a symlinked folder): the keeper would go too → the move is undone', () => {
+    const { dir, keeper, q } = setup();
+    const alias = path.join(dir, 'alias');
+    fs.symlinkSync(path.dirname(keeper), alias);
+    const run = startRun(q, { playlistsDir: '/ra' });
+    const viaAlias = path.join(alias, 'x.nes');
+    assert.throws(() => quarantineFile(run, { file: viaAlias, keeper, refs: [] }), /went with the move/);
+    assert.equal(fs.readFileSync(keeper, 'utf8'), 'rom', 'the keeper is back');
+    assert.equal(readManifest(run).filter((r) => r.type === 'move').length, 0, 'nothing recorded');
+});
+
 test('moveFile — across file systems (EXDEV) it copies, then deletes the original', (t) => {
     const { copy, dir } = setup();
     const to = path.join(dir, 'elsewhere', 'x.nes');
@@ -72,6 +83,16 @@ test('moveFile — across file systems (EXDEV) it copies, then deletes the origi
     assert.deepEqual(moveFile(copy, to), { copied: true });
     assert.equal(fs.existsSync(copy), false);
     assert.equal(fs.readFileSync(to, 'utf8'), 'rom');
+});
+
+test('moveFile — EXDEV and the original cannot be deleted (a read-only share): the copy is removed again, the original stays', (t) => {
+    const { copy, dir } = setup();
+    const to = path.join(dir, 'elsewhere', 'x.nes');
+    t.mock.method(fs, 'renameSync', () => { throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); });
+    t.mock.method(fs, 'unlinkSync', () => { throw Object.assign(new Error('read-only'), { code: 'EROFS' }); });
+    assert.throws(() => moveFile(copy, to), /read-only/);
+    assert.equal(fs.existsSync(copy), true);
+    assert.equal(fs.existsSync(to), false);
 });
 
 test('restoreRun — a file missing from both places is reported, not invented', () => {

@@ -6,7 +6,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { tmpDir, writeFile } = require('../helpers/fs.js');
-const { parseRuntimeLog, runtimeLogDir, readRetroarchPlaytime } = require('../../lib/launchers/retroarch-runtime-log.js');
+const {
+    parseRuntimeLog, runtimeLogDir, readRetroarchPlaytime, readLastPlayedSync,
+} = require('../../lib/launchers/retroarch-runtime-log.js');
 
 // As RetroArch 1.x wrote it on the machine (2026-12-06, `content_runtime_log = "true"`).
 const lrtl = (runtime, lastPlayed) => JSON.stringify({
@@ -86,4 +88,29 @@ test('readRetroarchPlaytime: no log / no folder / no path → null, never throws
     assert.equal(await readRetroarchPlaytime(root, '/r/Broken (USA).nes'), null);
     assert.equal(await readRetroarchPlaytime(root, undefined), null);
     assert.equal(await readRetroarchPlaytime('', '/r/Other (USA).nes'), null);
+});
+
+test('readLastPlayedSync: the newest last played per asked name, over the core folders + the aggregated log', () => {
+    const root = tmpDir();
+    writeFile(root, 'playlists/logs/Mesen/Bucky O\'Hare.lrtl', lrtl('0:02:27', '2026-12-06 09:16:12'));
+    writeFile(root, 'playlists/logs/FCEUmm/Bucky O\'Hare.lrtl', lrtl('1:00:00', '2026-11-01 20:00:00'));
+    writeFile(root, 'playlists/logs/Tekken 3 (USA).lrtl', lrtl('0:00:07', '2026-02-21 18:16:27'));
+    writeFile(root, 'playlists/logs/Mesen/Not Asked.lrtl', lrtl('0:00:07', '2026-12-07 10:00:00'));
+    writeFile(root, 'playlists/logs/Mesen/Broken.lrtl', '{');
+    const map = readLastPlayedSync(root, ['Bucky O\'Hare', 'Tekken 3 (USA)', 'Broken', 'Missing', null]);
+    assert.deepEqual([...map].sort(), [
+        ['Bucky O\'Hare', localMs(2026, 12, 6, 9, 16, 12)],
+        ['Tekken 3 (USA)', localMs(2026, 2, 21, 18, 16, 27)],
+    ]);
+});
+
+test('readLastPlayedSync: follows runtime_log_directory; no folder / no names / no root → an empty map', () => {
+    const root = tmpDir();
+    const logs = tmpDir();
+    writeFile(root, 'retroarch.cfg', `runtime_log_directory = "${logs}"\n`);
+    writeFile(logs, 'Mesen/Game (USA).lrtl', lrtl('0:00:30', '2026-01-02 00:00:00'));
+    assert.deepEqual([...readLastPlayedSync(root, ['Game (USA)'])], [['Game (USA)', localMs(2026, 1, 2, 0, 0, 0)]]);
+    assert.equal(readLastPlayedSync(tmpDir(), ['Game (USA)']).size, 0);
+    assert.equal(readLastPlayedSync(root, []).size, 0);
+    assert.equal(readLastPlayedSync('', ['Game (USA)']).size, 0);
 });

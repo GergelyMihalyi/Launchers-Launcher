@@ -2,6 +2,9 @@
 // (games-panel-details.js), the cover badges (games-panel-badges.js) and the sidebar strips. Pure. Background:
 // docs/dev/games-panel.md#details-view
 
+import { retroarchRomKey } from '../../shared/game-key.js';
+import { EMULATOR_REGISTRY } from '../../shared/launcher-registry.js';
+
 // Launch options only make sense for a path-based launch (emulators, RetroArch, custom ROM source) — the URL-based launch of
 // Steam/Heroic/Lutris takes no extra arguments. The registry's `idLaunch` sources (RPCS3, RecompLauncher) are left out.
 export function gameOptionsSupported(kind) {

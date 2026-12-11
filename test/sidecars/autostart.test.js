@@ -17,29 +17,27 @@ function reset() {
     try { fs.rmSync(path.dirname(autostart.sidecarPath()), { recursive: true, force: true }); } catch (e) { /* noop */ }
 }
 
-test('readSidecar — missing file -> true (no restriction, default behavior)', () => {
-    reset();
-    assert.equal(autostart.readSidecar(), true);
-});
+// What the bt-trigger guard reads (`cat`): an empty file = a controller may start the launcher, `disabled` = it may not.
+const content = () => fs.readFileSync(autostart.sidecarPath(), 'utf8');
 
-test('writeSidecar(true) — empty file, readSidecar true', () => {
+test('writeSidecar(true) — empty file', () => {
     reset();
     assert.equal(autostart.writeSidecar(true), true);
-    assert.equal(fs.readFileSync(autostart.sidecarPath(), 'utf8'), '');
-    assert.equal(autostart.readSidecar(), true);
+    assert.equal(content(), '');
 });
 
-test('writeSidecar(false) — "disabled" content, readSidecar false', () => {
+test('writeSidecar(false) — "disabled" content', () => {
     reset();
     assert.equal(autostart.writeSidecar(false), false);
-    assert.equal(fs.readFileSync(autostart.sidecarPath(), 'utf8'), 'disabled\n');
-    assert.equal(autostart.readSidecar(), false);
+    assert.equal(content(), 'disabled\n');
 });
 
-test('writeSidecar — enabled -> disabled -> enabled round trip', () => {
+test('writeSidecar — enabled -> disabled -> enabled round trip; anything but `false` enables', () => {
     reset();
     autostart.writeSidecar(false);
-    assert.equal(autostart.readSidecar(), false);
+    assert.equal(content(), 'disabled\n');
     autostart.writeSidecar(true);
-    assert.equal(autostart.readSidecar(), true);
+    assert.equal(content(), '');
+    assert.equal(autostart.writeSidecar(undefined), true);
+    assert.equal(content(), '');
 });

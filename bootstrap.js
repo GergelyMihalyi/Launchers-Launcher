@@ -3,9 +3,10 @@
 
 // The real Electron entry point (`package.json` "main") — NOT `main.js` directly. A broken commit pulled in by a self-update
 // (e.g. a syntax error) throws at PARSE time in `require('./main.js')`, which a try/catch INSIDE `main.js` could never catch. This wrapper
-// tries to recover: a valid `pendingUpdateRollback` marker (written by apply-update with the pre-update HEAD SHA) → `git reset --hard` + relaunch;
+// tries to recover: a valid `pendingUpdateRollback` marker (written by apply-update with the pre-update HEAD SHA) → `git reset --keep` + relaunch;
 // otherwise the crash-restart logic of `bin/launchers-launcher-watcher.sh` takes over. The `process.on('uncaughtException'/'unhandledRejection')`
-// handlers also cover async startup errors. Scope: main-process errors only — a broken `renderer/*.js` is NOT caught here.
+// handlers also cover async startup errors. Scope: main-process errors only — a broken `renderer/*.js` is NOT caught here (main runs on;
+// lib/startup/renderer-start-check.js rolls back when the UI does not come up).
 // Background: docs/dev/install-update.md#self-update-and-rollback
 
 const { app } = require('electron');
@@ -13,6 +14,7 @@ const { appLog } = require('./lib/log/app-log.js');
 const selfUpdate = require('./lib/update/self-update.js');
 const { fatalPolicy } = require('./lib/startup/fatal-policy.js');
 const { STARTUP_FATAL_GRACE_MS } = require('./lib/timings.js');
+const { relaunchApp } = require('./lib/startup/app-exit.js');
 
 // The SAME logger instance main.js uses (one rotation count for the one file).
 const log = appLog();
@@ -32,6 +34,7 @@ function cleanupBeforeExit() {
     } catch (err) {
         log(`[bootstrap] cleanupBeforeExit error (swallowed): ${(err && err.stack) || err}`);
     }
+    log.flushSync(); // the error's lines — `app.exit()` does not wait for a pending append (main.js may not have loaded)
 }
 
 function onFatalError(source, err) {
@@ -48,22 +51,21 @@ function onFatalError(source, err) {
         return;
     }
     handlingFatalError = true;
-    log(`[bootstrap] ${source}: ${(err && err.stack) || err}`);
-    selfUpdate.performPendingRollback(__dirname, log)
+    // `log.sync`: before `ready` the `app.exit()` below drops an append still in flight — the one line naming the error would be lost.
+    log.sync(`[bootstrap] ${source}: ${(err && err.stack) || err}`);
+    selfUpdate.performPendingRollback(__dirname, log.sync)
         .then((rolledBack) => {
             cleanupBeforeExit();
             if (rolledBack) {
-                // Same convention as a successful apply-update (`app.relaunch(); app.exit(0)`)
-                // — so `bin/launchers-launcher-watcher.sh` does not restart it a second time.
-                app.relaunch();
-                app.exit(0);
+                // The same relaunch as after a successful apply-update (lib/startup/app-exit.js: under the watcher it starts the next run).
+                relaunchApp(app);
             } else {
                 // No (valid) rollback marker -> let the watcher's crash-restart logic take over.
                 app.exit(1);
             }
         })
         .catch((rollbackErr) => {
-            log(`[bootstrap] rollback error: ${rollbackErr.message}`);
+            log.sync(`[bootstrap] rollback error: ${rollbackErr.message}`);
             cleanupBeforeExit();
             app.exit(1);
         });

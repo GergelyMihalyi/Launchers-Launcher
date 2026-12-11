@@ -20,14 +20,13 @@
 }
 
 .game-details-cover {
-    flex: 0 0 clamp(150px, 22vh, 320px);
+    flex: 0 0 14.875rem;
     aspect-ratio: 2 / 3;
     border-radius: var(--card-radius, 6px);
     overflow: hidden;
     background: var(--bg);
     border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
     display: flex;
-    flex-basis: 14.875rem;
 }
 
 .game-details-img {

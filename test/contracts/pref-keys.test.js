@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
 const { PREFS } = require('../../lib/prefs.js');
 
 const root = path.join(__dirname, '..', '..');
@@ -29,10 +29,9 @@ test('every prefs.PREFS entry is a { get, set } pair', () => {
 });
 
 test('the literal pref keys used by the renderer exist', () => {
-    const dir = path.join(root, 'renderer');
     const bad = [];
-    for (const rel of listJsFiles(dir)) {
-        const src = fs.readFileSync(path.join(dir, rel), 'utf8');
+    for (const rel of listFiles('renderer', '.js')) {
+        const src = readRepoFile(rel);
         for (const m of src.matchAll(/(?:getPref|setPref)\('([^']+)'|\bpref: '([^']+)'/g)) {
             const key = m[1] || m[2];
             if (!Object.hasOwn(PREFS, key)) bad.push(`${rel}: ${key}`);
@@ -44,10 +43,9 @@ test('the literal pref keys used by the renderer exist', () => {
 test('every on/off pref view (createToggleSubview) has its three toasts in both languages: toast.<pref>On / Off / Failed', () => {
     const { I18N_HU } = require('../../renderer/i18n/i18n-hu.js');
     const { I18N_EN } = require('../../renderer/i18n/i18n-en.js');
-    const dir = path.join(root, 'renderer');
     const prefs = [];
-    for (const rel of listJsFiles(dir)) {
-        const src = fs.readFileSync(path.join(dir, rel), 'utf8');
+    for (const rel of listFiles('renderer', '.js')) {
+        const src = readRepoFile(rel);
         for (const m of src.matchAll(/createToggleSubview\(\{[^}]*?\bpref: '([^']+)'/g)) prefs.push(m[1]);
     }
     assert.ok(prefs.length >= 6, `only ${prefs.length} toggle views found`);

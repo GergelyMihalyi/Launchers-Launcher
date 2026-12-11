@@ -69,6 +69,42 @@ test('detectPsCombos — the state of a disconnected pad is cleared', () => {
     assert.deepEqual(r.fired, [{ padIndex: 0, padId: 'test-pad', combo: 'quit' }]);
 });
 
+test('detectPsCombos — a button pressed with PS stays masked until released, even after PS is let go first', () => {
+    detectPsCombos([]);
+    detectPsCombos([mkPad(0, { ps: true, square: true })]); // PS + □ (identify)
+    let r = detectPsCombos([mkPad(0, { square: true })]); // PS released a frame before □
+    assert.deepEqual([...r.heldIndices], [0]);
+    assert.equal(maskChordButtons([mkPad(0, { square: true })], r.heldIndices)[0].buttons[BTN.square].pressed, false);
+    assert.equal(aggregatePad(maskChordButtons([mkPad(0, { square: true })], r.heldIndices)).buttons[BTN.square].pressed, false);
+    r = detectPsCombos([mkPad(0, { select: true })]); // a PS + Select chord released in the same order
+    assert.equal(r.heldIndices.size, 0); // □ released: the latch is gone, a fresh Select is a normal press
+    detectPsCombos([mkPad(0, { ps: true, select: true })]);
+    assert.deepEqual([...detectPsCombos([mkPad(0, { select: true })]).heldIndices], [0]);
+    assert.equal(detectPsCombos([]).heldIndices.size, 0);
+});
+
+test('detectPsCombos — a button pressed while the latch masks the pad stays masked too: no fresh press when the latched one goes', () => {
+    detectPsCombos([]);
+    detectPsCombos([mkPad(0, { ps: true, square: true })]); // PS + □ (identify)
+    detectPsCombos([mkPad(0, { square: true })]); // PS let go, □ held (latched)
+    detectPsCombos([mkPad(0, { square: true, circle: true })]); // ○ pressed under the mask
+    const r = detectPsCombos([mkPad(0, { circle: true })]); // □ released, ○ still held
+    assert.deepEqual([...r.heldIndices], [0]);
+    assert.equal(aggregatePad(maskChordButtons([mkPad(0, { circle: true })], r.heldIndices)).buttons[BTN.circle].pressed, false);
+    assert.equal(detectPsCombos([mkPad(0, {})]).heldIndices.size, 0);
+    assert.equal(detectPsCombos([mkPad(0, { circle: true })]).heldIndices.size, 0); // a new ○ is a normal press
+});
+
+test('detectPsCombos — a button pressed BEFORE PS is not latched by a later PS press', () => {
+    detectPsCombos([]);
+    detectPsCombos([mkPad(0, { square: true })]);
+    detectPsCombos([mkPad(0, { ps: true, square: true })]); // the chord while □ was already down: masked while PS is held
+    const r = detectPsCombos([mkPad(0, { square: true })]);
+    assert.deepEqual([...r.heldIndices], [0]); // still held since the chord — stays masked until released
+    assert.equal(detectPsCombos([mkPad(0, {})]).heldIndices.size, 0);
+    assert.equal(detectPsCombos([mkPad(0, { square: true })]).heldIndices.size, 0); // a later plain □ is never masked
+});
+
 test('maskChordButtons — only the Circle/Triangle/Square/Select of the given pad indices is masked', () => {
     const pads = [mkPad(0, { ps: true, circle: true, triangle: true, square: true, select: true }), mkPad(1, { circle: true })];
     const masked = maskChordButtons(pads, new Set([0]));

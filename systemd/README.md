@@ -24,10 +24,9 @@ The templates assume the default install folder (`%h/launchers-launcher`; the wa
 `Environment=LAUNCHERS_LAUNCHER_DIR=…`). `install.sh` rewrites that path to the actual repo folder when it copies them — when
 copying by hand from another folder, use `sed "s|%h/launchers-launcher|$PWD|g" systemd/<unit> > ~/.config/systemd/user/<unit>`.
 
-The `bt-trigger` replaced an older udev → root chain (`99-dualsense-tv-mode.rules` + `dualsense-tv-mode.sh`). It needs no `/etc`
-write, no `sudo` and no `/usr/local/bin` copy: the `systemd --user` unit runs the script straight from the repo (so a `git pull`
-needs no separate copy; only the `.service` file is manual). The start-up `sweep_connected` round also covers a cold boot (a
-controller that was connected before the login).
+The `bt-trigger` needs no `/etc` write, no `sudo` and no `/usr/local/bin` copy: the `systemd --user` unit runs the script
+straight from the repo (so a `git pull` needs no separate copy; only the `.service` file is manual). The start-up
+`sweep_connected` round also covers a cold boot (a controller that was connected before the login).
 
 **⚠️ Important: a `git pull` / an edit alone is NOT enough for a live update.** `launchers-launcher-bt-trigger.sh` is a long-running
 `while true` listener — systemd starts it once and the process may then run for days, and a change to the file does not reach the
@@ -52,11 +51,6 @@ tail -f ~/.local/share/launchers-launcher-bt-trigger.log       # log of the list
 
 Check: connect and disconnect a controller → the log shows `<MAC> → TV-mode entry`. A cold boot (a trigger before the login)
 needs `loginctl enable-linger $USER` — not with kiosk autologin.
-
-### The old udev chain
-
-If you are updating an old installation, the "Manual (sudo) cleanup" block of `install.sh --uninstall` prints the `sudo rm`
-commands that remove the old root chain (`99-dualsense-tv-mode.rules`, `dualsense-tv-mode.sh`, `tv-mode-exit.sh`) and reload udev.
 
 **Crash restart of the launcher itself:** handled by the watcher script (not by systemd) — if the launcher exits with a non-zero
 code (a crash), the watcher restarts it immediately, without waiting for a socket message, at most `CRASH_MAX` (5) times within a
@@ -85,7 +79,7 @@ systemctl --user enable --now launchers-launcher-watcher.service
 systemctl --user status launchers-launcher-watcher     # active (running), no restart loop
 journalctl --user -u launchers-launcher-watcher -f     # at start-up / on a crash restart
 pkill -f launchers-launcher-watcher.sh                 # comes back by itself after RestartSec
-tail -f ~/.local/share/launchers-launcher-watcher.log  # the script's own log (launch / crash)
+tail -f ~/.local/share/launchers-launcher-watcher.log  # the script's own log (launch / crash; moves to .1 at 1 MiB)
 ```
 
 After that the physical trigger (DualSense connect / Couch mode) starts the launcher through the socket as before.
@@ -96,5 +90,8 @@ If `bin/launchers-launcher-watcher.sh` or this unit changes in the repo, repeat 
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user restart launchers-launcher-watcher.service
+systemctl --user restart launchers-launcher-watcher.service   # also stops a running launcher (it runs inside this unit)
 ```
+
+Settings → System → Diagnostics → Version shows whether the installed copies (the watcher script, both units, the menu icon)
+still match the repo — "Installed copies: DIFFERS" names the stale ones and the command that copies them again.

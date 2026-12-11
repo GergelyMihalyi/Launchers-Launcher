@@ -135,3 +135,24 @@ test('noPadHintVisible: only without a pad, after the delay elapsed, not dismiss
     assert.equal(noPadHintVisible(0, true, true, false), false);
     assert.equal(noPadHintVisible(0, true, false, true), false);
 });
+
+test('scheduleControllerSettlePolls — two follow-up polls (1.5 s, 5 s); a new change restarts them', async (t) => {
+    const { stubLauncher } = require('../helpers/renderer-env.js');
+    const { scheduleControllerSettlePolls } = requireRenderer('controller/controller-status.js');
+    const polls = [];
+    const saved = globalThis.launcher;
+    globalThis.launcher = stubLauncher({ listBtDevices: (kind) => { polls.push(kind); return Promise.resolve({ ok: true, items: [] }); } });
+    t.after(() => { globalThis.launcher = saved; });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    scheduleControllerSettlePolls();
+    t.mock.timers.tick(1000);
+    scheduleControllerSettlePolls(); // a second change before the first follow-up: the timers start over
+    t.mock.timers.tick(1000);
+    assert.deepEqual(polls, [], 'the first schedule was replaced');
+    t.mock.timers.tick(600);
+    assert.deepEqual(polls, ['controller']);
+    t.mock.timers.tick(3500);
+    assert.deepEqual(polls, ['controller', 'controller']);
+    t.mock.timers.tick(60000);
+    assert.equal(polls.length, 2, 'no further polls');
+});

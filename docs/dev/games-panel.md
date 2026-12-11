@@ -1,6 +1,6 @@
 # The Games panel and "recently played"
 
-Code: `renderer/games-panel/*` (UI), `lib/ipc/games-ipc.js`, `recent-ipc.js`, `game-details-ipc.js`, `game-collections-ipc.js`, `game-sources-ipc.js`
+Code: `renderer/games-panel/*` (UI), `lib/games/game-loaders.js` (the source table + warmup), `lib/ipc/games-ipc.js`, `recent-ipc.js`, `game-details-ipc.js`, `game-collections-ipc.js`, `game-sources-ipc.js`
 (IPC, wired together by `registerGamesDomainIpc`), `lib/games/*`, `lib/recent/*`, `lib/scan/*`.
 Per-emulator library details are in [launchers/](launchers/README.md); the config keys involved are
 in [config-keys.md](config-keys.md#games).
@@ -26,11 +26,12 @@ in [config-keys.md](config-keys.md#games).
 
 ## Data flow and the single source table
 
-**`GAME_LOADERS` in `lib/ipc/games-ipc.js` is the single place of every source** (for emulators it is
+**`GAME_LOADERS` in `lib/games/game-loaders.js` is the single place of every source** (for emulators it is
 built from the descriptor in `lib/launchers/emulator-sources/`). The `list-*` handlers *and* the
 warm-up call the **same thunks** — `createTtlCache` keys on the JSON of the arguments, so a separately
 built argument list would silently leave a cold cache. A new source = one line in `GAME_LOADERS` + one
-in `GAME_WARMUP_ORDER` (and a `gameListHandler(label, GAME_LOADERS.x)`); the table consistency test
+in `GAME_WARMUP_ORDER` (a registry emulator's list handler comes from the registry by itself: `gameListHandler` in
+`lib/games/emulator-lists.js`, which gets `GAME_LOADERS` as its `loaders`); the table consistency test
 `test/contracts/launcher-tables.test.js` reports which table was missed.
 
 - Handlers: `list-games` (Steam + Heroic + Lutris merged by `lib/games/games-list.js`
@@ -38,8 +39,10 @@ in `GAME_WARMUP_ORDER` (and a `gameListHandler(label, GAME_LOADERS.x)`); the tab
   decides the launch IPC from them; every row carries `cover: <abs path>|null`; **async** because of
   the Lutris CLI), `list-retroarch-systems` (per-system counts), `list-retroarch-games`,
   `list-retroarch-all-games`, and the shared **`list-emulator-games { source }`** /
-  `ensure-emulator-covers { source, ids }` / `launch-emulator-game { source, … }` for every registry
-  emulator (the `source` is whitelisted against the registry; a new emulator needs **no new channel**).
+  `ensure-emulator-covers { source, ids }` for every registry emulator (the `source` is whitelisted against the registry; a new
+  emulator needs **no new channel**). Every game launch is ONE channel, `launch-game { kind, name, … }` (`launch-ipc.js`):
+  `GAME_LAUNCHES` routes `steam` / `heroic` / `retroarch` / `lutris` / `custom` to their handlers, any other kind goes to the
+  registry emulator launch as its `source` (unknown → `err.unknownGameSource`).
 - `recent-ipc.js`: favorites, the recently played list (`get-continue-games`), usage stats, the sort data, the launch options;
   `game-details-ipc.js`: `get-game-details`, `get-game-facets`, the manual cover / background — its services (the `NATIVE_PLAY`
   table, the metadata providers with their worker jobs, the details, the facets) are built by `lib/games/game-info-service.js`;
@@ -47,8 +50,8 @@ in `GAME_WARMUP_ORDER` (and a `gameListHandler(label, GAME_LOADERS.x)`); the tab
   ([launchers/retroarch.md](launchers/retroarch.md#download-every-missing-cover)). After a source is edited
   it calls `invalidateGameSource(id)`; `loadGames(id)` is handed out so game-details-ipc can read native
   playtime from the same loaders (and the metadata refresh its rows). **`loadGames` is always a Promise** (`async`): the modules'
-  own cached loaders (RPCS3, RecompLauncher) return their list synchronously, and a `.catch` chained on that killed the RPCS3
-  GameTDB index (`loadRows(...).catch is not a function`, from 2026-12-02 to 2026-12-03).
+  own cached loader (RecompLauncher; RPCS3's until it became a worker scan) returns its list synchronously, and a `.catch` chained on
+  that killed the RPCS3 GameTDB index (`loadRows(...).catch is not a function`, from 2026-12-02 to 2026-12-03).
 - `refresh-games` (the manual Refresh, Start/Options in the panel) = `run('manual', { invalidate: true })`
   for every source; the promise resolves after the full rescan, then derived recent is invalidated and
   `running-changed` is pushed.
@@ -61,17 +64,20 @@ process — cold melonDS ~1.7 s); the `async` step (Lutris CLI) starts first and
 step's failure does not stop the rest; no concurrent runs (an `invalidate: true` request during a run
 books an extra round, requests union, `true` swallows ids); with `invalidate`, each step does
 `invalidate()` + `run()` in the same tick (no "empty cache" window). Heavy sources (melonDS, PPSSPP,
-DuckStation, RetroArch ALL) are scanned in a worker ([infrastructure.md](infrastructure.md#worker-thread-scans)),
+DuckStation, RetroArch ALL) are scanned in a child process ([infrastructure.md](infrastructure.md#scan-child-processes)),
 so the old "cold scan blocks the main process" limit is gone. No network is used in warm-up.
 
 Triggers: `did-finish-load` + 2 s; the return from a game/app (+1.5 s) — **targeted**:
 `warmupSourcesForAppId(appId)` (also in `games-warmup.js`) invalidates only the closed launcher's source plus the
 `steam`/`heroic`/`lutris` client caches (other steps only refresh what has expired; earlier, every
-source was rescanned = 8 synchronous scans); and the manual Refresh. Indicator: `games-warmup-state`
+source was rescanned = 8 synchronous scans); and the manual Refresh. A scheduled warmup that comes due while a game is starting /
+running (`isGameActive`, main's `launchSequenceActive` — a launch within the first 2 s, a session taken over at startup) waits for
+the game's end, checked every 30 s (`GAMES_WARMUP_BUSY_RETRY_MS`): its scans would compete with the game. Indicator: `games-warmup-state`
 push `{ running, done, total }` (+ `get-games-warmup-state`) drives a spinning launcher icon in the
 bottom-left (`#warmupSpinner`: `games.svg` painted as a **CSS mask** with `var(--accent)` — the file has
 no fill and would be black as an `<img>`); it appears only after 400 ms of running, and is hidden
-under Settings / Games panel / screensaver. The `ensure-*-covers` handlers invalidate their own cache
+under Settings / Games panel / screensaver — and paused there (an `opacity: 0` element keeps animating,
+[renderer/overview.md](renderer/overview.md#loading-indicators-and-empty-states)). The `ensure-*-covers` handlers invalidate their own cache
 after a successful download (else the next open shows a list without covers for up to 10 minutes).
 
 `lib/games/games-cache.js` — measure/clear the launcher's own rebuildable caches
@@ -88,7 +94,8 @@ re-extracted).
   [launchers/retroarch.md](launchers/retroarch.md#thumbnail-sources) —, Ryujinx `api.nlib.cc`, PCSX2, Dolphin GameTDB)
   fetch lazily and windowed: renderer `COVER_FETCH_WINDOW` (±24 around the focus),
   `COVER_FETCH_DEBOUNCE_MS` (200 ms), a per-source dedup `Set` reset on every panel open; main
-  `COVER_FETCH_MAX_IDS` (60) and the `NETWORK_COVER_SOURCES` table with `buildNetworkCoverHandler`
+  `COVER_FETCH_MAX_IDS` (60, `lib/ipc/games-ipc.js`) and the `NETWORK_COVER_SOURCES` table with `buildNetworkCoverHandler`
+  (`lib/games/emulator-lists.js`)
   (narrows the cached list to the requested ids, runs the library's `ensureCovers` for missing ones
   only, then invalidates). RetroArch uses the same scheme per system (`ensure-retroarch-game-covers`,
   `{ system, labels }`). No `IntersectionObserver`: controller navigation jumps in discrete steps, so a
@@ -102,7 +109,11 @@ re-extracted).
   `~/Pictures/launchers-launcher`, `~/Pictures`, `~/Downloads` (≤ 200, ≤ 20 MB, `.png/.jpg/.jpeg/.webp`);
   `installCoverOverride` accepts only such a file (`realpath` — a symlink pointing outside a listed
   folder is refused), copies it (the original stays; a differently-suffixed old override is removed) and
-  builds the destination from the game key (`overrideDestParts` sanitises, `.`/`..` forbidden).
+  builds the destination from the game key (`overrideDestParts` sanitises, `.`/`..` forbidden). The RetroArch system folder keeps
+  the playlist's name **as written** (`Arcade & Pinball`): the lookup keys the folders by their raw name, only the file name is cleaned.
+  The details card draws `cover.override` of its `get-game-details` answer when there is one (the entry's picture is the list row's,
+  from before the change); a cleared override drops the entry's picture if it was that file. The refetch after a change carries the
+  card's `gameDetailsSeq` — a slow answer is dropped once another game's card is shown.
 - **Manual background** (the sidebar's hero / backdrop): the same convention under
   `~/Pictures/launchers-launcher/heroes/<source>/<id>.<ext>` (`heroOverrideRoot` — every lookup / install / remove helper takes the
   root). `get-game-details` puts it into `metadata.hero` (the launcher's own hero loses, Steam's logo stays on top) and returns
@@ -147,7 +158,8 @@ background:** `metadata.hero` (the manual one already replaces it) classified th
 
 ## Recently played and favorites
 
-Three sources of "recent", merged in `lib/recent/usage.js`:
+Three sources of "recent", merged in `lib/recent/usage.js` (the read-time lists — TTL cache + background refresh +
+invalidation by appId — are `lib/recent/derived-recent-cache.js`):
 
 1. **Derived** (`DERIVED_RECENT_LAUNCHER_IDS` = Steam, RetroArch + registry emulators flagged
    `derivedRecent`; Steam / RetroArch are fetched by name, the emulators through `emulatorFetchers` built from their descriptors): read from the launcher's own data (Steam `LastPlayed`, RetroArch
@@ -155,14 +167,15 @@ Three sources of "recent", merged in `lib/recent/usage.js`:
    `[PlayTime]`), 30 s TTL cache; **stale-while-revalidate** for the four emulator sources
    (`backgroundSources`, `refreshDelayMs`, `onDerivedChanged`) — an expired cache returns the old list at
    once and one `running-changed` push follows after the background fetch, so the first `get-launchers`
-   never waits for a library scan. **Our own launch time is the floor of a derived entry's time**
+   never waits for a library scan; a failed fetch (a scan resting after a timeout, the pool cooling down) keeps the last list
+   (logged) — it used to empty the strip until the scan worked again. **Our own launch time is the floor of a derived entry's time**
    (`withOwnLaunchTimes`, applied in `globalRecentGames`): the launcher's own bookkeeping is skipped by a session that
    does not end cleanly — RecompLauncher writes `last_played` only when the game exits, and the PS + Select force close
    stops RecompLauncher together with the game (seen 2026-12-05: HeyListen played twice that day, its time stayed at the
-   day before and fresher games pushed it off the 8-slot strip). The derived `key` is the `spawnGame()` appId = the
+   day before and fresher games pushed it off the then 8-slot strip). The derived `key` is the `spawnGame()` appId = the
    `usage` key (`<launcher>-game-<id>`) for Steam, RPCS3, PCSX2, PPSSPP, DuckStation and RecompLauncher; RetroArch's
    `retroarch:<system>:<label>` matches nothing (it books at load anyway). The floor is applied **after** each source's
-   top-3 cut, so a game outside its source's own top 3 stays out — the full fix would be the `buildRecentEntries` level
+   own cut (`MAX_RECENT`), so a game outside its source's own top stays out — the full fix would be the `buildRecentEntries` level
    (every library module).
 2. **Launch-time recorded** (`recentGames` config) for Heroic, Ryujinx, Cemu, Dolphin, melonDS. **Ryujinx and Cemu
    (`nativeRecent`) also get a read-time list from their own bookkeeping** (Ryujinx `metadata.json`, Cemu `PlayStats.dat` —
@@ -170,18 +183,17 @@ Three sources of "recent", merged in `lib/recent/usage.js`:
    runs through the same TTL cache / background refresh / own-launch-time floor as the derived ones (`READ_TIME_RECENT_IDS`)
    and is merged with the stored list by `key`, the newer one winning — a game played outside the launcher shows up, and a
    game the bookkeeping cannot name (a Ryujinx `p:` row) stays from the stored list.
-3. **Lutris**, whose async CLI is mirrored into `recentGames.lutris` (`lib/recent/recent-games-merge.js`,
-   `refreshLutrisRecentMirror`; written/pushed only on change, one run at a time) because the CLI call
-   (~0.6–0.7 s) does not fit the synchronous `usage.js` API — hence a separate module.
+3. **Lutris**, read live from its cached CLI list and merged in by `combinedRecentGames` (`lib/recent/recent-games-merge.js`),
+   because the CLI call (~0.6–0.7 s) does not fit the synchronous `usage.js` API — hence a separate module.
 
-Helpers (`lib/recent/recent-games.js` + `usage.js`): `pushRecentGame(list, entry, max)` (dedupe by `key`, newest first, cap 6),
+Helpers (`lib/recent/recent-games.js` + `usage.js`): `pushRecentGame(list, entry, max)` (dedupe by `key`, newest first, cap `MAX_RECENT`),
 `buildRecentEntries(games, { timeMs, max, key, kind, params })` (the shared core of the "recent list"
 building in the library modules — the disc-image emulators' (PCSX2, PPSSPP, DuckStation) recent list is the descriptor's
 `kit.scanRecent` = `scanRecentFor(id, rows)` (lib/launchers/emulator-sources/), on its `recentFromScannedGames(games, { kind, params },
 max)` wrapper with the registry's `launchParams`; it does the `msToLaunchedAt` conversion itself, which structurally
 prevents the ISO-string bug described in [config-keys.md](config-keys.md#games); the unit of `timeMs(g)` is
-the caller's responsibility — Steam's `LastPlayed` is in seconds; RetroArch's `findRecentGames` is
-deliberately **not** built on it: its timestamps are index-based and synthetic),
+the caller's responsibility — Steam's `LastPlayed` is in seconds; RetroArch's `findRecentlyPlayed` is
+deliberately **not** built on it: the order is its history's, the times from its runtime logs),
 `mergeRecentGameLists(lists, max)` (sort by `Date.parse(lastLaunchedAt)` desc, then dedupe by `key`, cut),
 `globalRecentGames(max)` (all sources in one list — the sidebar's Games strip). `recordUsage(appId, name?)` spreads `...prev` (otherwise the next launch would drop `totalMs`) and keeps the launch payload's shown `name`;
 `recordUsageDuration(appId, ms)` accepts `0 < ms ≤ 24 h`, called from `bringToFront()` with the playtime
@@ -198,7 +210,10 @@ the home screen shows the right "pinned" state too). `toggleFavoriteEntry` alway
 `homeView.onFavoritesChanged()`, panel open or not ([renderer/sidebar.md](renderer/sidebar.md#structure)).
 
 **The Games strip** of the home screen ([renderer/sidebar.md](renderer/sidebar.md#structure)): `get-continue-games` =
-`globalRecentGames(8)` merged with the Lutris list; a live launcher-started game adds the "back to it" tile
+`globalRecentGames(MAX_RECENT)` merged with the Lutris list — **12 games** (`MAX_RECENT`, `lib/recent/recent-games.js`); every source
+delivers up to the same 12 (Steam, RetroArch, the emulators' `MAX_RECENT`, the stored lists, Lutris), so the strip holds the real
+12 most recent even when one launcher played them all. RetroArch's history has no per-entry time — its entries get the runtime
+logs' times ([launchers/retroarch.md](launchers/retroarch.md#recently-played)); a live launcher-started game adds the "back to it" tile
 ([launching.md](launching.md#cancel-resume-session-summary)). The launcher payload no longer carries per-launcher `usage` /
 `recentGames` (they fed the classic layout's badges and quick-launch bars) — `decorateLaunchers` only adds `running`.
 
@@ -224,9 +239,9 @@ filling and the hidden-games filter work unchanged.
   favorites' (`withResolvedAllCovers` + `applyCoverOverridesToEntries`, never written back; missing ones → `ensureAllFavoriteCovers`),
   and every successful change is pushed as `game-collections-changed`.
 - **Renderer state** `gameCollections` (`renderer/games-panel/games-panel-collections.js`; its only writer is `applyGameCollections` —
-  the boot load + push in `renderer/ipc.js`, the toggle / create answers, the sidebar's section form). It redraws `homeView.render()` and
-  an open Games panel **only when the list really changed** (JSON compare) — `refreshSidebarGames` asks again on every
-  `running-changed` (a downloaded cover).
+  the boot load + push in `renderer/ipc/home-pushes.js`, the toggle / create answers, the sidebar's section form). It redraws
+  `homeView.render()` and an open Games panel **only when the list really changed** (JSON compare) — `refreshSidebarGames` asks again
+  on every `running-changed` (a downloaded cover).
 - **Where they show:** a sidebar menu row + game strip each, right after Games ([renderer/sidebar.md](renderer/sidebar.md#structure));
   a Games panel chip each (above).
 - **Putting a game in:** the details view's **Collections** row ("Collections: Couch co-op, For the kids" / "none") → ✕ opens a
@@ -243,25 +258,26 @@ filling and the hidden-games filter work unchanged.
 - When closing, **sync the physical state of both the closing and the opening button**
   (`closeGamesPanel(gp)` → `syncEdge(buttonStates, gp, ['cross','ps'])`), otherwise PS-closing the panel
   makes the main navigation see a fresh PS press on the next frame and `quit()`.
-- **Launch:** one `startGameLaunch({ kind, params, name, cover, fromPanel })` maps `kind` → launch IPC in
-  a single place (the panel and `renderer/gamepad.js` `launchRecentGame()` both use it; it contains the
+- **Launch:** one `startGameLaunch({ kind, params, name, cover, fromPanel })` (`games-panel-launch.js`) maps `kind` → launch IPC in
+  a single place (the panel and `renderer/launching.js` `launchRecentGame()` both use it; it contains the
   `isLaunching` guard, feedback, `showLoading`, `armLaunchWatchdog`).
 - Sources: `GAME_SOURCES` (steam, gog, legendary, nile, lutris; `launch(row)`) and `EMULATOR_SOURCES`
   (from the registry; `grid`, `networkCover`, `background` flags). The `SOURCE_FILTER_LABELS` chips and
   `availableSources()` derive from them (the chip logic: `games-panel-chips.js`). Filter row: `ALL`, `★ FAVORITE` (if any), every
-  non-empty [game collection](#game-collections) (its name), the present sources, `RETRO`; **L2/R2 cycles the chip** (`cycleSource`).
+  non-empty [game collection](#game-collections) (its name), the present sources, `RETRO`; **L2/R2 cycles the chip** (`cycleSource`, `games-panel-input.js`).
   The pinned-list chips (★ FAVORITE, a collection — `isPinnedSource`) show their stored entries as `type: 'favorite'` rows
   (`pinnedSourceRows` → `favoriteRows(list)`), are not in the △ filter popup and cannot be sorted (R3). **Focus moves on the filtered
   `gamesPanelVisibleRows`**, not the raw rows.
 - **Grid vs list:** per source, see `gamesViewMode`. The grid is `.games-grid` (`auto-fill`,
   `minmax(clamp(120px,15vh,200px),1fr)`, covers `2/3` `object-fit: cover`, lazy `<img>`,
-  `.game-cell-noart` placeholder, source badge, 2-line title; **an even gap, no overlap** — the earlier
+  `.game-cell-noart` placeholder (a failed cover is swapped for it by ONE capture-phase `error` listener on `#gamesPanelContent`,
+  `wireGamesCoverFallback` — not one listener per `<img>` per render), source badge, 2-line title; **an even gap, no overlap** — the earlier
   overlapping "solitaire cascade" was removed on request; `content-visibility:auto` does not work here
   because `contain-intrinsic-size` clashes with `aspect-ratio`). Navigation:
-  `gridNavIndex(idx, dir, cols, nGames, total, headRows)` (games-panel-nav.js; ◀▶ ±1 without crossing rows, ▲▼ ±columns;
+  `gridNavIndex(idx, dir, { cols, nGames, total, headRows })` (games-panel-nav.js; ◀▶ ±1 without crossing rows, ▲▼ ±columns;
   from the grid's last row down to the first list row and back; `headRows` = full-width rows above the grid, 0 today); the
   column count is **measured after render** (`afterGamesPanelRender()`, cell `offsetTop`). `isGridRow`
-  counts grid cells (an earlier bug excluded the ★ FAVORITE rows).
+  (`games-panel-cells.js`, with the sections' HTML) counts grid cells (an earlier bug excluded the ★ FAVORITE rows).
 - **⚠️ `.games-grid` is deliberately `flex: 0 0 auto`, not `flex: 1; overflow-y: auto`.** Every sibling
   section in `#gamesPanelContent` is also non-shrinking; with the grid as the only shrinkable one, the
   flex algorithm put the whole shortfall on it and squashed it to 0 height (cells existed in the DOM, nothing
@@ -276,14 +292,29 @@ filling and the hidden-games filter work unchanged.
   state) instead of closing. The panel title (`#gamesPanelTitle`) shows the open system
   (`games.systemTitle`, "RetroArch › <system>", one line with an ellipsis) — `renderGamesPanelTitle()`,
   called at the top of `renderGamesPanelHint()`, which already runs on every view switch. The core for a ROM comes from `SYSTEM_CORES` / `corePathForSystem` (see
-  [launchers/retroarch.md](launchers/retroarch.md)).
+  [launchers/retroarch.md](launchers/retroarch.md)). A system above `VIRT_THRESHOLD` (300 ROMs) renders **windowed** like the ALL
+  list (`virtualSlice` in `renderGamesPanelSystemList`, the same `data-virt` padding — see "Performance" below).
 - **melonDS loads in the background:** the registry's `background: true` sources are taken out of the
   opening `Promise.all`, so the panel opens at once with the fast sources and
-  `refreshEmulatorGamesInBackground(src)` appends the rows when they arrive (the `MELONDS` chip appears
-  then; a stale result is a no-op if the panel closed or a RetroArch system was entered). The first cold
+  `refreshEmulatorGamesInBackground(src)` appends the rows when they arrive (it is started before the first render and kept in a
+  set while in flight — `backgroundSourceLoading(id)`: a chip opened on that source by the card menu's "Its games" or the place
+  memory stays, with a loader, instead of `renderGamesPanel` falling back to ALL; an empty answer then does fall back) (the `MELONDS` chip appears
+  then; a result after the panel closed is a no-op; inside a RetroArch system the rows are stored and drawn when the system is left —
+  `refreshGamesPanel` rebuilt the root rows without them, so dropping the answer lost the melonDS games until a reopen). Neither load
+  clamps the focus: the index belongs to the **visible** list (`renderGamesPanel` clamps it there) or, in a system view, to the system
+  list — clamping it against `gamesPanelRows` (a few hundred rows next to ~7 300 visible ones in ALL) moved the focus off its game on a
+  Refresh / a cover change / the melonDS answer after a place-memory reopen. The first cold
   scan of a large network ROM set took ~1.6 s. The quick-menu path
   (`LAUNCHER_GAMES_COUNT_CHECK.melonds`) still waits for the full list because it must know whether there
   are any games.
+- **The other ROM-folder lists wait only `OPEN_LIST_WAIT_MS` (3 s):** every other emulator list and the custom sources' list
+  (`listCustomGames`) race the opening budget; one still out then is handed to the same `refreshEmulatorGamesInBackground(src,
+  request)` (the request already made — no second one; the custom rows via `emulatorRowsFromRes` → `customGameRowsFromApi`). Review
+  X3-4 (2026-12-09): with the game folder on a powered-off NAS each such list blocks in the scan child for its 90 s limit, the requests
+  queued behind it get a fresh limit each (`lib/scan/scan-pool.js`), and the panel showed only its loader until the 2-minute IPC ceiling —
+  on every open. Now it opens after ≤ 3 s with Steam / Heroic / RetroArch / the local emulators; the NAS-backed rows appear when (if)
+  their list comes. Normally (warm cache) every list is back in milliseconds and nothing changes. The Steam / Heroic / Lutris and
+  RetroArch-system lists are still awaited in full (local files).
 
 ## ALL view and the RetroArch ROM set
 
@@ -299,7 +330,11 @@ The **whole RetroArch ROM set (~15 700 playlist items, ~7 300 shown after the du
 `list-retroarch-all-games` returns `[{ system, games:[{label,path,cover,variants?}] }]` grouped per system
 (the handler bodies: `lib/games/retroarch-lists.js`), loaded **in the background** on panel open (until then
 the per-system summary shows; afterwards the ROMs appear and the summary disappears; an unchanged
-`retroSetSignature` — per system the count + a hash of the labels — drops the reload). ROMs are persistent `'unified'` rows
+`retroSetSignature` — per system the count + a hash of the labels — keeps the rows, with their lazily downloaded covers; only a
+NEW non-empty cover of the fresh answer is written into them, `patchRetroCovers` — a manual cover chosen). A cover set / cleared in
+the details goes through `refreshGamesPanelAfterArtChange`: the signature and the lazy batch's dedup are reset (a cleared cover has
+no new value to patch, so the rows are rebuilt and the focus window's covers come back from disk) and an open system's list is
+re-queried in place. ROMs are persistent `'unified'` rows
 (`retroGroupsToUnifiedRows`: `favKey: retroarch:<system>:<label>`, `launch: { kind:'retroarch', params:
 {system,path} }`, badge `RETRO · <system>`); the `RETRO` chip / □ filter excludes them. **Performance —
 the "re-render on every navigation step" model cannot work with 16 000 rows:**
@@ -308,7 +343,8 @@ the "re-render on every navigation step" model cannot work with 16 000 rows:**
    excluded ids + mode); the small non-RetroArch part is sorted and merged linearly with the pre-sorted
    RetroArch array (`mergeSortedByName`).
 2. **Windowed rendering** above `VIRT_THRESHOLD` (300): only a `VIRT_HALF_WINDOW` (120)-radius window
-   around the focus is in the DOM (`unifiedSectionHtml`, `virtualWindow` aligned to full rows for a grid);
+   around the focus is in the DOM (`games-panel-virtual.js` `virtualSlice` — used by `unifiedSectionHtml` and the RetroArch system
+   list —, `virtualWindow` aligned to full rows for a grid);
    skipped rows are replaced by inline `padding-top/bottom` (`virtualPadding`). The row pitch is **measured**
    by `afterGamesPanelRender()` (`data-virt="start,end,total"` → `applyVirtPadding`) and the next render uses
    it — the padding must exist at render time, or the `innerHTML` swap would collapse the scroll height for a
@@ -328,8 +364,8 @@ RetroArch drill-down (`openKeyboard({ layout:'compact', dock:'bottom', live:true
 onCancel, ownerStates })`, see [renderer/overview.md](renderer/overview.md)). It filters the **active chip's** rows
 **after** chip filtering (all branches: ★, ALL, single sources).
 
-- Pure helpers (exported, tested): `normalizeSearchText` (lowercase, NFD accent strip, non-alphanumerics →
-  space), `searchTokens`, `isSearchActive` (threshold `SEARCH_MIN_CHARS = 3` on the **normalised,
+- Pure helpers (exported, tested): `normalizeSearchText` (`renderer/format.js`, shared with the Settings search: lowercase, NFD
+  accent strip, non-alphanumerics → space), `searchTokens`, `isSearchActive` (threshold `SEARCH_MIN_CHARS = 3` on the **normalised,
   space-free** characters, so "a b" is not active yet), `searchRows(items, query, nameOf?)`: every token a
   substring (order-independent AND), two-level stable rank (all tokens at word starts first, in-word matches
   after; both keep alphabetical order). The key `" <normalised name> |<without spaces>"` is cached on the
@@ -339,7 +375,8 @@ onCancel, ownerStates })`, see [renderer/overview.md](renderer/overview.md)). It
   changes**, is cleared on entering/leaving a RetroArch drill-down. **RETRO chip + active search** → a flat
   cross-system ROM list from `gamesPanelRetroUnified` (rows are `{ ...r, grid, _src: r }` **copies** because the
   persistent row's `.grid` belongs to ALL — don't mutate it; lazy cover patches write back to the persistent
-  row through `_src`, or every render would lose them); until the ROM set loads it filters the system *names*.
+  row through `_src`, or every render would lose them); individually hidden ROMs are left out there too (`isGameFiltered`, after
+  `find` so `facetRows`' memo still hits); until the ROM set loads it filters the system *names*.
   **○/PS with a non-empty search first only clears the search** (hint `games.hintClearSearch`). The system
   drill-down uses `systemGamesView()` (a one-element memo keyed by source-array reference + query)
   **everywhere the raw array was indexed** — render, ✕ launch, favorite toggle, letter jump, cover batches;
@@ -370,12 +407,17 @@ answer for the whole panel, `{ ok, keys: { <favorite key>: facets }, retro: { <s
 facets = `{ platform?, genres?, players?, played? }` (only the known fields, `facet-rules.js` `compactFacets`; the ~15,700 ROMs go per
 system, their platform once). Built from the `GAME_LOADERS` lists (warm after the startup warmup) + the metadata providers' **caches
 only** (`game-metadata.js` `facts` — their `peek` / `peekRows` reads, never the network) + each launcher's own play bookkeeping
-(`played-games.js`). Measured on the machine (2026-12-06): cold ~0.6 s, warm ~40 ms, ~600 KB JSON for 347 keyed games + ~8,450 RetroArch
+(`played-games.js`; a RetroArch game is keyed by its playlist label, so a collapsed title counts as played when ANY of its `variants` is —
+`facetValuesOf`, 2026-12-09: the played Europe version under the USA representative). Measured on the machine (2026-12-06): cold ~0.6 s, warm ~40 ms, ~600 KB JSON for 347 keyed games + ~8,450 RetroArch
 ROMs with facts. The renderer asks at every panel open / refresh, in the background, **and again when main pushes `game-facets-changed`**
 (game-details-ipc.js, at the end of the background `refreshGameMetadata` — an OPEN panel refetches; before this, the first run's Steam store
 prefetch, ~1.5 s a game, landed after the panel had asked, and the Steam games stayed out of a players / genre filter until it was
 reopened — seen 2026-12-06). A failing source is logged (`[facets] <source>: …`)
-and left out.
+and left out. **Each source file is read once per build, not once per game** (2026-12-09): an emulator's bookkeeping file behind
+`nativePlay` (`playtime.dat`, `TimePlayed.ini`, `PlayStats.dat`, `persistent_settings.dat`, `ppsspp.ini`) goes through `fs-read.js`
+`readParsedSync` (parsed again only when its mtime + size changed), Heroic's metadata layers share one read in flight, and every
+RetroArch system's metadata index stays in memory (≈ 1 MB of JSON on the machine — the build walks every system, so the earlier
+4-entry LRU never hit and parsed them all again at each build).
 
 | Source | Platform | Genre | Players (one machine) | Played |
 |---|---|---|---|---|
@@ -403,7 +445,7 @@ and left out.
 
 **Renderer.** `renderer/games-panel/games-panel-facets.js` (state, matching, counts, the bar) + `games-panel-filter.js` (the popup).
 - `facetValuesOf(data, stats, row[, system])` → `{ platform, genres, players, played }` for every row shape (an ALL row's `favKey` / a
-  ROM's `retroSystem`, a pinned row's `key`, a chip row's `sortKeyOfRow`, a drill-down ROM `{ label }` + the system). **Played = the
+  ROM's `retroSystem`, a pinned row's `key`, a chip row's `favoriteKeyOfRow`, a drill-down ROM `{ label }` + the system). **Played = the
   launcher's own record OR the panel's own launches** (`get-games-sort-stats` `at` / `totalMs`). Until main's first answer no row
   passes (the bar says "loading").
 - `filteredGamesRows(source, facets)` applies it **before the search** (its `find`); `facetRows` memoizes per row array (the ALL list
@@ -416,9 +458,12 @@ and left out.
   puts the list focus back on the top.
 - The chip counts (`chipMatchCounts`) follow the filter like the search; the bar under the chips (`gamesFacetBarHtml`) stacks with the
   search bar in one sticky `.games-bars` (two sticky bars at `top: 0` would overlap).
-- **Scrolling to the focus** (`scrollGamesPanelFocus`, games-panel-search.js — every panel render): the FIRST row scrolls the list to the
-  very top, any other one stops clear of the sticky bar (`scroll-padding-top` = its height). With a plain `scrollIntoView` nearest, a
+- **Scrolling to the focus** (`scrollGamesPanelFocus`, games-panel-search.js — every panel render): the FIRST LINE scrolls the list to
+  the very top, any other one stops clear of the sticky bar (`scroll-padding-top` = its height). With a plain `scrollIntoView` nearest, a
   filter / search applied in a scrolled-down list left the chip row out of view and the focused first row under the bar (seen 2026-12-06).
+  **The first line is every cell of a grid's top row, not just index 0** (`onFirstLine`: the focus shares the first item's `offsetTop`,
+  checked only below `gamesPanelGridCols`, where the virtual window starts at 0): ▲ from the second row keeps the column, so only the first
+  column brought the chips back (seen 2026-12-07; e2e "in the ALL grid ▲ onto the top row").
 
 **A new emulator:** its descriptor's `platform` (an id of `GAME_PLATFORMS`, or `(row) => id`; `launcher-tables` test). **A new platform /
 genre:** a `GAME_PLATFORMS` row (every `EMU_SYSTEMS` folder must have one — `facet-rules` test) / a `GAME_GENRES` id + a `GENRE_RULES`
@@ -429,11 +474,12 @@ rule + `games.genre.<id>` in both i18n tables (`games-panel-facets` test).
 - **△ Triangle** (earlier □) opens `#gamesFilterOverlay` (a nested overlay above `#gamesOverlay`; root view and drill-down): under the
   filters above, a persistent on/off list of which sources take part in **ALL** (the
   `gamesHiddenSources` key, over `setPref`; from 2 sources, root view only). The exclusion narrows **only the ALL aggregation**
-  (`sourceIncluded`, `includeSource`) — a source's own chip and the card quick-menu still reach it (user
+  (`sourceIncluded`; `buildUnifiedRows` always applies the ALL rule — the chip row's match counts build the ALL memo while another
+  chip is active, and a memo built under that chip's rule left ALL with only its games) — a source's own chip and the card quick-menu still reach it (user
   decision). If every present source is excluded, `games.allHiddenEmpty` shows. The popup also
   has "Show hidden games" (per run).
 - **View mode** (`gamesViewMode`, Settings → Games → "Grid or list"): per source, independent; the renderer
-  marks each row with `row.grid` (`effectiveViewMode` mirrors the pure `resolveGamesViewMode`); the list rows
+  marks each row with `row.grid` (`effectiveViewMode`: main stores only the deviations); the list rows
   are rendered by `gameRowsListHtml()` / `emulatorSourceHtml()`. The ★ FAVORITE filter follows the ALL setting;
   the RetroArch root summary is not switchable.
 - **Sort mode** (`gamesSortMode`, R3 cycles name → recent → playtime → recently added): data from
@@ -442,13 +488,18 @@ rule + `games.genre.<id>` in both i18n tables (`games-panel-facets` test).
 - **Hidden games** (`hiddenGames`): filtered renderer-side (`isGameFiltered`); the ALL memo keys on the Set
   identity (create a new Set on each change); ★ FAVORITE is not filtered (pinning is explicit intent).
   The Set is loaded **at boot** and follows the `hidden-games-changed` echo (`applyHiddenGamesFromMain`,
-  renderer/ipc.js), not only on panel open: the details view can be opened without the panel (the sidebar
-  games view's △), and `set-hidden-games` replaces the WHOLE list — an unloaded empty Set wiped the stored ones.
+  renderer/ipc/pref-pushes.js), not only on panel open: the details view can be opened without the panel (the sidebar
+  games view's △), and `set-hidden-games` replaces the WHOLE list — an unloaded empty Set wiped the stored ones. **The panel's
+  `refreshGamesPanel` does not read it** (a read applied after the slow sources undid a hide made meanwhile, and the next hide wrote
+  that loss back).
 - **NEW badge / recently added** (`lib/recent/games-first-seen.js`, `note-games-seen`): the launcher keeps its
   own "first seen" record, independent of any library's mtime. Games seen in the **first 10 minutes** (baseline)
   get `0` = old (the whole library must not be "new" on the first run); later keys get the time seen. NEW = seen
   within 7 days **and** never launched (`usage[key].count`); the grid cell gets `.game-cell-new`, a list row a
-  `NEW · ` prefix. RetroArch ROMs are not tracked (≤ 5000 keys).
+  `NEW · ` prefix. RetroArch ROMs are not tracked. **The cap** (5000 keys): a key of the list just sent is never dropped, the
+  others go oldest first, the baseline `0`s last, and the record is written only when something was added or dropped (2026-12-08:
+  the cap used to drop only `ts > 0` keys — with more than 5000 baseline games a new one was dropped in the very call that added
+  it, so none got the badge, and every panel open rewrote the config). The payload's cap (`MAX_KEYS_PER_CALL`, 6000) bounds it.
 
 ## Details view
 
@@ -493,13 +544,20 @@ appId is exactly the key; RetroArch's shared counter is not per ROM, so none), `
 table in `lib/games/game-info-service.js`: PCSX2/DuckStation `playtime.dat`, PPSSPP `[PlayTime]`, RPCS3
 `persistent_settings.dat`, RetroArch's `.lrtl` runtime logs — [launchers/retroarch.md](launchers/retroarch.md#own-playtime-bookkeeping) —,
 Steam `LastPlayed`, Lutris `lastplayed`), `file` (path + size; a folder for
-Cemu/RPCS3), `cover` (override path + whether active), `art` (the pictures' origin), `hero` (the manual background's path — [Covers](#covers)), `metadata`. UI (`games-panel-details.js`,
-`gamesDetails` overlay): big cover, source badge, ★ state, facts (playtime — the native measurement wins and
+Cemu/RPCS3 — asked in a `stat` process, `romFileInfo` of `lib/launch/rom-file-check.js`, SIGKILLed after `ROM_INFO_TIMEOUT_MS`, 3 s: a
+game on a sleeping NAS gives `unreachable: true` → "NOT RESPONDING", not "NOT FOUND"; the shown cover is classified the same way, RPCS3's
+is the game folder's own `ICON0.PNG`), `cover` (override path + whether active), `art` (the pictures' origin), `hero` (the manual background's path — [Covers](#covers)), `metadata`. UI (`games-panel-details.js`,
+`gamesDetails` overlay — its fact rows `gameDetailsFacts` in `games-panel-details-facts.js`, the input + the rows' actions in
+`games-panel-details-input.js` — ✕ on a row = a `GAME_FEATURE_ROWS` select or one `DETAILS_ACTIONS` row by its id): big cover, source badge, ★ state, facts (playtime — the native measurement wins and
 its source is named, otherwise the launcher-started one; last played = the later of the two; launches;
-file + size or "NOT FOUND"; where the cover and the background come from — [above](#where-a-picture-comes-from) —, and where a
+file + size, "NOT FOUND" or "NOT RESPONDING"; where the cover and the background come from — [above](#where-a-picture-comes-from) —, and where a
 manual cover would go), actions Launch / Pin–Unpin / Collections / Launch options / Choose cover /
 Remove the manual background (only with one) / Hide / the
 Advanced group / Back (▲▼ + ✕, held □ = pin, ○/PS back; the opening □ is in `enterStates`, so the sidebar's on-press □ does not pin).
+**Docked** (`gamesDetails.open(entry, { docked: true })`, `gameDetailsDocked`): the same view as the lower half of the home screen's
+game page ("game strip at the bottom" — [renderer/sidebar.md](renderer/sidebar.md#game-strip-at-the-bottom-and-the-game-page)): no
+Launch / Back rows, ▲ on the first row closes it too, the opening ▼ is in `enterStates`; only the frame is re-styled
+(`styles/sidebar/08-sidebar-game-page.css`).
 
 **Metadata** (`lib/games/metadata/game-metadata.js` — `get(kind, params, name)` / `screenshot(kind, params, index)` over a
 **provider table** (`providers`: steam, heroic, retroarch + the registry emulators **from their descriptor's `metadata` field**:
@@ -543,7 +601,7 @@ everything but the players):
      the games whose Heroic page was opened (on the machine: the 2 installed ones). Its screenshot URLs are never used (screenshots
      are only the launcher's own).
 - **RetroArch**: genre / developer / year / max. players (+ a description where there is one — PlayStation) from **RetroArch's own
-  content database** (`lib/games/metadata/retroarch-metadata.js`: the `.rdb` files on the machine — no network, no switch — joined with
+  content database** (`lib/games/metadata/retroarch-metadata.js` + `retroarch-meta-index.js`: the `.rdb` files on the machine — no network, no switch — joined with
   the playlist by CRC / serial in the scan worker into `covers/retroarch-meta/<System>.json`, keyed by the playlist label; details:
   [launchers/retroarch.md](launchers/retroarch.md#details-metadata)). **No `hero`** (user decision 2026-12-05): libretro has no
   landscape cover art, its `Named_Snaps` is an in-game picture — the selected tile, the backdrop and the details keep the portrait
@@ -570,12 +628,13 @@ everything but the players):
   `duckstationGameDbFile`, the file the names come from) — the serial's `metadata:` block (`ps-game-db.js` `parseGameDbMetadata`):
   developer (else publisher; a YAML `\\` unescaped), genre `Action / Adventure` → its parts (the `** DEMO **` marker dropped, max 4),
   the `releaseDate` year, `maxPlayers`. No description. The file is read once and indexed by its top-level keys in one pass
-  (`gameDbOffsets`, ~10 ms), again only when its size / mtime changed (a DuckStation update); a lookup is a slice of its own block. No
+  (`gameDbOffsets`, ~10 ms), again only when its size / mtime changed (a DuckStation update); a lookup is a slice of its own block.
+  Unused for `PS_GAMEDB_IDLE_DROP_MS` (2 min) the text + index are dropped (2026-12-09 — they were held for the whole run). No
   network, no switch, no cache file. On the machine: 90 of 92 games with genre + players.
 - **PCSX2 / PPSSPP — RetroArch's database by serial** (`lib/games/metadata/rdb-serial-metadata.js`, descriptor `metadata.rdb`; PCSX2's own
   `GameIndex.yaml` has no metadata): `Sony - PlayStation 2.rdb` / `Sony - PlayStation Portable.rdb` from RetroArch's database folders
   (the same lookup as RetroArch's own details — `retroarchRdbDirs` / `findRdbFile`), joined with the machine's serials in the scan worker
-  (`SCAN_SOURCES.rdbSerialMeta` → `indexRdbSerials` → retroarch-metadata.js `joinPlaylistWithRdb`: the serial's own rows first, then the
+  (`SCAN_SOURCES.rdbSerialMeta` → `indexRdbSerials` → retroarch-meta-index.js `joinPlaylistWithRdb`: the serial's own rows first, then the
   title's other versions — the PS2 database keeps the genre on one region's row) into `covers/rdb-meta/<source>.json` (`{ version,
   rdbPath, rdbSig, entries: { <serial>: meta | null } }`). `rdbSerial` writes a serial the database's way (PPSSPP's `ULUS10041` →
   `ULUS-10041`). Re-indexed after the startup warmup (`refreshGameMetadata`) when the database changed or a game is new; a serial the
@@ -583,6 +642,17 @@ everything but the players):
   machine → no data.** Coverage (2026-12-06): the PS2 database has description + genre + players on ~4,700 of 13,500 rows; the PSP one a
   genre on ~2,600 of 7,460 but a player count on 8 and a description on 5 — PPSSPP: 39 of the machine's 51 games with details, 1 with
   players.
+- **The three worker-built indexes (RetroArch, GameTDB, rdb-serial) share one store:** `lib/games/metadata/metadata-index-store.js`
+  — the versioned `<cacheDir>/<key>.json` (another `version` reads as missing → rebuilt), the mtime-checked memory copy (RetroArch keeps
+  at most 4 systems), one rebuild per key at a time (`lib/single-flight.js`), the `[<tag>] <key>: N games indexed, M with details` log
+  line, and `missed(key, missKey)`: one background re-index per unknown lookup per run. Each provider keeps only its own inputs and
+  signature fields (`zipMtimeMs` / `rdbPath` + `rdbSig` / + `lplSig`).
+- **The two per-game web answers (nlib, the Steam store) share one disk cache:** `lib/games/metadata/remote-json-cache.js` — one
+  `{ v, fetchedAt, data }` file per game, refetched (switch on) once older than `ttlMs(data)` or of an older `version`; one download
+  per file at a time; a failed download / unusable answer keeps the old data. Steam passes `storeMisses` (an unknown appid is stored as
+  a miss, retried after 3 days instead of 30); nlib does not (its 404 is the shared cover miss cache's). **With `storeMisses` the parser
+  must tell a miss from garbage:** `parseStoreAppDetails` returns null only for the store's own `success: false` and THROWS for an
+  unusable 200 (a `null` / HTML body — the old rate-limit answer): a null there would overwrite an expired good copy for 3 days.
 - **Ryujinx — api.nlib.cc** (`lib/games/metadata/nlib-metadata.js`, the covers' server): `/nx/<titleId>` JSON → description, developer (else
   publisher), `category` minus `Other`, year from `releaseDate`, `screens.count`; disk-cached `covers/ryujinx-meta/<titleId>.json`
   (30 days), prefetched in the background after the warmup (JSON only). The **banner (1920×1080, ~0.5 MB) as `hero`** is downloaded on
@@ -664,10 +734,10 @@ Some rules hold for every badge:
 - **Pictures that are someone else's brand are never shipped.** Main finds them on the machine and passes a `file://` URL. With
   `badge: null` the renderer falls back to our own SVG.
 - A change re-renders through `rerenderCoverBadges()`, which redraws the home view and an open Games panel.
-- The cell title gets right padding for one, two or three badges (`.cover-badges img:nth-child(n)`, styles/06-games-panel.css), so
+- The cell title gets right padding for one, two or three badges (`.cover-badges img:nth-child(n)`, styles/16-cover-badges.css), so
   the name never runs under them. **A new badge** = a `<x>Badge(key)` in its feature's file + one tag in `gameCoverBadges` + the
   padding rule for one more `nth-child`.
-- Size: 1.15rem on the panel cells and 1.7rem on the sidebar tiles (styles/sidebar/03-sidebar-games.css). The user asked for them
+- Size: 1.15rem on the panel cells and 1.7rem on the sidebar tiles (styles/sidebar/02-sidebar-games.css). The user asked for them
   small (2026-12-03), so they do not cover the art.
 
 ## Playtime reminder, place memory
@@ -675,14 +745,21 @@ Some rules hold for every badge:
 - **Reminder** (`playtimeReminder`, 0 / 1–4 h): when **today's** (local date) launcher-started playtime reaches
   the threshold, returning from a game shows a toast ("TODAY 2h 5m OF PLAY — TIME FOR A BREAK",
   `playtimeReminderText`, from `onAppClosed`; the `app-closed` payload carries `todayMs`). **Deliberately no
-  notification during play:** the launcher is hidden then, "Do not disturb" would mute it, and a
+  notification during play:** the launcher is behind the game then, "Do not disturb" would mute it, and a
   `notify-send` would clash with it.
 - **Place memory:** on close (○ or a game launched from the panel) `createOverlay`'s `onClose` saves the source,
   query, focused row **by key** (`gamesRowKey()`) and the RetroArch drill-down system + ROM
   (`captureGamesPanelMemory()`); the next **parameterless** `openGamesPanel()` returns there (a card-menu open
-  of a specific source starts fresh). This run only (user decision, no config key). `applyPendingGamesFocus()`
+  of a specific source starts fresh). A launch main holds for a launcher restart reopens the panel this way
+  ([launching.md](launching.md#heroic-with-frame-generation-or-mangohud)). This run only (user decision, no config key). `applyPendingGamesFocus()`
   keeps looking for the key until the row appears (the RetroArch set loads in the background); any user
-  navigation clears the pending key. Settings also keeps its category + item focus. **In e2e, any scenario
+  navigation clears the pending key — **every user focus move goes through `focusGamesRow(i)` /
+  `moveGamesFocusToTop()` / `switchGamesSource(id)` (games-panel.js)**, which drop the pending key in one place
+  (the plain `setGamesPanelFocusIndex` / `setGamesPanelSource` setters are for clamping and the e2e harness). The remembered system is
+  looked up among the **root rows** (`gamesPanelRows` — under a △ filter / search the RETRO chip lists ROMs flat, without system rows)
+  and its ROM in the **shown** system list (`systemGamesView()`, the one the focus indexes — hidden ROMs / a filter drop rows). From the
+  open until the first render, and on the "list failed" / "no games" screens, `gamesPanelVisibleRows` is empty: input there acted on the
+  previous list's rows (✕ launched a game not on screen). Settings also keeps its category + item focus. **In e2e, any scenario
   that assumes a fresh panel opens with `gamesPanelMemory = null;`.**
 
 ## Steam and Heroic launch notes

@@ -96,16 +96,4 @@ function writeFile(dir, rel, data) {
     return abs;
 }
 
-/** Every `.js` file under `dir`, recursively, with a `/` path relative to `dir`. */
-function listJsFiles(dir, base = '') {
-    const out = [];
-    for (const name of fs.readdirSync(dir).sort()) {
-        const abs = path.join(dir, name);
-        const rel = base ? `${base}/${name}` : name;
-        if (fs.statSync(abs).isDirectory()) out.push(...listJsFiles(abs, rel));
-        else if (name.endsWith('.js')) out.push(rel);
-    }
-    return out;
-}
-
-module.exports = { tmpDir, withTempHome, useTempConfigHome, writeRawConfigKey, mkdirp, writeFile, listJsFiles };
+module.exports = { tmpDir, withTempHome, useTempConfigHome, writeRawConfigKey, mkdirp, writeFile };

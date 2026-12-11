@@ -3,6 +3,7 @@
 // launch, pin, hide and cover then all apply to that version. The pure helpers are exported
 // (test/games-panel/games-panel-variants.test.js). Background: docs/dev/games-panel.md#versions-of-a-retroarch-game
 
+import { retroarchEntryKey } from '../../shared/game-key.js';
 import { navList, stepIndex } from '../controller/controller-edge.js';
 import { feedback } from '../feedback.js';
 import { currentTag, tr } from '../i18n/i18n.js';

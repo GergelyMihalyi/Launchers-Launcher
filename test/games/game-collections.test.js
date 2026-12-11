@@ -7,7 +7,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { fakeLog } = require('../helpers/ipc.js');
 const {
-    createGameCollections, normalizeCollections, newCollectionId, COLLECTIONS_MAX, COLLECTION_GAMES_MAX, DEFAULT_COLLECTION_ICON,
+    createGameCollections, normalizeCollections, mergeCollections, newCollectionId, COLLECTIONS_MAX, COLLECTION_GAMES_MAX,
+    DEFAULT_COLLECTION_ICON,
 } = require('../../lib/games/game-collections.js');
 
 function memConfig(initial = {}) {
@@ -108,4 +109,36 @@ test('remove — only the list goes; a failed write answers the old list and log
     assert.ok(log.lines.some((l) => l.startsWith('ERROR Game collection save failed (remove)') && l.includes('disk full')), log.lines.join('\n'));
     config.set = (k, v) => { config.data[k] = v; };
     assert.deepEqual(store.remove('collection-a'), { ok: true, collections: [] });
+});
+
+test('mergeCollections — same id or same name (case ignored) = one collection: the local games first, the new imported ones after', () => {
+    const local = [
+        { id: 'collection-a', name: 'Retro', icon: 'star', games: [{ key: 'g1', name: 'G1' }] },
+        { id: 'collection-b', name: 'Party', icon: 'folder', games: [{ key: 'p1', name: 'P1' }] },
+    ];
+    const imported = [
+        { id: 'collection-a', name: 'Renamed there', icon: 'trophy', games: [{ key: 'g1', name: 'G1 there' }, { key: 'g2', name: 'G2' }] },
+        { id: 'collection-zz', name: 'party', icon: 'star', games: [{ key: 'p2', name: 'P2' }] },
+        { id: 'collection-c', name: 'New one', icon: 'star', games: [{ key: 'n1', name: 'N1' }] },
+    ];
+    const merged = mergeCollections(local, imported);
+    assert.deepEqual(merged.map((c) => [c.id, c.name, c.icon, c.games.map((g) => g.key)]), [
+        ['collection-a', 'Retro', 'star', ['g1', 'g2']],
+        ['collection-b', 'Party', 'folder', ['p1', 'p2']],
+        ['collection-c', 'New one', 'star', ['n1']],
+    ]);
+    assert.equal(merged[0].games[0].name, 'G1', 'the local entry wins');
+    assert.equal(local[0].games.length, 1, 'the local list is not mutated');
+});
+
+test('mergeCollections — the caps hold (collections and games), a bad imported collection or game is dropped', () => {
+    const local = Array.from({ length: COLLECTIONS_MAX }, (_, i) => ({ id: `collection-l${i}`, name: `L${i}`, icon: 'star', games: [] }));
+    assert.equal(mergeCollections(local, [{ id: 'collection-new', name: 'New', icon: 'star', games: [] }]).length, COLLECTIONS_MAX);
+    const full = [{ id: 'collection-a', name: 'A', icon: 'star', games: Array.from({ length: COLLECTION_GAMES_MAX }, (_, i) => ({ key: `g${i}` })) }];
+    const more = [{ id: 'collection-a', name: 'A', icon: 'star', games: [{ key: 'extra' }] }];
+    assert.equal(mergeCollections(full, more)[0].games.length, COLLECTION_GAMES_MAX);
+    const bad = [{ id: '../x', name: 'Bad', games: [] }, { id: 'collection-ok', name: 'Ok', icon: 'nope', games: [{ key: 'k', evil: 1 }, { nokey: 1 }] }];
+    assert.deepEqual(mergeCollections([], bad), [
+        { id: 'collection-ok', name: 'Ok', icon: DEFAULT_COLLECTION_ICON, games: [{ key: 'k', name: 'k', cover: null, kind: null, params: {} }] },
+    ]);
 });

@@ -28,8 +28,3 @@ test('parseParamSfo — bad magic / empty buffer -> empty object, does not throw
     assert.deepEqual(parseParamSfo(Buffer.from('not a psf file')), {});
     assert.deepEqual(parseParamSfo(Buffer.alloc(0)), {});
 });
-
-test('the launcher modules re-export the same function', () => {
-    assert.equal(require('../../../lib/launchers/rpcs3-library.js').parseParamSfo, parseParamSfo);
-    assert.equal(require('../../../lib/launchers/ppsspp-library.js').parseParamSfo, parseParamSfo);
-});

@@ -7,7 +7,7 @@
 
 function stubEl() {
     const el = {
-        style: {}, dataset: {}, attributes: {}, hidden: false,
+        style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } }, dataset: {}, attributes: {}, hidden: false,
         classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
         _html: '', _text: '',
         appendChild(c) { return c; }, append() {}, prepend() {}, insertBefore(c) { return c; },
@@ -65,6 +65,9 @@ function stubLauncher(overrides = {}) {
 }
 
 // The rest of the browser surface a renderer module may touch (timers and the language built-ins come from the host scope).
+// Deliberately no `AudioContext`: feedback.js then stays silent — with one, every button press in a test armed its 4 s idle-suspend
+// timer, which kept the test process alive 4 s after its last test. A test that listens to the sound sets its own spy (and mocks the
+// timers): test/controller/controller-edge.test.js.
 function browserGlobals() {
     return {
         addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
@@ -72,13 +75,6 @@ function browserGlobals() {
         navigator: { getGamepads: () => [], language: 'hu', userAgent: 'node', vibrate() {} },
         location: { reload() {}, href: 'file:///index.html' },
         getComputedStyle: () => ({ width: '480px', getPropertyValue: () => '' }),
-        AudioContext: function () {
-            return {
-                createOscillator: () => ({ connect() {}, start() {}, stop() {}, frequency: { value: 0 } }),
-                createGain: () => ({ connect() {}, gain: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} } }),
-                destination: {}, currentTime: 0, resume() {},
-            };
-        },
     };
 }
 

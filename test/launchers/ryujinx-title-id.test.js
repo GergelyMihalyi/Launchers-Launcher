@@ -176,6 +176,16 @@ test('findRomTitleId — the NFO of an extracted scene release one folder up (na
     assert.equal(findRomTitleId(path.join(mk8, 'mk8.xci'), [root]).titleId, null);
 });
 
+test('findRomTitleId — ROMs right in the scanned root: each takes only the NFO named like it (another game\'s NFO is not its own)', () => {
+    const root = tmpDir('gl-ry-root-');
+    fs.writeFileSync(path.join(root, 'MK8.xci'), 'x');
+    fs.writeFileSync(path.join(root, 'MK8.nfo'), 'Title : Mario Kart 8 Deluxe\nTitle ID : 0100152000022000\n');
+    fs.writeFileSync(path.join(root, 'Zelda.xci'), 'x');
+    assert.equal(findRomTitleId(path.join(root, 'MK8.xci'), [root]).titleId, '0100152000022000');
+    const zelda = findRomTitleId(path.join(root, 'Zelda.xci'), [root]);
+    assert.deepEqual(zelda, { titleId: null, title: null, names: ['Zelda.xci'] });
+});
+
 test('findRomTitleId — an NSP without a name / NFO ID gets its own file table\'s; the NFO title is offered for the match', () => {
     const root = tmpDir('gl-ry-root-');
     const dir = path.join(root, 'Mario Kart 8 Deluxe');

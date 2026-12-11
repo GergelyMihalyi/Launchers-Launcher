@@ -59,3 +59,19 @@ test('createPsGameDbMetadata — a changed file (a DuckStation update) is read a
     const none = createPsGameDbMetadata({ sources: fakeSource(null) });
     assert.equal(await none.get('duckstation', { serial: 'SCUS-94426' }), null);
 });
+
+test('createPsGameDbMetadata — unused for the idle time the text is dropped; the next use reads it again', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const file = writeFile(tmpDir('duck-gamedb-'), 'gamedb.yaml', GAMEDB);
+    const fsp = require('node:fs/promises');
+    const reads = t.mock.method(fsp, 'readFile');
+    const meta = createPsGameDbMetadata({ sources: fakeSource(file), idleDropMs: 1000 });
+    await meta.get('duckstation', { serial: 'SCUS-94426' });
+    t.mock.timers.tick(900);
+    await meta.get('duckstation', { serial: 'SCUS-94426' });
+    t.mock.timers.tick(900);
+    assert.equal(reads.mock.callCount(), 1, 'every use pushes the drop back');
+    t.mock.timers.tick(200);
+    assert.equal((await meta.get('duckstation', { serial: 'SCUS-94426' })).players, 4);
+    assert.equal(reads.mock.callCount(), 2);
+});

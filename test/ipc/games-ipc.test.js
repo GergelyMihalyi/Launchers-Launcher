@@ -1,13 +1,16 @@
 'use strict';
 
-// lib/ipc/games-ipc.js — the manual cover override at the handler boundary. The targeted warmup on return is
-// test/games/games-warmup.test.js; the rest of the handler factory is covered by the launcher library modules' own tests.
+// lib/ipc/games-ipc.js — the manual cover override at the handler boundary. The source table itself (`loadGames`, the warmup) is
+// test/games/game-loaders.test.js, the targeted warmup on return test/games/games-warmup.test.js; the rest of the handler factory is
+// covered by the launcher library modules' own tests.
 
 const test = require('node:test');
+const { findAllCustomGames } = require('../../lib/launchers/custom-roms-library.js');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { withTempHome, writeFile } = require('../helpers/fs.js');
 const { createGamesHandlers, registerGamesIpc } = require('../../lib/ipc/games-ipc.js');
+const { createGameLoaders } = require('../../lib/games/game-loaders.js');
 const { fakeIpcMain } = require('../helpers/ipc.js');
 const { createGameSourcesHandlers } = require('../../lib/ipc/game-sources-ipc.js');
 const { createEmulatorSources } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
@@ -18,20 +21,22 @@ function cached(fn) {
     return f;
 }
 
-function fakeHandlers({ recent = [], extra = {}, config = { get: (k, d) => d }, factory = createGamesHandlers } = {}) {
+// The deps of the source table + the handlers (fake libraries over a fixed game set).
+function fakeDeps({ recent = [], config = { get: (k, d) => d } } = {}) {
     const emu = (rootName, rows) => ({ findInstalledGamesCached: cached(() => rows), [rootName]: () => '/x' });
     const worker = (rows) => cached(async () => rows);
     const scans = {
-        retroAll: null, ppsspp: worker([]), melonds: worker([]), duckstation: worker([]),
+        retroAll: null, custom: cached(async (sources) => findAllCustomGames(sources)), ppsspp: worker([]), melonds: worker([]), duckstation: worker([]),
         ryujinx: worker([]), cemu: worker([]), dolphin: worker([]),
         pcsx2: worker([{ id: 'SCUS-97472', name: 'SotC', cover: null }]),
+        rpcs3: worker([{ id: 'BLUS30001', titleId: 'BLUS30001', name: 'X', cover: null }]),
     };
     const retroAll = [
         { system: 'Sony - PlayStation', games: [{ label: 'Tekken 3', path: '/r/t3.cue', cover: null }] },
         { system: 'Sega - Mega Drive - Genesis', games: [{ label: 'Sonic', path: '/r/s.md', cover: '/c/s.png' }] },
     ];
     scans.retroAll = worker(retroAll);
-    return factory({
+    return {
         config,
         log: () => {},
         sendToRenderer: () => {},
@@ -59,15 +64,21 @@ function fakeHandlers({ recent = [], extra = {}, config = { get: (k, d) => d }, 
                 ryujinx: emu('ryujinxConfigRoot', []),
                 pcsx2: emu('pcsx2ConfigRoot', [{ id: 'SCUS-97472', name: 'SotC', cover: null }]),
                 cemu: emu('cemuConfigRoot', []),
-                rpcs3: { findInstalledGamesCached: cached(() => [{ titleId: 'BLUS30001', name: 'X', cover: null }]) },
+                rpcs3: {},
                 ppsspp: { ppssppConfigRoot: () => '/x' },
                 dolphin: emu('dolphinConfigRoot', []),
                 melonds: { melondsConfigRoot: () => '/x' },
                 duckstation: { duckstationConfigRoot: () => '/x' },
             },
         }),
-        ...extra,
-    });
+    };
+}
+
+// The handlers over a fresh source table; `gameLoaders` rides along for the tests that need the table itself.
+function fakeHandlers({ extra = {}, ...opts } = {}) {
+    const deps = { ...fakeDeps(opts), ...extra };
+    const gameLoaders = createGameLoaders(deps);
+    return { ...createGamesHandlers({ ...deps, gameLoaders }), gameLoaders };
 }
 
 test('manual cover override: the Games lists and RetroArch from the covers/ folder', async () => {
@@ -125,7 +136,7 @@ test('setCustomGameSource (game-sources-ipc) / listCustomGames — save, reject,
         listCustomGames: games.listCustomGames,
         ...createGameSourcesHandlers({
             config, log: () => {}, sendToRenderer: () => {}, emulatorSources: {},
-            invalidateGameSource: games.invalidateGameSource, getLaunchers: () => [{ id: 'custom-x' }],
+            invalidateGameSource: games.gameLoaders.invalidateGameSource, getLaunchers: () => [{ id: 'custom-x' }],
             workerScans: {},
         }),
     };
@@ -166,22 +177,20 @@ test('clearGamesCache — deletes the cover cache, clears the negative + derived
 function registered() {
     const ipcMain = fakeIpcMain();
     const calls = [];
-    const h = fakeHandlers({
-        factory: registerGamesIpc,
-        extra: {
-            ipcMain,
-            pushLauncherState: () => calls.push('push'),
-            usage: { invalidateDerivedRecent: () => calls.push('invalidate') },
-        },
-    });
+    const deps = {
+        ...fakeDeps(),
+        ipcMain,
+        pushLauncherState: () => calls.push('push'),
+        usage: { invalidateDerivedRecent: () => calls.push('invalidate') },
+    };
+    const h = registerGamesIpc({ ...deps, gameLoaders: createGameLoaders(deps) });
     return { ipcMain, calls, h };
 }
 
 test('registerGamesIpc — returns the handlers, and registers the "Games" channels', () => {
     const { ipcMain, h } = registered();
-    assert.equal(typeof h.scheduleGamesWarmup, 'function');
-    assert.equal(typeof h.loadGames, 'function');
-    for (const ch of ['list-games', 'list-emulator-games', 'ensure-emulator-covers', 'refresh-games', 'list-custom-games']) {
+    assert.equal(typeof h.listGames, 'function');
+    for (const ch of ['get-games-warmup-state', 'list-games', 'list-emulator-games', 'ensure-emulator-covers', 'refresh-games', 'list-custom-games']) {
         assert.ok(ipcMain.channels().includes(ch), ch);
     }
     // the channels of the extracted domains are NOT here (recent-ipc, game-details-ipc, game-sources-ipc)
@@ -196,39 +205,23 @@ test('registerGamesIpc — refresh-games: rescans, clears the derived recent, pu
     assert.deepEqual(calls, ['invalidate', 'push']);
 });
 
-test('loadGames — gives the source of GAME_LOADERS (the native playtime of game-details-ipc goes through this)', async () => {
-    assert.equal((await fakeHandlers().loadGames('steam'))[0].appid, '620');
-});
-
-// A synchronous loader (the modules' own TTL-cached `findInstalledGamesCached` — RPCS3, RecompLauncher) still gives a Promise: the
-// metadata refresh chains `.catch` on it (`loadRows(...).catch is not a function` kept the RPCS3 GameTDB index from ever being built).
-test('loadGames — always a Promise, also for a synchronous loader; its sync throw becomes a rejection', async () => {
-    const h = fakeHandlers();
-    const p = h.loadGames('steam');
-    assert.equal(typeof p.then, 'function');
-    assert.equal(typeof p.catch, 'function');
-    await assert.rejects(h.loadGames('no-such-source'));
-});
-
-// The "Games" IPC domains in one call (lib/ipc/ipc-groups.js) — game-details-ipc gets the games
+// The "Games" IPC domains in one call (lib/ipc/ipc-groups.js) — game-details-ipc gets the source table's
 // `loadGames`, game-sources gets `invalidateGameSource`.
 test('registerGamesDomainIpc — games + recent + game-sources channels, with the wiring between them', async () => {
     const { registerGamesDomainIpc } = require('../../lib/ipc/ipc-groups.js');
     const ipcMain = fakeIpcMain();
-    const out = fakeHandlers({
-        factory: registerGamesDomainIpc,
-        extra: {
-            ipcMain, pushLauncherState: () => {}, getActiveLaunchers: () => [], getLaunchers: () => [], spawnGame: () => {},
-            repoRoot: '/repo', clipboard: { writeText: () => {} },
-            usage: { invalidateDerivedRecent: () => {}, getFavoriteGames: () => [], toggleFavoriteGame: () => ({ list: [] }) },
-            recentCovers: { withResolvedAllCovers: (l) => l, ensureAllFavoriteCovers: () => {} },
-            thumbIndex: { lookup: async () => null },
-        },
+    const out = registerGamesDomainIpc({
+        ...fakeDeps(),
+        ipcMain, pushLauncherState: () => {}, getActiveLaunchers: () => [], getLaunchers: () => [], spawnGame: () => {},
+        repoRoot: '/repo', clipboard: { writeText: () => {} }, scan: async () => [],
+        usage: { invalidateDerivedRecent: () => {}, getFavoriteGames: () => [], toggleFavoriteGame: () => ({ list: [] }) },
+        recentCovers: { withResolvedAllCovers: (l) => l, ensureAllFavoriteCovers: () => {} },
+        thumbIndex: { lookup: async () => null },
     });
     for (const ch of ['list-games', 'get-favorite-games', 'get-game-details', 'browse-dir', 'set-custom-game-source', 'get-frame-gen-status', 'install-lsfg-vk', 'get-steam-env-game', 'get-retroarch-cover-plan']) {
         assert.ok(ipcMain.channels().includes(ch), ch);
     }
-    assert.equal(typeof out.games.scheduleGamesWarmup, 'function');
+    assert.equal(typeof out.gameLoaders.scheduleGamesWarmup, 'function');
     assert.equal(typeof out.gameSources.getCustomGameSources, 'function');
     assert.equal(typeof out.steamEnv.prepareGame, 'function');
     assert.equal(out.launchEnvs.length, 3);

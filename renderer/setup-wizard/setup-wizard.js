@@ -1,68 +1,30 @@
 // First-start setup wizard (language / keyboard / launchers / game folder / startup monitor / audio device / main controller): a standalone
 // overlay (#setupOverlay) with the .settings-* CSS, NOT a Settings subview. It ONLY records the choices, the `finish-setup` IPC applies
-// them (the language is previewed live). The core: the step sequence, the overlay, the list steps, the input; the keyboard / launcher /
-// game folder / main controller / "Done" steps live in their own files of this folder. Background:
+// them (the language is previewed live). The core: the wizard's state, the overlay and its loading, stepping and committing, the input.
+// The step sequence is wizard-steps.js, the drawing wizard-render.js, the steps' rows their own files of this folder. Background:
 // docs/dev/renderer/settings.md#setup-wizard
 
 import { BTN, edge, navList, stepIndex } from '../controller/controller-edge.js';
-import { controlsHelpGridHtml } from '../controller/controller-help.js';
-import { CONTROLLER_ICONS } from '../controller/controller-icons.js';
-import { btnGlyph, btnIcon } from '../controller/controller-labels.js';
+import { createOverlay } from '../controller/overlay-lifecycle.js';
 import { feedback } from '../feedback.js';
 import { setSuppressLaunchersToast } from '../home/card-menu.js';
 import { applyStaticLabels } from '../i18n/i18n-static-labels.js';
-import { LANGUAGES, LANG_LABELS, activeLanguage, currentTag, setActiveLanguage, tr } from '../i18n/i18n.js';
-import { sortLauncherCatalog } from '../settings/settings-launchers.js';
+import { activeLanguage, setActiveLanguage, tr } from '../i18n/i18n.js';
+import { sortLauncherCatalog } from '../settings/launchers/settings-launchers.js';
 import { SETTINGS_VIEWS, closeSettings } from '../settings/settings.js';
 import { HOME_EDGE_KEYS, buttonStates, homeView } from '../state.js';
 import { showStatus } from '../toast.js';
-import { $, createOverlay, emptyState, esc } from '../util.js';
+import { ignoreError } from '../util.js';
+import { wizLanguageRows, wizMonitorRows, wizSinkRows } from './wizard-choice-steps.js';
 import { wizControllerRows } from './wizard-controller.js';
-import { renderWizDone, setWizFlatpakInstall, wizDoneHasInstall, wizInstallMissing } from './wizard-done.js';
+import { setWizFlatpakInstall, wizInstallMissing } from './wizard-done.js';
 import { wizGamesBrowser, wizGamesRelevant, wizGamesRows } from './wizard-games-folder.js';
-import { wizKeyboardPreview, wizKeyboardRows } from './wizard-keyboard.js';
+import { wizKeyboardRows } from './wizard-keyboard.js';
 import { wizLauncherRows, wizPathFlow } from './wizard-launchers.js';
+import { renderWizStep } from './wizard-render.js';
+import { WIZ_SEQ, wizStepFrom, wizStepInfo } from './wizard-steps.js';
 
-// The "real" steps + the frame (welcome/done). wizStepInfo() is pure (does not call tr() — the renderer resolves the label with
-// `wizStepLabel(id)`). Tested. The `controls` (button-layout help) frame step: nothing to choose, it does not count. The `games` step
-// is skipped (both ways, and in the counter) when no chosen launcher reads the game folder (wizard-games-folder.js).
-export const WIZ_SEQ = ['welcome', 'language', 'keyboard', 'launchers', 'games', 'monitor', 'sink', 'controller', 'controls', 'done'];
-export const WIZ_REAL = ['language', 'keyboard', 'launchers', 'games', 'monitor', 'sink', 'controller'];
-const WIZ_LABEL_KEY = {
-    language: 'wizard.stepLanguage',
-    keyboard: 'wizard.stepKeyboard',
-    launchers: 'wizard.stepLaunchers',
-    games: 'wizard.stepGames',
-    monitor: 'wizard.stepMonitor',
-    sink: 'wizard.stepSink',
-    controller: 'wizard.stepController',
-    controls: 'wizard.stepControls',
-    done: 'wizard.done',
-};
-
-// stepIndex -> { id, counter } — counter e.g. "2 / 5" for the real steps (the `skipped` ones not counted), '' for the frame.
-export function wizStepInfo(stepIndex, skipped = []) {
-    const id = WIZ_SEQ[Math.max(0, Math.min(WIZ_SEQ.length - 1, stepIndex))] || 'welcome';
-    const real = WIZ_REAL.filter((s) => !skipped.includes(s));
-    const ri = real.indexOf(id);
-    return { id, counter: ri === -1 ? '' : `${ri + 1} / ${real.length}` };
-}
-
-// The next / previous step index, over the `skipped` steps. Pure — tested.
-export function wizStepFrom(from, dir, skipped = []) {
-    let next = from;
-    do {
-        next = Math.max(0, Math.min(WIZ_SEQ.length - 1, next + dir));
-    } while (skipped.includes(WIZ_SEQ[next]) && next > 0 && next < WIZ_SEQ.length - 1);
-    return next;
-}
-
-// The step's label from `tr()` (called by the renderer; wizStepInfo stays pure).
-export function wizStepLabel(id) {
-    return tr(WIZ_LABEL_KEY[id] || 'wizard.intro');
-}
-
-let wizIsRerun = false;
+export let wizIsRerun = false;
 export let wizStep = 0;
 /** @param {typeof wizStep} v */
 export function setWizStep(v) { wizStep = v; }
@@ -75,24 +37,19 @@ export let wizChoices = {
     monitorsOk: true, sinksOk: true, controllersOk: true, // false on `{ ok:false }` of `list-*`
 };
 let wizLangAtOpen = null;  // the starting language — restored on ○ in a re-run
+// The queries still out: `base` (lists, stored choices, catalog) and `emu` (`get-emu-setup` — the game folder probe waits on a sleeping
+// NAS). A step needing one shows the loader and takes no ✕ (it used to step on with empty lists, and the click-through's `finish-setup`
+// erased the stored main controller); `loadSeq` drops the answers of an earlier opening.
+let wizLoading = { base: true, emu: true };
+let wizLoadSeq = 0;
+const WIZ_STEP_NEEDS = { launchers: ['base', 'emu'], games: ['base', 'emu'], monitor: ['base'], sink: ['base'], controller: ['base'], done: ['base', 'emu'] };
 
-// The explanatory line of a list step when there is nothing to choose: tells "empty" apart from "query failed" (headless start / missing
-// kscreen-doctor / pactl). Returns `tr` keys (the renderer resolves them) — so the helper stays pure and test/setup-wizard/setup-wizard.test.js can check
-// at key level.
-export function wizListNote(stepId, choices) {
-    const map = {
-        monitor: ['monitors', 'wizard.noteMonitorEmpty', 'wizard.noteMonitorFail'],
-        sink: ['sinks', 'wizard.noteSinkEmpty', 'wizard.noteSinkFail'],
-        controller: ['controllers', 'wizard.noteControllerEmpty', 'wizard.noteControllerFail'],
-    };
-    const entry = map[stepId];
-    if (!entry) return '';
-    const [key, emptyKey, failKey] = entry;
-    if (((choices && choices[key]) || []).length) return '';
-    return (choices && choices[key + 'Ok'] === false) ? failKey : emptyKey;
+/** Has the data of the step (default: the current one) arrived. @param {string} [id] */
+export function wizStepReady(id = wizStepInfo(wizStep).id) {
+    return (WIZ_STEP_NEEDS[id] || []).every((k) => !wizLoading[k]);
 }
 
-// Lifecycle on the shared `createOverlay` (renderer/util.js).
+// Lifecycle on the shared `createOverlay` (renderer/controller/overlay-lifecycle.js).
 export const setupWizard = createOverlay({
     elementId: 'setupOverlay',
     // Re-run: entered from the menu with X — while it is held, no immediate choice. First start: the wizard comes up by itself, no held button
@@ -107,7 +64,7 @@ export const setupWizard = createOverlay({
 export function openSetupWizard(isRerun) { setupWizard.open(isRerun); }
 
 // The steps skipped with the current choices.
-function wizSkippedSteps() {
+export function wizSkippedSteps() {
     return wizGamesRelevant(wizChoices.emuSetup, wizData.addLaunchers) ? [] : ['games'];
 }
 
@@ -120,22 +77,31 @@ async function loadSetupWizard(isRerun) {
     wizFocus = 0;
     wizLangAtOpen = activeLanguage();
     wizData = { language: activeLanguage(), addLaunchers: [], launcherVariants: {}, romRoot: null, monitor: null, sink: null, mainController: null };
+    wizLoading = { base: true, emu: true };
+    const seq = ++wizLoadSeq;
+    const current = () => seq === wizLoadSeq && setupWizard.isOpen();
     renderWizStep();
 
+    window.launcher.getEmuSetup().catch(() => null).then((emuSetup) => {
+        if (!current()) return;
+        wizChoices.emuSetup = emuSetup && emuSetup.ok ? emuSetup : null;
+        wizData.romRoot = (wizChoices.emuSetup && wizChoices.emuSetup.romRoot) || null;
+        wizArrived('emu');
+    }).catch(ignoreError);
+
     // Per-promise catch: one failed query must not blank the whole wizard.
-    const [mRes, sRes, cRes, dispCfg, mc, catalog, selftest, emuSetup] = await Promise.all([
+    const [mRes, sRes, cRes, dispCfg, mc, catalog, selftest] = await Promise.all([
         window.launcher.listMonitors().catch(() => ({ ok: false, items: [] })),
         window.launcher.listAudioSinks().catch(() => ({ ok: false, items: [] })),
         window.launcher.listBtDevices('controller').catch(() => ({ ok: false, items: [] })),
         window.launcher.getDisplayConfig().catch(() => ({})),
         window.launcher.getPref('mainController').catch(() => null),
-        window.launcher.listLauncherCatalog().catch(() => []),
+        window.launcher.listLauncherCatalog().then((r) => r.items).catch(() => []),
         window.launcher.getSelftest().catch(() => []),
-        window.launcher.getEmuSetup().catch(() => null),
     ]);
-    if (!setupWizard.isOpen()) return;
+    if (!current()) return;
 
-    // Catalog: the same order as Settings → Launchers (renderer/settings/settings-launchers.js).
+    // Catalog: the same order as Settings → Launchers (renderer/settings/launchers/settings-launchers.js).
     wizChoices.catalog = sortLauncherCatalog(catalog);
     // Checked by default: the INSTALLED common ones (steam/heroic/retroarch). Already active (`active`) launchers are checked too (re-run) —
     // `finish-setup` skips the existing ones. For a dual-variant entry `installed` may also be a string ('native'/'flatpak'/'both').
@@ -150,130 +116,41 @@ async function loadSetupWizard(isRerun) {
     wizChoices.controllers = Array.isArray(cRes.items) ? cRes.items : [];
     wizChoices.controllersOk = cRes.ok !== false;
     wizChoices.selftest = Array.isArray(selftest) ? selftest : [];
-    wizChoices.emuSetup = emuSetup && emuSetup.ok ? emuSetup : null;
-    wizData.romRoot = (wizChoices.emuSetup && wizChoices.emuSetup.romRoot) || null;
     wizData.monitor = (dispCfg && dispCfg.monitor) || null;
     wizData.sink = (dispCfg && dispCfg.sink) || null;
     wizData.mainController = mc || null;
+    wizArrived('base');
+}
+
+// A query answered: a step that waited for it gets its starting focus (the chosen row), then the wizard is redrawn.
+/** @param {'base' | 'emu'} key */
+function wizArrived(key) {
+    const wasReady = wizStepReady();
+    wizLoading = { ...wizLoading, [key]: false };
+    if (!wasReady && wizStepReady()) wizFocus = wizInitialFocus();
     renderWizStep();
 }
 
 export function closeSetupWizard(gp) { setupWizard.close(gp); }
 
-// The selectable rows of the current step: { label, sub?, chosen?, check?, onSelect }.
+// The selectable rows of the current step, one builder per list step (the frame steps have none).
+const WIZ_STEP_ROWS = {
+    language: () => wizLanguageRows(),
+    keyboard: () => wizKeyboardRows(),
+    launchers: () => wizLauncherRows(),
+    games: () => wizGamesRows(),
+    monitor: () => wizMonitorRows(),
+    sink: () => wizSinkRows(),
+    controller: () => wizControllerRows(),
+};
+
 /**
  * The rows of the wizard's current step.
  * @returns {Array<{ label: string, sub?: string, icon?: string, check?: boolean, chosen?: boolean, onSelect: () => void, onAlt?: () => void, altKey?: string }>}
  */
 export function wizRows() {
-    const { id } = wizStepInfo(wizStep);
-    if (id === 'language') {
-        return LANGUAGES.map((lang) => ({
-            label: LANG_LABELS[lang] || lang,
-            chosen: wizData.language === lang,
-            onSelect: () => {
-                wizData.language = lang;
-                setActiveLanguage(lang);              // live preview
-                window.launcher.setPref('language', lang);   // persists immediately too
-                wizNext();
-            },
-        }));
-    }
-    if (id === 'launchers') return wizLauncherRows();
-    if (id === 'games') return wizGamesRows();
-    if (id === 'monitor') {
-        return [
-            ...wizChoices.monitors.map((m) => ({
-                label: m.label, chosen: wizData.monitor === m.name,
-                onSelect: () => { wizData.monitor = m.name; wizNext(); },
-            })),
-            { label: tr('wizard.skip'), onSelect: () => { wizData.monitor = null; wizNext(); } },
-        ];
-    }
-    if (id === 'sink') {
-        return [
-            ...wizChoices.sinks.map((s) => ({
-                label: s.description || s.name, chosen: wizData.sink === s.name,
-                onSelect: () => { wizData.sink = s.name; wizNext(); },
-            })),
-            { label: tr('wizard.skip'), onSelect: () => { wizData.sink = null; wizNext(); } },
-        ];
-    }
-    if (id === 'keyboard') return wizKeyboardRows();
-    if (id === 'controller') return wizControllerRows();
-    return [];
-}
-
-// The intro line above a list step's rows; a step's preview under its rows (for the focused row).
-const WIZ_STEP_NOTE = { keyboard: 'wizard.keyboardHint', launchers: 'wizard.launchersHint', games: 'wizard.gamesHint' };
-const WIZ_STEP_PREVIEW = { keyboard: (focus) => wizKeyboardPreview(focus) };
-
-export function renderWizStep() {
-    const info = wizStepInfo(wizStep, wizSkippedSteps());
-    const label = wizStepLabel(info.id);
-    $('setupPanelTitle').textContent = info.counter
-        ? tr('wizard.title', { counter: info.counter, label })
-        : label;
-
-    const el = $('setupContent');
-    if (info.id === 'welcome') {
-        // the logo (wordmark) above the intro; a static, trusted markup — the alt is empty (decorative, the title says the name)
-        el.innerHTML = `<img class="wizard-logo" src="assets/logo/logo-wordmark.svg" alt="">${emptyState(tr('wizard.welcome'))}`;
-        wizHint(false);
-        return;
-    }
-    if (info.id === 'controls') {
-        el.innerHTML = `<div class="changelog-para">${esc(tr('wizard.controlsIntro'))}</div>${controlsHelpGridHtml()}`;
-        wizHint(false);
-        return;
-    }
-    if (info.id === 'done') {
-        renderWizDone(el);
-        wizHint(false);
-        return;
-    }
-
-    const rows = wizRows();
-    const noteKey = wizListNote(info.id, wizChoices);
-    const noteHtml = noteKey ? emptyState(tr(noteKey)) : '';
-    const stepNote = WIZ_STEP_NOTE[info.id] ? `<div class="changelog-para">${esc(tr(WIZ_STEP_NOTE[info.id], { alt: btnGlyph('alt') }))}</div>` : '';
-    if (!rows.length) {
-        el.innerHTML = noteHtml || emptyState(tr('wizard.noneChoosable', { confirm: btnGlyph('confirm') }));
-    } else {
-        if (wizFocus >= rows.length) wizFocus = rows.length - 1;
-        el.innerHTML = noteHtml + stepNote + rows.map((r, i) => {
-            const box = r.check === true ? '☑ ' : (r.check === false ? '☐ ' : '');
-            const icon = r.icon
-                ? `<span class="bt-icon">${CONTROLLER_ICONS[r.icon] || CONTROLLER_ICONS.generic}</span>` : '';
-            const sub = r.sub ? ` <span class="bt-disamb">${esc(r.sub)}</span>` : '';
-            const tag = r.chosen ? ` ${currentTag(tr('wizard.current'))}` : '';
-            return `<div class="settings-item ${i === wizFocus ? 'focused' : ''}">${box}${icon}<span class="bt-name">${esc(r.label)}</span>${sub}${tag}</div>`;
-        }).join('') + (WIZ_STEP_PREVIEW[info.id] ? WIZ_STEP_PREVIEW[info.id](wizFocus) : '');
-    }
-    wizHint(true);
-    requestAnimationFrame(() => {
-        const f = document.querySelector('#setupContent .settings-item.focused');
-        if (f) f.scrollIntoView({ block: 'nearest' });
-    });
-}
-
-function wizHint(hasList) {
-    const back = wizStep > 0 ? tr('wizard.hintPrev') : (wizIsRerun ? tr('wizard.hintCancel') : '');
-    const stepId = wizStepInfo(wizStep).id;
-    const confirm = stepId === 'done' ? tr('wizard.hintFinish')
-        : stepId === 'controls' ? tr('hint.next')
-        : stepId === 'launchers' ? tr('wizard.hintToggle')
-            : tr('wizard.hintConfirmStep');
-    const install = stepId === 'done' && wizDoneHasInstall();
-    const focusedRow = hasList ? wizRows()[wizFocus] : null;
-    const altKey = focusedRow && focusedRow.onAlt ? focusedRow.altKey : null;
-    $('setupPanelHint').innerHTML = `
-        ${hasList ? `<span>▲▼ ${esc(tr('wizard.hintNav'))}</span>` : ''}
-        <span>${btnIcon('confirm')} ${esc(confirm)}</span>
-        ${install ? `<span>${btnIcon('alt')} ${esc(tr('wizard.hintInstall'))}</span>` : ''}
-        ${altKey ? `<span>${btnIcon('alt')} ${esc(tr(altKey))}</span>` : ''}
-        ${back ? `<span>${btnIcon('back')} ${esc(back)}</span>` : ''}
-    `;
+    const build = WIZ_STEP_ROWS[wizStepInfo(wizStep).id];
+    return build ? build() : [];
 }
 
 export function wizNext() {
@@ -342,6 +219,7 @@ export function handleSetupWizardInput(gp) {
             renderWizStep();
         },
         onSelect: () => {
+            if (!wizStepReady()) return;
             const row = rows[wizFocus];
             if (row) row.onSelect();
             else if (wizStepInfo(wizStep).id === 'done') wizCommit(gp);
@@ -349,7 +227,7 @@ export function handleSetupWizardInput(gp) {
         },
         onBack: () => wizPrev(gp),
     });
-    edge(setupWizard.states, 'square', gp.buttons[BTN.square]?.pressed, () => wizAlt());
+    edge(setupWizard.states, 'square', gp.buttons[BTN.square]?.pressed, () => { if (wizStepReady()) wizAlt(); });
 }
 
 // □: on the "Done" step installs the missing ones, on the launcher step switches the variant.
@@ -367,6 +245,7 @@ export function wizKey(action) {
         wizFocus = (wizFocus + action + rows.length) % rows.length;
         renderWizStep();
     } else if (action === 'select') {
+        if (!wizStepReady()) return;
         const row = rows[wizFocus];
         if (row) row.onSelect();
         else if (wizStepInfo(wizStep).id === 'done') wizCommit(null);

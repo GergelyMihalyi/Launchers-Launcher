@@ -125,9 +125,11 @@ test('stepIndex — wraps around on a fresh press, on a repeat it stops at the e
     assert.equal(stepIndex(5, 1, 0, true), 0);
 });
 
-test('navList — ▲▼ repeats while held (move(d, repeated)), only ✕/○ stays edge; a repeat sounds, it does not rumble', () => {
+test('navList — ▲▼ repeats while held (move(d, repeated)), only ✕/○ stays edge; a repeat sounds, it does not rumble', (t) => {
     const calls = [];
-    // The real feedback.js underneath (sound + rumble on by default): its AudioContext and the pad's actuator are the spies.
+    // The real feedback.js underneath (sound + rumble on by default): its AudioContext and the pad's actuator are the spies. Mocked
+    // timers: a sound arms feedback.js's 4 s idle-suspend timer, which would keep the test process alive.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const blips = [];
     const rumbles = [];
     globalThis.AudioContext = function () {
@@ -137,27 +139,29 @@ test('navList — ▲▼ repeats while held (move(d, repeated)), only ✕/○ st
             createGain: () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: (d) => d }),
         };
     };
-    navigator.getGamepads = () => [{ connected: true, vibrationActuator: { playEffect: (_type, spec) => { rumbles.push(spec); return Promise.resolve(); } } }];
+    navigator.getGamepads = () => [{ index: 0, connected: true, vibrationActuator: { playEffect: (_type, spec) => { rumbles.push(spec); return Promise.resolve(); } } }];
+    const { setRumblePad } = requireRenderer('feedback.js');
+    setRumblePad(0); // the pad in use (gamepad.js does this from `trackActivePad`)
     try {
         const st = {};
         let selected = 0;
         const cfg = { count: 3, move: (d, rep) => calls.push([d, rep]), onSelect: () => selected++, onBack: () => {} };
-        const t0 = Date.now();
-        const realNow = Date.now;
+        const t0 = performance.now();
+        const realNow = performance.now;
         let now = t0;
-        Date.now = () => now;
+        performance.now = () => now;
         try {
             navList(padWith(BTN.down), st, cfg);                                     // first press
             now = t0 + REPEAT_DELAY_MS;
             navList(padWith(BTN.down, BTN.cross), st, cfg);                          // repeat + fresh ✕ press (its blip falls in the throttle)
             now = t0 + REPEAT_DELAY_MS + REPEAT_INTERVAL_MS;
             navList(padWith(BTN.down, BTN.cross), st, cfg);                          // repeat, ✕ does NOT repeat
-        } finally { Date.now = realNow; }
+        } finally { performance.now = realNow; }
         assert.deepEqual(calls, [[1, false], [1, true], [1, true]]);
         assert.equal(selected, 1);
         assert.equal(blips.length, 3);                                               // the press + both repeats sound
         assert.equal(rumbles.length, 1);                                             // only the fresh press rumbles
-    } finally { navigator.getGamepads = () => []; }
+    } finally { navigator.getGamepads = () => []; setRumblePad(null); }
 });
 
 // --- edgeHold (the Games panel's "✕ short = launch, held = details") ---
@@ -167,10 +171,10 @@ test('edgeHold — short press: the tap runs on RELEASE, without hold', () => {
     const calls = [];
     const tap = () => calls.push('tap');
     const hold = () => { calls.push('hold'); };
-    edgeHold(st, 'cross', true, tap, hold, { now: 0, holdMs: 500 });
-    edgeHold(st, 'cross', true, tap, hold, { now: 200, holdMs: 500 });
+    edgeHold(st, 'cross', true, { onTap: tap, onHold: hold, now: 0, holdMs: 500 });
+    edgeHold(st, 'cross', true, { onTap: tap, onHold: hold, now: 200, holdMs: 500 });
     assert.deepEqual(calls, []);
-    edgeHold(st, 'cross', false, tap, hold, { now: 300, holdMs: 500 });
+    edgeHold(st, 'cross', false, { onTap: tap, onHold: hold, now: 300, holdMs: 500 });
     assert.deepEqual(calls, ['tap']);
 });
 
@@ -180,8 +184,8 @@ test('edgeHold — hold: the hold runs ONCE, no tap after the release', () => {
     const calls = [];
     const tap = () => calls.push('tap');
     const hold = () => { calls.push('hold'); };
-    for (const now of [0, 300, 600, 900]) edgeHold(st, 'cross', true, tap, hold, { now, holdMs: 500 });
-    edgeHold(st, 'cross', false, tap, hold, { now: 1000, holdMs: 500 });
+    for (const now of [0, 300, 600, 900]) edgeHold(st, 'cross', true, { onTap: tap, onHold: hold, now, holdMs: 500 });
+    edgeHold(st, 'cross', false, { onTap: tap, onHold: hold, now: 1000, holdMs: 500 });
     assert.deepEqual(calls, ['hold']);
 });
 
@@ -189,9 +193,9 @@ test('edgeHold — releasing a button still held at entry is not a tap', () => {
     const { edgeHold } = requireRenderer('controller/controller-edge.js');
     const st = { cross: true };
     const calls = [];
-    edgeHold(st, 'cross', true, () => calls.push('tap'), () => calls.push('hold'), { now: 0, holdMs: 500 });
-    edgeHold(st, 'cross', true, () => calls.push('tap'), () => calls.push('hold'), { now: 900, holdMs: 500 });
-    edgeHold(st, 'cross', false, () => calls.push('tap'), () => calls.push('hold'), { now: 1000, holdMs: 500 });
+    edgeHold(st, 'cross', true, { onTap: () => calls.push('tap'), onHold: () => calls.push('hold'), now: 0, holdMs: 500 });
+    edgeHold(st, 'cross', true, { onTap: () => calls.push('tap'), onHold: () => calls.push('hold'), now: 900, holdMs: 500 });
+    edgeHold(st, 'cross', false, { onTap: () => calls.push('tap'), onHold: () => calls.push('hold'), now: 1000, holdMs: 500 });
     assert.deepEqual(calls, []);
     assert.equal(st.cross, false);
 });
@@ -202,8 +206,8 @@ test('edgeHold — if onHold returns false, the press runs as a short press (on 
     const calls = [];
     const tap = () => calls.push('tap');
     const hold = () => { calls.push('hold?'); return false; };
-    for (const now of [0, 600, 900]) edgeHold(st, 'cross', true, tap, hold, { now, holdMs: 500 });
-    edgeHold(st, 'cross', false, tap, hold, { now: 1000, holdMs: 500 });
+    for (const now of [0, 600, 900]) edgeHold(st, 'cross', true, { onTap: tap, onHold: hold, now, holdMs: 500 });
+    edgeHold(st, 'cross', false, { onTap: tap, onHold: hold, now: 1000, holdMs: 500 });
     assert.deepEqual(calls, ['hold?', 'tap'], 'the declined hold asks only once');
 });
 

@@ -6,7 +6,8 @@
 # tv-mode-enter.sh (closes apps + starts the launcher via the watcher socket).
 #
 # On startup it also runs once over the ALREADY connected devices (sweep_connected) — a
-# controller auto-reconnected during boot, before login, produces no transition signal.
+# controller auto-reconnected during boot, before login, produces no transition signal. Once per
+# session: a restart of the unit does not sweep again.
 #
 # Runs from a `systemd --user` unit (systemd/launchers-launcher-bt-trigger.service), DIRECTLY
 # from the repo — no /usr/local/bin copy, no sudo, no writes to /etc.
@@ -23,10 +24,13 @@
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+LAUNCHER_DIR="$(dirname "$SCRIPT_DIR")"
 ENTER_SCRIPT="$SCRIPT_DIR/tv-mode-enter.sh"
 SIDECAR="$HOME/.local/share/launchers-launcher-main-controller"   # the "main controller" MAC (lib/sidecars/main-controller.js)
 AUTOSTART_SIDECAR="$HOME/.local/share/launchers-launcher-autostart"  # "controllerAutostart" config key (lib/sidecars/autostart.js)
-RUN_LOCK="$HOME/.local/share/launchers-launcher.lock"             # written by the watcher while the launcher runs
+# The lock the watcher writes while the launcher runs: in the runtime folder — a tmpfs, empty after a reboot, so a lock left behind
+# by a power cut cannot name a PID the next boot gave to another process.
+RUN_LOCK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/launchers-launcher.lock"
 LOG="$HOME/.local/share/launchers-launcher-bt-trigger.log"
 LOG_MAX=$((1024 * 1024))
 DEBOUNCE_SEC="${BT_TRIGGER_DEBOUNCE:-15}"
@@ -36,6 +40,14 @@ log() {
         mv -f "$LOG" "$LOG.1" 2>/dev/null || true
     fi
     printf '[%s] %s\n' "$(date -Is)" "$1" >> "$LOG"
+}
+
+# Is the PID a launcher: alive AND one step of the watcher's start chain (its subshell → bin/start.sh → Electron, all `exec`s on the
+# one PID; or the `npm start` fallback) — a PID the kernel gave to another process after a lost lock does not count. The same in the
+# watcher, the BT trigger and the show script (test/contracts/launcher-lock.test.js).
+launcher_pid_alive() {
+    if [ -z "${1:-}" ] || ! kill -0 "$1" 2>/dev/null; then return 1; fi
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -qE 'node_modules/electron|bin/start\.sh|npm start|launchers-launcher-watcher'
 }
 
 norm_mac() { printf '%s' "${1:-}" | tr -d '[:space:]:_-' | tr 'a-f' 'A-F'; }
@@ -72,13 +84,18 @@ handle_connect() {
     fi
     LAST_SEEN["$mac"]=$now
 
-    # 2. is the launcher already running? (the watcher's lock)
+    # 2. is the launcher already running? (the watcher's lock; or its own Electron — a launcher started without the
+    # watcher has no lock, and tv-mode-enter.sh would close the programs of its list under it — the bin/launchers-launcher-show.sh check)
     if [ -f "$RUN_LOCK" ]; then
         pid="$(cat "$RUN_LOCK" 2>/dev/null || true)"
-        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        if launcher_pid_alive "$pid"; then
             log "launcher already running (PID $pid) — $mac skipped"
             return
         fi
+    fi
+    if pgrep -u "$(id -u)" -f "$LAUNCHER_DIR/node_modules/electron" >/dev/null 2>&1; then
+        log "launcher already running (without the watcher) — $mac skipped"
+        return
     fi
 
     # 3. is it a gamepad? (the BlueZ Icon field is the most reliable — see lib/bluetooth/bluetooth.js)
@@ -122,7 +139,17 @@ sweep_connected() {
     done < <(bluetoothctl devices Connected 2>/dev/null || true)
 }
 
-sweep_connected
+# ONCE per user-manager lifetime (a login; with lingering, a boot): a restart of this unit (a script edit, a `Restart=` respawn,
+# install.sh after a move) finds the pad long connected, and a "connect" would run a full TV-mode entry over the desktop. The
+# marker holds the manager's PID (systemd's `$MANAGERPID`) in the runtime folder (a tmpfs — empty after a reboot).
+SWEEP_MARK="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/launchers-launcher-bt-swept"
+MANAGER="${MANAGERPID:-$PPID}"
+if [ "$(cat "$SWEEP_MARK" 2>/dev/null)" = "$MANAGER" ]; then
+    log "start-up sweep skipped — the listener restarted in the same session"
+else
+    printf '%s\n' "$MANAGER" > "$SWEEP_MARK" 2>/dev/null || true
+    sweep_connected
+fi
 
 # `gdbus monitor` exits when dbus-daemon / bluetooth.service restarts → respawn loop.
 # `stdbuf -oL`: GLib would block-buffer stdout on a pipe, so signals would sit for seconds.

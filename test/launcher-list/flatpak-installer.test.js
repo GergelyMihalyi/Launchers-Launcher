@@ -41,7 +41,7 @@ test('installLinePct — the op counter makes one overall %; without it the line
 });
 
 test('install — remote-add, then one `install -y` per app (not --noninteractive: no %), the idle + max limits; progress only rises', async () => {
-    const flatpak = fakeFlatpak({ lines: { 'a.b.C': ['Installing 1/2… 50%\nInstalling 1/2… 40%', 'Installing 2/2… 100%'], 'd.e.F': ['Installing… 50%'] } });
+    const flatpak = fakeFlatpak({ lines: { 'a.b.C': ['Installing 1/2… 50%', 'Installing 1/2… 40%', 'Installing 2/2… 100%'], 'd.e.F': ['Installing… 50%'] } });
     const pcts = [];
     const res = await installer(flatpak).install(['a.b.C', 'd.e.F'], (p) => pcts.push(p));
     assert.deepEqual(res, { ok: true, installed: ['a.b.C', 'd.e.F'], failed: [] });
@@ -106,4 +106,30 @@ test('install — an unknown error: shown as flatpak wrote it (err.installFailed
     const res = await installer(fakeFlatpak({ results: { 'a.b.C': [{ code: 1, out: 'x\nerror: Something odd' }] } })).install(['a.b.C']);
     assert.deepEqual(res.failed, [{ appId: 'a.b.C', errorKey: 'err.installFailed', params: { error: 'Something odd' }, error: 'Something odd' }]);
     assert.deepEqual(res.params, { error: 'Something odd' });
+});
+
+test('install — `onApp`: each app\'s own rising % and its outcome (the top bar\'s download chips); a throwing callback breaks nothing', async () => {
+    const flatpak = fakeFlatpak({
+        lines: { 'a.b.C': ['Installing 1/2… 50%', 'Installing 1/2… 40%', 'Installing 2/2… 100%'] },
+        results: { 'd.e.F': [{ code: 1, out: 'error: Something odd' }] },
+    });
+    const updates = [];
+    const res = await installer(flatpak).install(['a.b.C', 'd.e.F', 'g.h.I'], () => {}, (appId, u) => updates.push([appId, u]));
+    assert.equal(res.ok, false);
+    assert.deepEqual(updates, [
+        ['a.b.C', { pct: 25 }], ['a.b.C', { pct: 100 }], ['a.b.C', { ok: true }],
+        ['d.e.F', { ok: false }],
+        ['g.h.I', { ok: true }],
+    ]);
+    const thrown = await installer(fakeFlatpak()).install(['a.b.C'], () => {}, () => { throw new Error('ui bug'); });
+    assert.equal(thrown.ok, true);
+});
+
+test('install — `onApp` on a batch stopped by a network error / a failed remote-add: every app that will not be tried ends failed', async () => {
+    const updates = [];
+    await installer(fakeFlatpak({ results: { 'a.b.C': [NET] } })).install(['a.b.C', 'd.e.F'], () => {}, (appId, u) => updates.push([appId, u]));
+    assert.deepEqual(updates, [['a.b.C', { ok: false }], ['d.e.F', { ok: false }]]);
+    updates.length = 0;
+    await installer(fakeFlatpak({ remote: NET })).install(['a.b.C', 'd.e.F'], () => {}, (appId, u) => updates.push([appId, u]));
+    assert.deepEqual(updates, [['a.b.C', { ok: false }], ['d.e.F', { ok: false }]]);
 });

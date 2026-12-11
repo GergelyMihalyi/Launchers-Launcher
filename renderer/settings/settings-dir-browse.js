@@ -1,13 +1,16 @@
 // Controller-driven folder browser for the Settings subviews — a SHARED factory (melonDS ROM folders, backup target folder, manual launcher
 // folder). The `browse-dir` IPC (lib/dir-browse.js) lists the host filesystem from home. Rows: "✓ choose this folder" / ".. up" /
 // subfolders / "⌨ Manual entry..." (on-screen keyboard). Draws into the calling subview's `#settingsContent`, with its own edge state; on
-// close the caller's `onClose(gp)` syncs. Background: docs/dev/renderer/settings.md#directory-browser-and-manual-launcher-path
+// close the caller's `onClose(gp)` syncs. A listing (a sleeping NAS waits for the probe's timeout) is one request: the browser counts as
+// open while it is out (only ○ acts — it cancels), and an answer superseded by a newer listing / `reset()` / `close()` is dropped.
+// Background: docs/dev/renderer/settings.md#directory-browser-and-manual-launcher-path
 
-import { navList, stepIndex } from '../controller/controller-edge.js';
+import { edge, edgePressed, navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
+import { feedback } from '../feedback.js';
 import { currentTag, tr } from '../i18n/i18n.js';
-import { openKeyboard } from '../keyboard.js';
+import { openKeyboard } from '../keyboard/keyboard.js';
 import { showStatus } from '../toast.js';
-import { $, emptyState, esc, skeletonList } from '../util.js';
+import { $, emptyState, ignoreError, loadingBlock, safeHtml, rawHtml } from '../util.js';
 import { scrollSettingsFocusIntoView, subviewHint } from './settings-subview-kit.js';
 import { settingsView } from './settings.js';
 
@@ -31,6 +34,9 @@ export function createDirBrowser({
 }) {
     /** @type {null | { path: string, parent: string|null, dirs: Array<{name: string, path: string}>, focus: number, buttonStates: Object }} */
     let st = null;
+    let loadSeq = 0; // bumped by every listing, reset() and close(): an answer with an older number is dropped
+    /** @type {null | Record<string, boolean>} the edge state of the listing still out (then that of its rows) */
+    let pending = null;
 
     function rows() {
         const out = [{ type: 'select' }];
@@ -40,20 +46,33 @@ export function createDirBrowser({
         return out;
     }
 
-    async function open(targetPath) {
+    // Fire-and-forget at every call site: a throw while drawing is swallowed here, never the fatal overlay.
+    /** @param {string|null} targetPath */
+    function open(targetPath) {
+        load(targetPath).catch(ignoreError);
+    }
+
+    /** @param {string|null} targetPath */
+    async function load(targetPath) {
+        const seq = ++loadSeq;
+        // The ✕ that opened it, or the ○ that came back to it from a caller's list, may still be held.
+        const buttonStates = { cross: true, cancel: true };
+        pending = buttonStates;
         $(ui.title).textContent = tr('sv.browseDirTitle');
         $(ui.hint).innerHTML = subviewHint('hint.select');
-        $(ui.content).innerHTML = skeletonList();
+        $(ui.content).innerHTML = loadingBlock();
         const res = await window.launcher.browseDir(targetPath || null).catch(() => null);
+        if (seq !== loadSeq) return; // a newer listing / reset / close meanwhile
+        pending = null;
         if (!isActive()) return; // left the subview meanwhile
         st = (!res || !res.ok)
-            ? { path: (res && res.path) || targetPath || '', parent: null, dirs: [], focus: 0, buttonStates: { cross: true } }
-            : { path: res.path, parent: res.parent, dirs: res.dirs, focus: 0, buttonStates: { cross: true } };
+            ? { path: (res && res.path) || targetPath || '', parent: null, dirs: [], focus: 0, buttonStates }
+            : { path: res.path, parent: res.parent, dirs: res.dirs, focus: 0, buttonStates };
         render();
     }
 
     function render() {
-        if (!st) return;
+        if (!st || pending) return; // a listing out keeps its loader
         const list = rows();
         if (st.focus >= list.length) st.focus = list.length - 1;
         $(ui.title).textContent = st.path || tr('sv.browseDirTitle');
@@ -62,24 +81,30 @@ export function createDirBrowser({
             const focused = i === st.focus ? ' focused' : '';
             if (row.type === 'select') {
                 const tag = picked ? ` ${currentTag(tr(pickedTagKey))}` : '';
-                return `<div class="settings-item${focused}"><span class="bt-name">✓ ${esc(tr('sv.browseSelectHere'))}</span>${tag}</div>`;
+                return safeHtml`<div class="settings-item${focused}"><span class="bt-name">✓ ${tr('sv.browseSelectHere')}</span>${rawHtml(tag)}</div>`;
             }
             if (row.type === 'up') {
-                return `<div class="settings-item${focused}"><span class="bt-name">.. (${esc(tr('sv.browseUp'))})</span></div>`;
+                return safeHtml`<div class="settings-item${focused}"><span class="bt-name">.. (${tr('sv.browseUp')})</span></div>`;
             }
             if (row.type === 'manual') {
-                return `<div class="settings-item${focused}"><span class="bt-name">⌨ ${esc(tr('sv.browseManualEntry'))}</span></div>`;
+                return safeHtml`<div class="settings-item${focused}"><span class="bt-name">⌨ ${tr('sv.browseManualEntry')}</span></div>`;
             }
-            return `<div class="settings-item${focused}"><span class="bt-name">📁 ${esc(row.name)}</span></div>`;
+            return safeHtml`<div class="settings-item${focused}"><span class="bt-name">📁 ${row.name}</span></div>`;
         }).join('');
         if (!st.dirs.length) html += emptyState(tr('sv.browseNoSubdirs'));
         $(ui.content).innerHTML = html;
         scroll();
     }
 
-    function close(gp) {
-        if (!st) return;
+    function forget() {
+        loadSeq++;
+        pending = null;
         st = null;
+    }
+
+    function close(gp) {
+        if (!st && !pending) return;
+        forget();
         onClose(gp);
     }
 
@@ -112,6 +137,14 @@ export function createDirBrowser({
     }
 
     function handle(gp) {
+        if (pending) {
+            // the listing has not arrived yet (it comes from a process with a timeout — a sleeping NAS waits): ○ cancels the browser
+            const states = pending;
+            syncEdge(states, gp, ['cross', 'up', 'down']);
+            edge(states, 'cancel', edgePressed(gp, 'cancel'), () => { close(gp); feedback('back'); });
+            return;
+        }
+        if (!st) return;
         const count = rows().length;
         navList(gp, st.buttonStates, {
             count,
@@ -122,5 +155,5 @@ export function createDirBrowser({
     }
 
     // `reset()` = a silent close (when the subview is reopened), without `onClose`.
-    return { open, render, handle, close, reset: () => { st = null; }, isOpen: () => !!st };
+    return { open, render, handle, close, reset: forget, isOpen: () => !!st || !!pending };
 }

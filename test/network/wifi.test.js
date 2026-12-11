@@ -1,14 +1,13 @@
 'use strict';
 
-// lib/network/wifi.js — parsers of the `nmcli` terse output (on a sample recorded on the laptop) +
-// the connect flow with a fake `exec` (no live nmcli). Key guard: the password must NEVER
-// get into the log (the Log sub-view shows it on the UI too).
+// lib/network/wifi.js — the list / connect / forget flow with a fake `exec` (no live nmcli; the parsers: wifi-parse.test.js).
+// Key guard: the password must NEVER get into the log (the Log sub-view shows it on the UI too).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const wifi = require('../../lib/network/wifi.js');
 
-// `LC_ALL=C.UTF-8 nmcli -t -f ACTIVE,SSID,SIGNAL,SECURITY dev wifi list` (on the laptop)
+// The fake nmcli's default list — the sample of wifi-parse.test.js: `LC_ALL=C.UTF-8 nmcli -t -f ACTIVE,SSID,SIGNAL,SECURITY dev wifi list` (on the laptop)
 // + manual cases: `:` in the SSID, hidden AP, open network, Enterprise, duplicate SSID.
 const LIST = [
     'no:Router-a1b2c3-2.4GHz_EXT:100:WPA2',
@@ -21,58 +20,6 @@ const LIST = [
     'no:Open--:40:--',
     '',
 ].join('\n');
-
-test('splitTerse — `\\:` and `\\\\` escape', () => {
-    assert.deepEqual(wifi.splitTerse('no:a\\:b:10:'), ['no', 'a:b', '10', '']);
-    assert.deepEqual(wifi.splitTerse('x\\\\y:z'), ['x\\y', 'z']);
-});
-
-test('parseWifiList — dedup, hidden dropped, active first, by signal', () => {
-    const nets = wifi.parseWifiList(LIST);
-    assert.deepEqual(nets.map((n) => n.ssid),
-        ['Router-a1b2c3-2.4GHz_5G_EXT', 'Router-a1b2c3-2.4GHz_EXT', 'Cafe:Guest', 'Corp', 'Open--', 'Café 2.4']);
-    const active = nets[0];
-    assert.equal(active.active, true);
-    assert.equal(active.signal, 80, 'for a duplicate SSID the ACTIVE AP wins, not the stronger one');
-    const cafe = nets.find((n) => n.ssid === 'Cafe:Guest');
-    assert.equal(cafe.secured, false);
-    assert.equal(nets.find((n) => n.ssid === 'Open--').secured, false, '`--` = open');
-    assert.equal(nets.find((n) => n.ssid === 'Corp').enterprise, true);
-    assert.equal(nets.find((n) => n.ssid === 'Café 2.4').security, 'WPA2 WPA3');
-});
-
-test('parseWifiUuids + parseSavedSsids — profile name ≠ SSID', () => {
-    const uuids = wifi.parseWifiUuids('f6f5:802-11-wireless\ne185:loopback\n');
-    assert.deepEqual(uuids, ['f6f5']);
-    const saved = wifi.parseSavedSsids([
-        'connection.uuid:f6f5',
-        '802-11-wireless.ssid:Router-a1b2c3-2.4GHz_5G_EXT',
-        '',
-        'connection.uuid:39c3',
-        '802-11-wireless.ssid:Café Zoë: Crème',
-        '',
-    ].join('\n'));
-    assert.deepEqual(saved.get('Router-a1b2c3-2.4GHz_5G_EXT'), ['f6f5']);
-    assert.deepEqual(saved.get('Café Zoë: Crème'), ['39c3'], 'detailed view: every value after the first `:`');
-});
-
-test('validPassword / validSsid / classifyConnectError / redact', () => {
-    assert.equal(wifi.validPassword(null), true);
-    assert.equal(wifi.validPassword('1234567'), false);
-    assert.equal(wifi.validPassword('12345678'), true);
-    assert.equal(wifi.validPassword('a'.repeat(64)), true, '64 hex = raw PSK');
-    assert.equal(wifi.validPassword('z'.repeat(64)), false);
-    assert.equal(wifi.validSsid(''), false);
-    assert.equal(wifi.validSsid('x'.repeat(33)), false);
-    assert.equal(wifi.validSsid('ok\nno'), false);
-    const E = (stderr, extra) => Object.assign(new Error('x'), { stderr }, extra);
-    assert.equal(wifi.classifyConnectError(E('Error: Connection activation failed: Secrets were required, but not provided.')), 'badPassword');
-    assert.equal(wifi.classifyConnectError(E('Error: No network with SSID \'X\' found.')), 'notFound');
-    assert.equal(wifi.classifyConnectError(E('Error: Not authorized to control networking.')), 'denied');
-    assert.equal(wifi.classifyConnectError(E('', { killed: true })), 'timeout');
-    assert.equal(wifi.classifyConnectError(E('Error: something')), 'failed');
-    assert.equal(wifi.redact('a secret b secret', 'secret'), 'a *** b ***');
-});
 
 // Fake nmcli: answers based on the command args; the `connect` branch is decided by `connectResult`.
 function fakeNmcli({ list = LIST, saved = [], active = null, connectFails = null } = {}) {
@@ -111,6 +58,16 @@ test('connect — active network: no nmcli connect call', async () => {
     const res = await wifi.createWifi({ exec: f.exec }).connect('Router-a1b2c3-2.4GHz_5G_EXT', null);
     assert.deepEqual(res, { ok: true, already: true, ssid: 'Router-a1b2c3-2.4GHz_5G_EXT' });
     assert.ok(!f.calls.some((a) => a.includes('connect') || a.includes('up')));
+});
+
+test('connect — the network is looked up in NetworkManager\'s cached scan; only one missing there waits for a scan', async () => {
+    const modes = (calls) => calls.filter((a) => a.join(' ').includes('device wifi list')).map((a) => a[a.indexOf('--rescan') + 1]);
+    const f = fakeNmcli();
+    await wifi.createWifi({ exec: f.exec }).connect('Router-a1b2c3-2.4GHz_5G_EXT', null);
+    assert.deepEqual(modes(f.calls), ['no']);
+    const g = fakeNmcli();
+    assert.equal((await wifi.createWifi({ exec: g.exec }).connect('Not There', 'password1')).errorKey, 'notFound');
+    assert.deepEqual(modes(g.calls), ['no', 'auto']);
 });
 
 test('connect — password-protected, not saved, without a password → needPassword; Enterprise → unsupported', async () => {

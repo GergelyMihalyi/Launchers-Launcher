@@ -28,32 +28,63 @@
   TTL-cached system list — the picture may be listed under the file name), or all at once from the launcher menu
   ([Download every missing cover](#download-every-missing-cover)).
 - **Launch:** `flatpak run org.libretro.RetroArch -L <core> <rom>` (`retroarchGameArgs`); fits the `launch-app`
-  model unchanged. The core: `SYSTEM_CORES` (system name → core file) + `corePathForSystem()` (returns a path
+  model unchanged. The core (`lib/launchers/retroarch-cores.js`): `SYSTEM_CORES` (system name → core file) + `corePathForSystem()` (returns a path
   only if the file really exists) — the table is the intersection of the flatpak's
   `share/libretro/info/*.info` (`display_name`/`systemname`/`supported_extensions`) and the actually installed
   `cores/*.so`, not guesswork. "Sony - PlayStation Portable" has no entry (no PSP core installed; PSP is the
-  PPSSPP launcher's job).
-- **Recent (derived):** RetroArch's own history, `lib/launchers/retroarch-history.js` — [Recently played](#recently-played).
+  PPSSPP launcher's job). **Fallback** (`installedCoreForSystem`): any installed core — in `cores/` **and a distro's system libretro
+  folders** (`SYSTEM_CORE_DIRS`; a native install has no `cores/`) — whose `.info` names the system in its `database` line **or as its
+  `display_name` without the variant** (the system a *Continue* entry of a ROM in no playlist gets: Mesen → "Nintendo - NES / Famicom";
+  both were "no core" until the 2026-12-09 review).
+- **Recent (derived):** RetroArch's own history + its runtime logs' times, `lib/launchers/retroarch-recent.js` — [Recently played](#recently-played).
 - **Usage counter:** every RetroArch launch shares the single `retroarch-game` usage id (not per ROM) — the details view's playtime
   comes from RetroArch's own runtime logs instead ([Own playtime bookkeeping](#own-playtime-bookkeeping)).
 - **Per-game launch options** key: `retroarch-rom:<ROM path>` ([../launching.md](../launching.md#per-game-launch-options)).
 
 ## Recently played
 
-`lib/launchers/retroarch-history.js` `findRecentGames(root, max)` reads `playlists/builtin/content_history.lpl` (RetroArch's
-own history; also catches ROMs started from RetroArch's UI), `key: retroarch:<system>:<label>`, `params: { system, path }`.
-There is no per-item timestamp, so `lastLaunchedAt` is the `.lpl` **mtime** minus `i*1000` ms (a synthetic ordering for
-the global merge) — which is why it is deliberately not built on `buildRecentEntries`.
+`lib/launchers/retroarch-recent.js` `findRecentlyPlayed(root, max)` (max = the strip's `MAX_RECENT`, 12): the ORDER is
+`lib/launchers/retroarch-history.js` `readHistoryEntries` — `playlists/builtin/content_history.lpl` (RetroArch's own history;
+also catches ROMs started from RetroArch's UI), `key: retroarch:<system>:<label>`, `params: { system, path }` — and the TIMES
+come from the runtime logs, because **the history has no per-item time** (measured 2026-12-08: the items carry only `path`,
+`label`, `core_path`, `core_name`, `crc32`, `db_name`).
+
+- **Time = the `.lrtl` `last_played`** of the ROM (`readLastPlayedSync`, [Own playtime bookkeeping](#own-playtime-bookkeeping):
+  the newest over the core folders + the aggregated log; one `readdir` per log folder, only the history's names read — ~2 ms
+  cold on the machine). It is written at the session's END; sessions do not overlap, so the order holds.
+- **The top entry is at least the history's mtime** — RetroArch rewrites the file when it launches a ROM that was not on top,
+  so a session still running (no log yet) is placed right.
+- **RetroArch's order wins** (`historyTimes`, pure): walking up from the oldest, every entry is newer than the one below it — a
+  stale log (a session that did not end cleanly) is lifted 1 ms above the older entry.
+- **No log** (the runtime log switches are off by default): the entry sits 1 ms above the next older entry — below every game
+  of another launcher played since; with nothing known below it, at the very end of the merged list (1, 2 … ms epoch), so it only
+  fills free slots. Such an entry carries **`timeEstimated: true`**: its time is only its place, so the sidebar's info block
+  does not show it as "last played" (`sbGameInfoHtml`); our own fresher launch (`withOwnLaunchTimes`) is a real time and drops
+  the flag. Without any log only the top entry has a real time (the mtime).
+
+Before 2026-12-09 every entry got the mtime minus `i` s, so all of them looked "just played" and the list was capped at 3. On
+the machine all 12 history entries have a log (verified 2026-12-09: Tekken 3 moved from "today" to 2026-02-21). Not built on
+`buildRecentEntries` — the order is RetroArch's, not a sort by time.
+
+**RetroArch does not rewrite the history when the launched ROM is already on top** (seen on the machine 2026-12-08: Home Alone
+launched four times in a day, the `.lpl` mtime stayed at the day before) — so the top entry kept its old time, and a game of another
+launcher played in between stayed ahead of it in "Continue". The fix is the same floor as for the other derived sources
+(`withOwnLaunchTimes`, `lib/recent/usage.js`): the RetroArch launch books its ROM path into the shared `retroarch-game` usage entry
+(`path`, via `spawnGame`'s `extra.romPath`), and the history entry with that `params.path` gets the launch time if it is fresher. Only
+the latest launch carries a path — enough, because any other ROM's launch does rewrite the history. **Verified on the machine
+2026-12-08.**
 
 **`label` and `db_name` are empty strings** for content RetroArch did not name: no CRC match in its database, **and every
 command-line launch — i.e. every game launched from this launcher** (verified 2026-12-05: `American Gladiators (USA)`, in
 the SNES playlist with its CRC, came into the history unnamed). Resolution, in order (`parseContentHistory`, pure, with an
 injected `findEntry`):
 
-1. **The ROM's own entry in the scanned playlists, by `path`** (`findPlaylistEntry`) → the exact system + label = the
-   Games panel's key (favorites / hidden match) and the local cover. The core's systems are read first (`systemsForCore`
+1. **The ROM's own entry in the scanned playlists, by `path`** (`createPlaylistLookup` — one per history read) → the exact system +
+   label = the Games panel's key (favorites / hidden match) and the local cover. The core's systems are read first (`systemsForCore`
    of `core_path`'s file name in `SYSTEM_CORES`, then the `core_name` guess), then the rest; ~4 ms for the SNES playlist,
-   remembered per path until a playlist changes (names + mtimes + sizes), a miss too.
+   remembered per path until a playlist changes (names + mtimes + sizes), a miss too. One read lists + stats the playlists once and
+   parses each at most once into a path → label map (2026-12-09 — every unlabeled item, i.e. all of this launcher's launches, used
+   to list, stat and parse them again).
 2. In no playlist: `labelFromPath` (file name without extension — **the member's** for a zipped ROM) and the system of the
    core: its ONE system in `SYSTEM_CORES`, otherwise `systemFromCoreName(core_name)` (the variant cut off). **The core's
    display name is not always a database name** (`Nintendo - SNES / SFC (Beetle Supafaust)`) and may hold a `/` — such a
@@ -61,7 +92,7 @@ injected `findEntry`):
    created a nested `thumbnails/Nintendo - SNES / SFC/` tree). A multi-system core (Genesis Plus GX) may still guess wrong
    → no cover (no worse than an empty field); the name is right.
 
-The missing-cover download for the recent top 3 is fire-and-forget after the synchronous list returns (one run at a time
+The missing-cover download for the recent list is fire-and-forget after the synchronous list returns (one run at a time
 `retroThumbFetchInFlight`; the 30 s derived TTL throttles 404 repeats); on new files `usage.invalidateDerivedRecent()` +
 `running-changed`.
 
@@ -82,7 +113,9 @@ launcher included, **only with its *Settings → Saving → Save Runtime Log (Pe
 - **Combining:** every core folder is looked in and the per-core times are **summed** (the same ROM name under two cores = played with
   both); the aggregated log holds the same sessions once more when both switches are on → `max(per-core sum, aggregated)`. A file name
   shared by two systems' ROMs (`Tetris.gb` / `Tetris.nes`) adds up — just like RetroArch's own aggregated log. Last played = the newest.
-- Read on every details open (async, ~1–6 ms on the machine: one `readdir` + one read per core folder), no cache.
+- Read on every details open (async, ~1–6 ms on the machine: one `readdir` + one read per core folder), no cache. The recently
+  played list reads the same logs for its times, synchronously like the history read it joins (`readLastPlayedSync`,
+  [Recently played](#recently-played)).
 
 ## ROMs inside archives
 
@@ -131,13 +164,26 @@ N64 477 / 0 / +7 / 1 of 485. The rest is hacks, pirate and unlicensed carts the 
   13 896 files, 4.3 MB JSON, not truncated). **Without a `User-Agent` the API answers 403** (`lib/net.js` `opts.headers`);
   unauthenticated it allows 60 requests an hour. Only the names + sizes are stored, `covers/libretro-index/<repo>.json` (~1 MB for
   NES), for 30 days; "Clear cache" empties it with the covers. A 404 is stored as an empty listing (no repo → nothing is requested);
-  a failed request (403 / 429 / network) is not repeated for 15 minutes, an older stored listing is used meanwhile.
+  a failed request (403 / 429 / network) is not repeated for 15 minutes, an older stored listing is used meanwhile — kept in
+  memory for those 15 minutes (re-reading and re-indexing the 1 MB NES listing per cover cost ≈ 12 ms of main-process time each).
 - `lib/launchers/shared/libretro-thumb-match.js` `pickThumbName` (pure): the cleaned label → the ROM's file name (the member of a
   `.zip#member` path, `romFileStem`) → the **short name** (all `(…)` / `[…]` tags off, case-folded). Several pictures share a
   short name → the most tags shared with the ROM's name (its own region / revision), no beta / proto / hack / pirate / `[…]` flag unless
   the ROM is one, then USA › World › Europe › Japan, then the shortest. **The repo mixes two naming schemes:** No-Intro names are stored
   cleaned (`Wizards _ Warriors (USA)`), TOSEC-style ones raw (`Metal Mech - Man & Machine (1991-03)(Jaleco)(US)`) — so the short key
   gets RetroArch's cleanup on both sides, and a listed name goes into the URL **as listed** (never through the cleanup again).
+- **The base game, last** (2026-12-07; only when the three steps above found nothing — the game has no picture of its own): a hack's
+  base game named in the tag after its `[h…]` flag (`Super Purin Bros. (Yuifa) (Japan)[h][Super Mario Bros.]`; a dump note there —
+  `[h][enlarged rom]`, `[h][iNES title]`, `[h][p]` — starts lower-case or is a single flag, never a game; a trailing `Eu` / `no title`
+  and the part after a comma are dropped), then the title without a revision / version **written into it** (GoodTools-style dumps:
+  `Star Fox Rev 0 (Nintendo) (USA) (Alt 1)` → `Star Fox (USA)`, `Sonic the Hedgehog Rev 0 (EU-US)[h8]`, `Bible Adventures v5.0`). The
+  label's own tags rank the original's pictures as above (a hack takes the clean picture, not another hack's). Measured on the machine:
+  82 of the coverless games got a picture — NES 64 of 104 (63 Super Mario Bros. hacks + Bokosuka Wars), SNES 2 of 113, Mega Drive
+  16 of 134 (Sonic / Simpsons / Alien 3 … hacks). **Deliberately not:** the title before ` - ` (`Mr. Nutz - Hoppin' Mad` → `Mr. Nutz`,
+  `Spider-Man - The Animated Series` → `Spider-Man`: a sequel / another game) and the repo's only `<title> - <subtitle>` (`Coded Arms` →
+  `Coded Arms - Contagion`, the sequel) — on the machine 3 of 9 and 1 of 4 of their matches were another game. What still has no
+  picture (2026-12-07: Nintendo 154 of 220) is PD homebrew, pirate multicarts, prototypes and unlicensed carts the repo has nothing for
+  under any name; ~69 of them have a title screen (`Named_Titles`), deliberately unused (see above).
 - `ensureRecentThumbnails(root, entries, { download, thumbIndex })` asks `thumbIndex.namesFor(system, { label, romPath })`: a name
   from the listing is downloaded **from the mirror only** (the listing is the mirror's; the server would add a 404 per game), a game the
   listing has no picture for is **not requested at all**; without a listing (API out of reach) the label and the ROM file name are
@@ -212,13 +258,18 @@ deletes) and takes their entries out of the playlists, `--restore <run>` undoes 
 anything moves, the file's content is checked on disk (`rom-identity.js`): a zip by its members' stored CRC-32 +
 size (Central Directory only, `zip-reader.js` gives `crc32` since 2026-12-06), any other file by its own
 streamed CRC-32 + size. Two files are copies when these signatures are equal (a single-member zip equals the
-bare ROM) and their systems are the same; an entry whose CRC no longer matches its file is "stale" and stays.
+bare ROM) and their systems are the same; an entry whose CRC no longer matches its file is "stale" and stays. **Two paths of
+ONE file** (a symlinked / bind-mounted ROM folder — same `dev:ino`) are no copies: only the first path joins the group, and that
+path **never moves** even when a third, real copy stays (the rename would take the twin path along, whose playlist entry would then
+point at nothing — review 2026-12-09); `quarantineFile` checks the keeper again after the move (a path the plan missed would take
+it along — the move is undone).
 Measured on the user's machine (2026-12-06): the playlist's CRC of a `<zip>#<member>` entry is the
 **member's**, of a bare `.zip` entry (MAME sets) the **whole file's** — so a MAME zip is only matched with
 its byte-identical twin (`whole`), never with another set that happens to share the first ROM chip.
 
 Never touched: entries with a `|serial` instead of a `|crc` (PS1 / PSP), disc sheets (`.cue` / `.gdi` /
-`.m3u` …) and the track files (`.bin` / `.iso` …) in a folder that holds a sheet, anything in a `bios`
+`.m3u` …) and the track files (`.bin` / `.iso` …) in a folder that holds a sheet, **every file an `.m3u` of a ROM folder lists**
+(multi-disk `.adf` / `.d64` / `.dsk` …: not track extensions, so before 2026-12-09 they moved and left the m3u empty), anything in a `bios`
 folder or RetroArch's `system_directory` (`bios/sk.bin`, the Super Game Boy sat in a game playlist), 7z /
 ZIP64.
 
@@ -232,8 +283,9 @@ folder is emptied as a whole, not split) → named like the game → shorter pat
 Moving: `--move` refuses a folder inside a ROM folder of the playlists or the launcher's `romRoot` (a rescan
 would add the copies back) and runs only while RetroArch is closed (it rewrites its playlists when it quits).
 Each file goes to `<dir>/run-<date>/<its absolute path>` (`rename`; across file systems copy + size check +
-delete); every move is one `manifest.jsonl` line at once, so an interrupted run (Ctrl+C stops after the
-current file) can still be restored. Then the moved files' entries are taken out of the playlists (user
+delete — a delete that fails, e.g. a read-only share, removes the copy again); every move is one `manifest.jsonl` line at once, so
+an interrupted run (Ctrl+C stops after the current file — **the loop yields once per file**: the moves are synchronous, and without
+a turn of the event loop the `SIGINT` listener never ran) can still be restored. Then the moved files' entries are taken out of the playlists (user
 decision 2026-12-06: the tool does it, not RetroArch's *Clean Playlist*), the originals kept under
 `<run>/playlists-before/`; `--restore` moves the files back and puts the entries back at their old positions.
 First run on the machine (report only, 2026-12-06): 5 804 surplus copies, 4.7 GB, 2.5 minutes over NFS.
@@ -243,7 +295,8 @@ First run on the machine (report only, 2026-12-06): 5 804 surplus copies, 4.7 GB
 The details view's genre / developer / year / **max. players** (+ a description where the database has one) of a RetroArch game come from
 **RetroArch's own content database** — the libretro-database `.rdb` files RetroArch scans the playlists with (user decision 2026-12-05,
 instead of the backlog's download: they are already on every machine with scanned playlists). **Local files only: no network, no
-`coverDownload` switch** (like Steam's own caches). `lib/games/metadata/retroarch-metadata.js` + the format reader
+`coverDownload` switch** (like Steam's own caches). `lib/games/metadata/retroarch-metadata.js` (where the files are + the index store)
++ `lib/games/metadata/retroarch-meta-index.js` (the playlist × database join, the scan worker's job) + the format reader
 `lib/launchers/shared/libretro-rdb.js`.
 
 - **Where the files are** (`retroarchRdbDirs`, the first folder holding `<System>.rdb` wins): `retroarch.cfg` `content_database_path` →
@@ -255,7 +308,7 @@ instead of the backlog's download: they are already on every machine with scanne
   MessagePack maps up to a nil. Fields seen: `name`, `description`, `genre`, `developer`, `publisher`, `users`, `releaseyear`,
   `releasemonth`, `franchise`, `region`, `serial` (often binary), `rom_name`, `size`, `crc`/`md5`/`sha1` (binary), `esrb_rating`. All 145
   files parsed completely (752 037 records, every count matches the file's own); NES (30 298 rows, 6 MB) ~70 ms in Node.
-- **The join** (`indexRetroarchPlaylist` → `joinPlaylistWithRdb`, in the scan worker: `SCAN_SOURCES.retroarchMeta`): every playlist item
+- **The join** (`indexRetroarchPlaylist` → `joinPlaylistWithRdb` of `retroarch-meta-index.js`, in the scan worker: `SCAN_SOURCES.retroarchMeta`): every playlist item
   carries `crc32` = `<CRC>|crc`, or `<serial>|serial` on the disc systems (PS1/PSP); `00000000|crc` = RetroArch did not identify it.
   A field comes from the first row that has it, in this order: **all** rows of the item's CRC / serial (a dump often has a bare row — only
   the name — AND a full one), the rows named like the label, the rows named like those, then **the other versions of the same title**

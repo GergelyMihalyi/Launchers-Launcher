@@ -6,21 +6,17 @@
 import { navList, stepIndex, syncEdge } from '../controller/controller-edge.js';
 import { btnIcon } from '../controller/controller-labels.js';
 import { feedback } from '../feedback.js';
+import { normalizeSearchText } from '../format.js';
 import { currentTag, tr } from '../i18n/i18n.js';
-import { keyboardPanel, openKeyboard } from '../keyboard.js';
-import { $, emptyState, esc, rawHtml, safeHtml } from '../util.js';
+import { keyboardPanel, openKeyboard } from '../keyboard/keyboard.js';
+import { $, emptyState, rawHtml, safeHtml } from '../util.js';
+import { groupLabel, menuLabel, renderCategoryItems, renderCategoryList, settingsQuick } from './settings-columns.js';
 import { SETTINGS_GROUPS, SETTINGS_MENU } from './settings-menu.js';
 import { scrollSettingsFocusIntoView } from './settings-subview-kit.js';
-import { enterSettingsItem, groupItems, groupLabel, menuLabel, renderCategoryItems, renderCategoryList, setSettingsGroupIndex, setSettingsItemsButtonStates, setSettingsMenuFocusIndex, setSettingsView, setSettingsZone, settingsGroupIndex, settingsPanel, settingsQuick, settingsZone } from './settings.js';
-
-/** Lowercase, accents stripped, non-letter/digit → space (the counterpart of the Games search normalizer). */
-export function settingsSearchNormalize(s) {
-    return String(s == null ? '' : s)
-        .normalize('NFD').replace(/[̀-ͯ]/g, '')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
-}
+import {
+    enterSettingsItem, groupItems, setSettingsGroupIndex, setSettingsItemsButtonStates, setSettingsMenuFocusIndex, setSettingsView,
+    setSettingsZone, settingsGroupIndex, settingsPanel, settingsZone,
+} from './settings.js';
 
 /**
  * The menu items matching `query`. `fields(item)` = `{ label, desc, group }` (all text). Every word must occur as a
@@ -31,14 +27,14 @@ export function settingsSearchNormalize(s) {
  * @returns {T[]}
  */
 export function settingsSearchMatches(items, query, fields) {
-    const tokens = settingsSearchNormalize(query).split(' ').filter(Boolean);
+    const tokens = normalizeSearchText(query).split(' ').filter(Boolean);
     if (!tokens.length) return [];
     const inLabel = [];
     const other = [];
     for (const it of items) {
         const f = fields(it);
-        const label = settingsSearchNormalize(f.label);
-        const rest = settingsSearchNormalize(`${f.desc} ${f.group}`);
+        const label = normalizeSearchText(f.label);
+        const rest = normalizeSearchText(`${f.desc} ${f.group}`);
         const all = `${label} ${rest}`;
         if (!tokens.every((t) => all.includes(t))) continue;
         (tokens.every((t) => label.includes(t)) ? inLabel : other).push(it);
@@ -70,8 +66,8 @@ function renderSettingsSearch() {
         ? tr('settings.searchCount', { n: results.length })
         : tr('settings.searchHint');
     let html = `<div class="games-search"><span class="games-search-icon">🔍</span>`
-        + `<span class="games-search-text">${esc(settingsSearchQuery)}${cursor}</span>`
-        + `<span class="games-search-meta">${esc(meta)}</span></div>`;
+        + safeHtml`<span class="games-search-text">${settingsSearchQuery}${cursor}</span>`
+        + safeHtml`<span class="games-search-meta">${meta}</span></div>`;
     if (settingsSearchQuery.trim() && !results.length) {
         html += emptyState(tr('settings.searchEmpty', { q: settingsSearchQuery.trim() }));
     }
@@ -82,10 +78,10 @@ function renderSettingsSearch() {
         return safeHtml`<div class="settings-item${focused ? ' focused' : ''}">${menuLabel(m)} ${rawHtml(currentTag(g ? groupLabel(g) : '', { paren: true }))}${rawHtml(descHtml)}</div>`;
     }).join('');
     $('settingsContent').innerHTML = html;
-    $('settingsPanelHint').innerHTML = `
-        <span>▲▼ ${esc(tr('hint.nav'))}</span>
-        <span>${btnIcon('confirm')} ${esc(tr('hint.enter'))}</span>
-        <span>${btnIcon('back')} ${esc(tr('hint.back'))}</span>`;
+    $('settingsPanelHint').innerHTML = safeHtml`
+        <span>▲▼ ${tr('hint.nav')}</span>
+        <span>${rawHtml(btnIcon('confirm'))} ${tr('hint.enter')}</span>
+        <span>${rawHtml(btnIcon('back'))} ${tr('hint.back')}</span>`;
     scrollSettingsFocusIntoView();
 }
 

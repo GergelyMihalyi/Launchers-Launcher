@@ -40,8 +40,7 @@ export function nextInCycle(list, current, dir) {
     return list[(i + dir + list.length) % list.length];
 }
 
-// The actual grid/list mode of source `id` per the `gamesViewMode` config key — the renderer-side mirror of `resolveGamesViewMode()` in
-// `lib/prefs.js` (`lib/` and `renderer/` are separate runtimes, no shared require, see "Preload and the sandbox" in docs/dev/architecture.md).
+// The actual grid/list mode of source `id` per the `gamesViewMode` config key (main stores only the deviations, lib/games/games-prefs.js).
 // Missing/invalid entry -> `list` for `all`, `grid` for every other source (the default from BEFORE the switch existed).
 
 export function effectiveViewMode(map, id) {
@@ -49,13 +48,13 @@ export function effectiveViewMode(map, id) {
     return v === 'grid' || v === 'list' ? v : (id === 'all' ? 'list' : 'grid');
 }
 
-// Grid navigation: optional `headRows` full-width rows above the grid + a grid of `nGames` cells (`cols` columns) + then
-// `total - headRows - nGames` list rows (retro systems). Returns the new flat index by `dir` ('up'|'down'|'left'|'right'). From the head row
+// Grid navigation over the layout `{ cols, nGames, total, headRows }`: optional `headRows` full-width rows above the grid + a grid of
+// `nGames` cells (`cols` columns) + then `total - headRows - nGames` list rows (retro systems). Returns the new flat index by `dir` ('up'|'down'|'left'|'right'). From the head row
 // down it steps to the start of the grid (or with an empty grid straight to the list); from the bottom edge of the grid down to the first
 // list row; from the top of the list up back to the last grid row (or with an empty grid to the head row).
 
-export function gridNavIndex(idx, dir, cols, nGames, total, headRows = 0) {
-    cols = Math.max(1, cols);
+export function gridNavIndex(idx, dir, { cols: layoutCols, nGames, total, headRows = 0 }) {
+    const cols = Math.max(1, layoutCols);
     let i = Math.max(0, Math.min(total - 1, idx));
     if (i < headRows) {
         if (dir === 'down') return headRows < total ? headRows : i;

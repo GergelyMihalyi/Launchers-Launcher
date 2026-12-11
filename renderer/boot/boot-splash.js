@@ -4,8 +4,8 @@
 // turns the animations off — then the static logo goes away as soon as the menu is ready).
 // SKIP: a button press during the splash jumps to the final frame (the finite animations are `finish()`ed — the base style IS the final
 // frame), holds it for SKIP_HOLD_MS, then the splash fades out (still only once the home screen is drawn). The gamepad press arrives as a
-// `splash-skip` DOM event on the root (renderer/gamepad.js `splashBlocksInput()` — which also keeps every pad input away from the UI behind
-// the splash); a key press is caught here, in the window capture phase, and swallowed.
+// `splash-skip` DOM event on the root (renderer/controller/splash-gate.js `splashBlocksInput()` — which also keeps every pad input away from
+// the UI behind the splash); a key press is caught here, in the window capture phase, and swallowed.
 // START OVER: at startup the window is created HIDDEN while the outputs switch (lib/startup/window-reveal.js) — the page loads, and the
 // animation runs, unseen. On `startup-window-shown` the animations restart from their first frame, so the splash is seen whole.
 // An EXTERNAL, synchronous `<script src>` after #sbMenu (the CSP has no `'unsafe-inline'`); NOT part of the renderer bundle. No coupling to

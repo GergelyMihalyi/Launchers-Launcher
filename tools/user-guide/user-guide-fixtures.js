@@ -110,6 +110,20 @@ const RETRO_ALL = RETRO_SYSTEMS.map((system, s) => ({
 const ok = (items) => ({ ok: true, items });
 const lastPlayed = (d) => new Date(Date.UTC(2026, 8, d, 19, 30)).toISOString();
 
+const steamIndex = (entry) => Math.max(0, steamGames.findIndex((g) => entry && entry.key === `steam-game-${g.appid}`));
+const gameHours = (entry) => [21, 9, 14, 3, 37, 6][steamIndex(entry) % 6];
+const gameLastPlayed = (entry) => (entry && entry.lastLaunchedAt) || lastPlayed(27 - (steamIndex(entry) % 20));
+
+// The △ filter's data (the shape of test/e2e/fixtures.js GAME_FACETS) for these sample games: a genre each, every 3rd for 4 players.
+const SAMPLE_GENRES = ['adventure', 'racing', 'puzzle', 'action', 'platformer', 'rpg'];
+const gameFacets = {
+    ok: true,
+    keys: Object.fromEntries(steamGames.map((g, i) => [`steam-game-${g.appid}`, {
+        platform: 'pc', genres: [SAMPLE_GENRES[i % SAMPLE_GENRES.length]], ...(i % 3 === 0 ? { players: 4 } : {}),
+    }])),
+    retro: base.INVOKE.getGameFacets.retro,
+};
+
 const INVOKE = {
     ...base.INVOKE,
     // The preference keys over the generic `getPref(key)`: the e2e set, but the guide is in English.
@@ -122,6 +136,7 @@ const INVOKE = {
     getSteamEnvGame: (key) => (String(key).startsWith('steam-game-')
         ? { ok: true, available: true, supported: true, wrapped: true, seen: true, option: '' } : { ok: true, available: false }),
     listGames: ok([...steamGames, ...heroicGames]),
+    getGameFacets: gameFacets,
     listRetroarchSystems: ok(RETRO_ALL.map((g) => ({ system: g.system, count: g.games.length }))),
     listRetroarchAllGames: ok(RETRO_ALL),
     listRetroarchGames: ok(RETRO_ALL[0].games),
@@ -130,10 +145,11 @@ const INVOKE = {
         melonds: ok(TITLES.slice(10, 14).map((name, i) => ({ id: `NDS${i}`, name, path: `/nds/${i}.nds`, gamecode: `A${i}`, cover: writeCover(`nds-${i}`, name) }))),
     }[source] || ok([])),
     // The first recent game has the full metadata (the sidebar games view: landscape art, genres, year, achievements, screenshots).
+    // Per game: its own playtime, and the strip's "last played" (the clips show the details arriving — they must not contradict it).
     getGameDetails: (entry) => ({
         ok: true,
-        launcher: { count: 12, totalMs: 14 * 3600000 + 20 * 60000, lastLaunchedAt: lastPlayed(27) },
-        native: { playtimeMs: 21 * 3600000, lastPlayedAt: Date.UTC(2026, 8, 27, 19, 30), label: 'Steam' },
+        launcher: { count: 12, totalMs: 14 * 3600000 + 20 * 60000, lastLaunchedAt: gameLastPlayed(entry) },
+        native: { playtimeMs: gameHours(entry) * 3600000, lastPlayedAt: Date.parse(gameLastPlayed(entry)), label: 'Steam' },
         file: null,
         cover: { override: null, suggestion: '~/Pictures/launchers-launcher/covers/steam/2000.png' },
         ...(entry && entry.key === `steam-game-${steamGames[0].appid}` ? { metadata: {
@@ -158,7 +174,8 @@ const INVOKE = {
         { ssid: 'Guest', signal: 35, active: false, security: '', secured: false, enterprise: false, saved: false },
     ] },
     listInstalledApps: ok([
-        { key: 'flatpak:net.supertuxkart.SuperTuxKart', kind: 'flatpak', name: 'SuperTuxKart', appId: 'net.supertuxkart.SuperTuxKart', cmd: 'flatpak', args: ['run', 'net.supertuxkart.SuperTuxKart'], icon: null, known: false },
+        { key: 'flatpak:net.supertuxkart.SuperTuxKart', kind: 'flatpak', name: 'SuperTuxKart', appId: 'net.supertuxkart.SuperTuxKart',
+            cmd: 'flatpak', args: ['run', 'net.supertuxkart.SuperTuxKart'], icon: null, known: false },
         { key: 'flatpak:tv.kodi.Kodi', kind: 'flatpak', name: 'Kodi', appId: 'tv.kodi.Kodi', cmd: 'flatpak', args: ['run', 'tv.kodi.Kodi'], icon: null, known: false },
         { key: 'desktop:vlc', kind: 'native', name: 'VLC', desktopId: 'vlc', cmd: 'vlc', args: [], icon: null, known: false },
     ]),

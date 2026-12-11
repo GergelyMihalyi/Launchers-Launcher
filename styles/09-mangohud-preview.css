@@ -1,5 +1,5 @@
 /* Settings → Games → Performance overlay (MangoHud): the row list beside a live preview — a 16:9 "TV picture" with a mock overlay in the
-   chosen corner / size / background (renderer/settings/settings-mangohud-preview.js). The overlay colours are MangoHud's own defaults.
+   chosen corner / size / background (renderer/settings/games/settings-mangohud-preview.js). The overlay colours are MangoHud's own defaults.
    The text sizes are larger than the real proportion, so the preview stays readable from the couch. */
 
 #settingsContent .mh-layout {

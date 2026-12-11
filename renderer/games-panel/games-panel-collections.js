@@ -1,6 +1,6 @@
 // The user's game collections on the renderer side (`gameCollections` config key — lib/games/game-collections.js, IPC
 // lib/ipc/game-collections-ipc.js): the list itself, kept in step with main (`applyGameCollections` is its ONLY writer — the boot load and
-// the `game-collections-changed` push from renderer/ipc.js, the answers of the details' toggle and of the section form), the Games panel
+// the `game-collections-changed` push from renderer/ipc/home-pushes.js, the answers of the details' toggle and of the section form), the Games panel
 // chips (one per non-empty collection after ★ FAVORITES; its rows are the favorites' row shape), and the game details view's "Collections"
 // row: ✕ opens a checklist inside the view (✕ = the game in / out, "＋ New collection" = a name on the on-screen keyboard → created with the
 // game in it), ○ goes back. The sidebar's menu rows + strips: renderer/sidebar/sidebar-collections.js. Background:
@@ -8,7 +8,7 @@
 
 import { navList, stepIndex } from '../controller/controller-edge.js';
 import { tr } from '../i18n/i18n.js';
-import { openKeyboard } from '../keyboard.js';
+import { openKeyboard } from '../keyboard/keyboard.js';
 import { homeView } from '../state.js';
 import { showStatus } from '../toast.js';
 import { $, ignoreError, safeHtml } from '../util.js';

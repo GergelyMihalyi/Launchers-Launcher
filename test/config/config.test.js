@@ -1,6 +1,7 @@
 'use strict';
 
-// lib/config/config.js — the unified ~/.config/launchers-launcher/config.json store.
+// lib/config/config.js — the unified ~/.config/launchers-launcher/config.json store (get / set / patch, the type check, the
+// startup normalization, the stat-signature read cache). The backups + corrupt-file rescue: config-backups.test.js.
 // XDG_CONFIG_HOME is pointed at a temp directory BEFORE the `require` (the module reads it at
 // load time), so the test does not touch the real user config.
 
@@ -24,6 +25,18 @@ test('set — full replace, get returns it', () => {
     reset();
     config.set('theme', { theme: 'nintendo' });
     assert.deepEqual(config.get('theme', { theme: 'neon' }), { theme: 'nintendo' });
+});
+
+test('set / patch — a value that changes nothing does not rewrite the file (no fsync for a no-op)', () => {
+    reset();
+    config.set('language', 'hu');
+    config.patch('usage', { a: 1 });
+    const ino = fs.statSync(config.CONFIG_FILE).ino;
+    config.set('language', 'hu');
+    config.patch('usage', { a: 1 });
+    assert.equal(fs.statSync(config.CONFIG_FILE).ino, ino, 'the atomic write (temp + rename) would make a new inode');
+    config.set('language', 'en');
+    assert.notEqual(fs.statSync(config.CONFIG_FILE).ino, ino);
 });
 
 test('getAll — a deep copy of the whole config', () => {
@@ -83,6 +96,45 @@ test('invalid JSON in config.json -> get falls back to the fallback (does not th
     assert.deepEqual(config.get('theme', { theme: 'neon' }), { theme: 'neon' });
 });
 
+// A hand edit with a typo saved while the launcher runs: one write over the `{}` the broken file read as used to drop every other key.
+test('config.json broken while running — get keeps the last intact values, a write sets the file aside and keeps the other keys', () => {
+    reset();
+    const { setCorruptionWarning } = require('../../lib/config/config-file.js');
+    const warnings = [];
+    setCorruptionWarning((m) => warnings.push(m));
+    try {
+        config.set('customLaunchers', [{ id: 'steam', name: 'Steam', cmd: 'steam', args: [] }]);
+        config.set('language', 'en');
+        const good = fs.readFileSync(config.CONFIG_FILE, 'utf8');
+        fs.writeFileSync(config.CONFIG_FILE, good.replace(/\}\s*$/, ',}\n')); // a trailing comma
+        assert.equal(config.get('language', 'hu'), 'en', 'the readers keep the last intact state');
+        assert.equal(warnings.length, 1, 'the broken file is reported once');
+
+        config.set('volumeStep', 5);
+        const written = JSON.parse(fs.readFileSync(config.CONFIG_FILE, 'utf8'));
+        assert.equal(written.language, 'en');
+        assert.equal(written.customLaunchers.length, 1, 'the other keys survive the write');
+        assert.equal(written.volumeStep, 5);
+        const aside = fs.readdirSync(path.dirname(config.CONFIG_FILE)).filter((n) => n.startsWith('config.json.corrupt-'));
+        assert.equal(aside.length, 1, 'the broken file is kept');
+        assert.match(fs.readFileSync(path.join(path.dirname(config.CONFIG_FILE), aside[0]), 'utf8'), /,\}/);
+        assert.equal(warnings.length, 2);
+    } finally {
+        setCorruptionWarning(() => {});
+    }
+});
+
+test('a deleted config.json is a reset — the last intact state does not come back', () => {
+    reset();
+    config.set('language', 'en');
+    fs.rmSync(config.CONFIG_FILE);
+    assert.equal(config.get('language', 'hu'), 'hu');
+    fs.writeFileSync(config.CONFIG_FILE, '{ broken');
+    assert.equal(config.get('language', 'hu'), 'hu', 'no intact state in this run → the defaults');
+    config.set('volumeStep', 5);
+    assert.deepEqual(JSON.parse(fs.readFileSync(config.CONFIG_FILE, 'utf8')), { volumeStep: 5 });
+});
+
 test('after the write config.json is human-readable, real JSON', () => {
     reset();
     config.set('theme', { theme: 'nintendo' });
@@ -90,80 +142,7 @@ test('after the write config.json is human-readable, real JSON', () => {
     assert.deepEqual(JSON.parse(raw), { theme: { theme: 'nintendo' } });
 });
 
-test('recoverCorruptConfig — no config.json -> nothing to do', () => {
-    reset();
-    assert.deepEqual(config.recoverCorruptConfig(), { recovered: false });
-});
-
-test('recoverCorruptConfig — leaves an intact config.json alone', () => {
-    reset();
-    config.set('theme', { theme: 'oled' });
-    assert.deepEqual(config.recoverCorruptConfig(), { recovered: false });
-    assert.deepEqual(config.get('theme', null), { theme: 'oled' });
-});
-
-test('recoverCorruptConfig — sets corrupt JSON aside, get starts with a clean slate', () => {
-    reset();
-    fs.mkdirSync(path.dirname(config.CONFIG_FILE), { recursive: true });
-    fs.writeFileSync(config.CONFIG_FILE, '{ "theme": { "theme": "neon" }, THIS IS NOT JSON');
-    const r = config.recoverCorruptConfig();
-    assert.equal(r.recovered, true);
-    assert.match(r.backup, /config\.json\.corrupt-\d+$/);
-    assert.ok(fs.existsSync(r.backup), 'the backup was kept');
-    assert.ok(!fs.existsSync(config.CONFIG_FILE), 'the corrupt file disappeared from its place');
-    // the launcher starts from clean defaults here
-    assert.equal(config.get('theme', 'FALLBACK'), 'FALLBACK');
-});
-
-test('recoverCorruptConfig — valid JSON but not an object (array / number) is set aside too', () => {
-    reset();
-    fs.mkdirSync(path.dirname(config.CONFIG_FILE), { recursive: true });
-    fs.writeFileSync(config.CONFIG_FILE, '[1, 2, 3]');
-    assert.equal(config.recoverCorruptConfig().recovered, true);
-    assert.ok(!fs.existsSync(config.CONFIG_FILE));
-});
-
-// --- normalizeConfig / normalizeConfigObject ---
-
-test('normalizeConfigObject — drops a known key of the wrong type, keeps the right one', () => {
-    const { config: out, dropped } = config.normalizeConfigObject({
-        display: 'DP-3',                 // string instead of { } -> drop
-        launcherOrder: { steam: 1 },     // object instead of [] -> drop
-        theme: { theme: 'oled' },        // OK
-        setupDone: true,                 // OK
-        _migratedFrom: { files: ['x'] }, // unknown key -> untouched
-    });
-    assert.deepEqual(dropped.sort(), ['display', 'launcherOrder']);
-    assert.deepEqual(out, {
-        theme: { theme: 'oled' },
-        setupDone: true,
-        _migratedFrom: { files: ['x'] },
-    });
-});
-
-test('normalizeConfigObject — number key: a finite number stays, string / NaN / null dropped', () => {
-    const { config: out, dropped } = config.normalizeConfigObject({
-        idleTimeout: 10, volumeStep: '5', volumeMax: NaN, tvExitHold: null,
-    });
-    assert.deepEqual(dropped.sort(), ['tvExitHold', 'volumeMax', 'volumeStep']);
-    assert.deepEqual(out, { idleTimeout: 10 });
-});
-
-test('normalizeConfigObject — mainController null is valid (not dropped)', () => {
-    const { dropped } = config.normalizeConfigObject({ mainController: null });
-    assert.deepEqual(dropped, []);
-});
-
-test('normalizeConfigObject — leaves a clean config alone (no dropped)', () => {
-    const raw = {
-        theme: { theme: 'neon' }, display: { monitor: 'DP-3' }, launcherOrder: ['steam'],
-        customLaunchers: [], feedback: { sound: true }, mainController: { mac: 'x' },
-        tvMode: {}, usage: {}, recentGames: {}, language: 'hu', setupDone: false,
-    };
-    const { config: out, dropped } = config.normalizeConfigObject(raw);
-    assert.deepEqual(dropped, []);
-    assert.deepEqual(out, raw);
-});
+// --- normalizeConfig (the key table itself: config-key-types.test.js) ---
 
 test('normalizeConfig — deletes the bad key of the on-disk config.json + writes it back', () => {
     reset();
@@ -217,74 +196,6 @@ test('get — after the file is deleted the fallback is returned (the cache does
     assert.equal(config.get('uiScale', 'normal'), 'large');
     fs.rmSync(config.CONFIG_FILE);
     assert.equal(config.get('uiScale', 'normal'), 'normal');
-});
-
-test('KEY_TYPES — alwaysOnTop is normalized; a retired marker (_launcherModelV2, disabledBuiltins) is an unknown key, kept', () => {
-    const { config: out, dropped } = config.normalizeConfigObject({
-        alwaysOnTop: 'igen', disabledBuiltins: 'steam', _launcherModelV2: 1,
-    });
-    assert.deepEqual(dropped, ['alwaysOnTop']);
-    assert.deepEqual(out, { disabledBuiltins: 'steam', _launcherModelV2: 1 });
-});
-
-// --- Daily snapshot + restore ---
-
-const cfgDir = () => path.dirname(config.CONFIG_FILE);
-const day = (s) => new Date(`${s}T12:00:00`);
-
-test('backupDaily — no config.json -> does not back up', () => {
-    reset();
-    assert.deepEqual(config.backupDaily({ now: day('2026-09-20') }), { created: false });
-});
-
-test('backupDaily — one backup per day, no duplicate for identical content', () => {
-    reset();
-    config.set('language', 'neon');
-    const a = config.backupDaily({ now: day('2026-09-20') });
-    assert.equal(a.created, true);
-    assert.equal(a.name, 'config.json.bak-2026-09-20');
-    // same day again -> no new one
-    assert.equal(config.backupDaily({ now: day('2026-09-20') }).created, false);
-    // next day, unchanged content -> no new one
-    assert.equal(config.backupDaily({ now: day('2026-09-21') }).created, false);
-    // next day, changed content -> new one
-    config.set('language', 'win31');
-    assert.equal(config.backupDaily({ now: day('2026-09-22') }).created, true);
-    assert.deepEqual(config.listBackups().map((b) => b.date), ['2026-09-22', '2026-09-20']);
-});
-
-test('backupDaily — the most recent `keep` ones remain', () => {
-    reset();
-    for (let d = 1; d <= 7; d++) {
-        config.set('language', `t${d}`);
-        config.backupDaily({ now: day(`2026-09-0${d}`), keep: 3 });
-    }
-    assert.deepEqual(config.listBackups().map((b) => b.date), ['2026-09-07', '2026-09-06', '2026-09-05']);
-});
-
-test('restoreBackup — restores + puts the current one into pre-restore (undoable)', () => {
-    reset();
-    config.set('language', 'old');
-    config.backupDaily({ now: day('2026-09-20') });
-    config.set('language', 'new');
-    assert.deepEqual(config.restoreBackup('config.json.bak-2026-09-20'), { ok: true });
-    assert.equal(config.get('language'), 'old');
-    const list = config.listBackups();
-    assert.equal(list[0].kind, 'pre-restore');
-    // undo
-    assert.deepEqual(config.restoreBackup(list[0].name), { ok: true });
-    assert.equal(config.get('language'), 'new');
-});
-
-test('restoreBackup — unknown name / path traversal / bad content rejected', () => {
-    reset();
-    config.set('language', 'x');
-    assert.equal(config.restoreBackup('../../etc/passwd').ok, false);
-    assert.equal(config.restoreBackup('config.json').ok, false);
-    assert.equal(config.restoreBackup('config.json.bak-2026-01-01').ok, false); // does not exist
-    fs.writeFileSync(path.join(cfgDir(), 'config.json.bak-2026-01-02'), '[1,2]');
-    assert.equal(config.restoreBackup('config.json.bak-2026-01-02').ok, false);
-    assert.equal(config.get('language'), 'x');
 });
 
 // A KNOWN key with the wrong type does not go into the file (the next startup normalization

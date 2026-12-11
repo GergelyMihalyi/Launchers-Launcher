@@ -6,6 +6,7 @@
 // of games whose launch option runs the wrapper (`steamEnvGames`): a Steam game's cover badges only show for those (games-panel-badges.js).
 // Background: docs/dev/proton.md#steam-games
 
+import { steamAppIdOf } from '../../shared/game-key.js';
 import { tr } from '../i18n/i18n.js';
 import { showStatus } from '../toast.js';
 import { ignoreError, safeHtml } from '../util.js';

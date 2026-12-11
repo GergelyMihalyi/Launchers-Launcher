@@ -1,9 +1,8 @@
 'use strict';
 
-// Regenerates the user guide (docs/user-guide/README.md) screenshots from the REAL UI:
-// the technique of test/e2e/harness.js (offscreen BrowserWindow, the real index.html +
-// renderer, stubbed `window.launcher`), with made-up sample data (user-guide-fixtures.js).
-// Reloads the page per scene (clean state) and calls the renderer globals directly.
+// Regenerates the user guide (docs/user-guide/README.md) screenshots from the REAL UI (the offscreen page of
+// user-guide-harness.js, with made-up sample data). Reloads the page per scene (clean state) and calls the renderer
+// globals directly. The animated clips of the same page: user-guide-clips.js.
 //
 // Run (from the repo root, also works from the agent sandbox):
 //   npm run user-guide-shots
@@ -13,44 +12,11 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const { RENDERER_SCOPE } = require('../../test/e2e/renderer-scope.js');
-const { app, BrowserWindow } = require('electron');
+const { app } = require('electron');
+const { root, sleep, ev, waitFor, settle, fresh, openPanel, takeErrors, runMaker } = require('./user-guide-harness.js');
 
-const root = path.join(__dirname, '..', '..');
 const OUT = process.env.USER_GUIDE_OUT || path.join(root, 'docs', 'user-guide', 'img');
-const WIDTH = 1920;
-const HEIGHT = 1080;
 const PAD = '{ buttons: [], axes: [] }';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function ev(win, body) {
-    return win.webContents.executeJavaScript(`(async () => { ${RENDERER_SCOPE}\n${body} })()`);
-}
-
-async function waitFor(win, cond, timeoutMs = 8000) {
-    const end = Date.now() + timeoutMs;
-    while (Date.now() < end) {
-        if (await ev(win, `return !!(${cond});`)) return;
-        await sleep(50);
-    }
-    throw new Error(`timed out waiting for: ${cond}`);
-}
-
-// Every animation (overlay entry, …) has finished and the visible images have loaded.
-async function settle(win) {
-    await ev(win, `
-        const end = Date.now() + 4000;
-        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-        const running = () => document.getAnimations().filter((a) => a.playState === 'running' && isFinite(a.effect?.getTiming().iterations));
-        while (running().length && Date.now() < end) {
-            await Promise.race([Promise.all(running().map((a) => a.finished.catch(() => {}))), new Promise((res) => setTimeout(res, 250))]);
-        }
-        await Promise.all([...document.images].filter((i) => i.src && !i.complete)
-            .map((i) => new Promise((res) => { i.onload = i.onerror = res; setTimeout(res, 2000); })));
-        return 0;`);
-    await sleep(150);
-}
 
 async function shot(win, name, width = 1280) {
     await settle(win);
@@ -61,20 +27,6 @@ async function shot(win, name, width = 1280) {
     const img = (await win.webContents.capturePage()).resize({ width, quality: 'best' });
     fs.writeFileSync(path.join(OUT, `${name}.jpg`), img.toJPEG(84));
     process.stdout.write(`  ${name}.jpg\n`);
-}
-
-async function fresh(win) {
-    await win.loadFile(path.join(root, 'index.html'));
-    await ev(win, `document.getElementById('bootSplash')?.remove(); return 0;`); // the startup logo animation would cover the shots
-    await waitFor(win, `typeof homeView !== 'undefined' && homeView && launchers.length > 0 && document.querySelectorAll('#sbMenu .sb-item').length >= 5`);
-    const vp = await ev(win, `return [innerWidth, innerHeight];`);
-    if (vp[0] !== WIDTH || vp[1] !== HEIGHT) throw new Error(`the viewport is ${vp.join('×')}, not ${WIDTH}×${HEIGHT}`);
-    await settle(win);
-}
-
-async function openPanel(win, source) {
-    await ev(win, `setGamesPanelMemory(null); openGamesPanel(${source ? JSON.stringify(source) : ''}); return 0;`);
-    await waitFor(win, `gamesPanel.isOpen() && gamesPanelVisibleRows.length > 0`);
 }
 
 // Button-press simulation for a handler: a released frame, then the button pressed.
@@ -204,30 +156,14 @@ const SCENES = [
     }],
 ];
 
-async function main() {
+async function main(win) {
     fs.mkdirSync(OUT, { recursive: true });
-    const win = new BrowserWindow({
-        show: false, width: WIDTH, height: HEIGHT, frame: false, useContentSize: true, enableLargerThanScreen: true,
-        webPreferences: {
-            offscreen: true, contextIsolation: false, sandbox: false, nodeIntegration: false,
-            preload: path.join(__dirname, 'user-guide-preload.js'),
-        },
-    });
-    win.webContents.setFrameRate(30);
-    // The headless "screen" is 0×0: the constructor size does not apply (empty capturePage) —
-    // setContentSize works around it (see the viewport check in test/e2e/harness.js).
-    win.setContentSize(WIDTH, HEIGHT);
     const errors = [];
-    const collect = async (label) => {
-        const errs = await ev(win, `return __shots.errors.splice(0);`);
-        for (const e of errs) errors.push(`${label}: ${e}`);
-    };
-
     for (const [name, run] of SCENES) {
         await fresh(win);
         await run(win);
         await shot(win, name);
-        await collect(name);
+        errors.push(...await takeErrors(win, name));
     }
     if (errors.length) {
         process.stdout.write(`renderer errors:\n${errors.join('\n')}\n`);
@@ -238,8 +174,4 @@ async function main() {
     app.exit(0);
 }
 
-app.on('window-all-closed', () => {});
-app.whenReady().then(main).catch((err) => {
-    process.stdout.write(`${err.stack || err}\n`);
-    app.exit(1);
-});
+runMaker(main);

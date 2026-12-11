@@ -62,3 +62,40 @@ test('firstStackLines — filters out the node:internal frame noise', () => {
     const stack = 'Error: x\n    at real (app.js:1:1)\n    at process (node:internal/process/task_queues:95:5)';
     assert.deepEqual(firstStackLines(stack, 5), ['Error: x', 'at real (app.js:1:1)']);
 });
+
+// The fatal overlay's own pad loop — behind a running game (a session, the window unfocused) it reads no press: an in-game ○ quit the
+// launcher. Focus alone does not park it: an unfocused kiosk with no game (KWin kept the focus elsewhere) still answers the pad.
+test('fatal overlay — no press is read while a game holds the screen; after it a held ○ must be released first, unfocused or not', () => {
+    const { stubLauncher } = require('./helpers/renderer-env.js');
+    const { reportClientError } = requireRenderer('errors.js');
+    const state = requireRenderer('state.js');
+    const frames = [];
+    const saved = { raf: globalThis.requestAnimationFrame, pads: navigator.getGamepads, focus: document.hasFocus, launcher: globalThis.launcher };
+    let quits = 0;
+    let circle = true;
+    globalThis.requestAnimationFrame = (cb) => { frames.push(cb); return frames.length; };
+    navigator.getGamepads = () => [{ connected: true, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: i === 1 && circle })) }];
+    document.hasFocus = () => false;
+    globalThis.launcher = stubLauncher({ quit() { quits++; }, logClientError() {} });
+    const frame = () => { const cb = frames.shift(); if (cb) cb(); };
+    state.setActiveSessionInfo({ appId: 'steam-game-1', name: 'Game' });
+    try {
+        circle = false;
+        reportClientError('test', new Error('boom')); // the overlay comes up behind the game
+        circle = true; // the player presses ○ in the game
+        frame(); frame(); frame();
+        assert.equal(quits, 0);
+        state.setActiveSessionInfo(null); // the game ended (the window may stay unfocused), ○ still held
+        frame(); frame();
+        assert.equal(quits, 0);
+        circle = false; frame();
+        circle = true; frame();
+        assert.equal(quits, 1);
+    } finally {
+        state.setActiveSessionInfo(null);
+        globalThis.requestAnimationFrame = saved.raf;
+        navigator.getGamepads = saved.pads;
+        document.hasFocus = saved.focus;
+        globalThis.launcher = saved.launcher;
+    }
+});

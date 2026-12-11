@@ -7,44 +7,8 @@ const path = require('node:path');
 const { tmpDir } = require('./helpers/fs.js');
 
 const {
-    listSubdirs, isDirectory, isInsideDir, filterExistingDirs, walkFilesByExtension, isJunkEntry,
+    isInsideDir, filterExistingDirs, walkFilesByExtension, isJunkEntry,
 } = require('../lib/dir-browse.js');
-
-test('listSubdirs: returns only the folders, without hidden folders, sorted', () => {
-    const root = tmpDir('gl-dirbrowse-');
-    fs.mkdirSync(path.join(root, 'Zelda'));
-    fs.mkdirSync(path.join(root, 'Alpha'));
-    fs.mkdirSync(path.join(root, '.hidden'));
-    fs.writeFileSync(path.join(root, 'not-a-dir.txt'), 'x');
-    const res = listSubdirs(root);
-    assert.deepEqual(res.dirs.map((d) => d.name), ['Alpha', 'Zelda']);
-    assert.equal(res.dirs[0].path, path.join(root, 'Alpha'));
-    assert.equal(res.path, path.resolve(root));
-});
-
-test('listSubdirs: parent is the path of the parent, null at the root', () => {
-    const root = tmpDir('gl-dirbrowse-');
-    fs.mkdirSync(path.join(root, 'sub'));
-    const res = listSubdirs(path.join(root, 'sub'));
-    assert.equal(res.parent, root);
-
-    const fsRoot = path.parse(root).root;
-    const rootRes = listSubdirs(fsRoot);
-    assert.equal(rootRes.parent, null);
-});
-
-test('listSubdirs: throws for a nonexistent folder', () => {
-    assert.throws(() => listSubdirs('/no/such/dir/surely-1234'));
-});
-
-test('isDirectory: true for a folder, false for a file/nonexistent', () => {
-    const root = tmpDir('gl-dirbrowse-');
-    const file = path.join(root, 'f.txt');
-    fs.writeFileSync(file, 'x');
-    assert.equal(isDirectory(root), true);
-    assert.equal(isDirectory(file), false);
-    assert.equal(isDirectory(path.join(root, 'missing')), false);
-});
 
 test('isInsideDir: a subfolder and the parent itself are "inside", a sibling/outside folder is not', () => {
     assert.equal(isInsideDir('/home/user/roms', '/home/user'), true);
@@ -162,8 +126,3 @@ test('isJunkEntry — case-insensitive', () => {
     for (const n of ['Game.iso', 'Recycle', '_x.iso', '.hidden-but-not-junk']) assert.equal(isJunkEntry(n), false, n);
 });
 
-test('listSubdirs — also shows the symlinked folder (selectable in the folder browser), not the trash', () => {
-    const { roms } = symlinkFixture();
-    fs.mkdirSync(path.join(roms, '$RECYCLE.BIN'));
-    assert.deepEqual(listSubdirs(roms).dirs.map((d) => d.name), ['ps2']);
-});

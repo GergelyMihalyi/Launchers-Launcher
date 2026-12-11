@@ -1,10 +1,14 @@
 # Sidebar layout (the home screen)
 
-Code: `index.html`, `renderer/sidebar/*` (`sidebar-menu.js`, `sidebar-game-details.js`, `sidebar-games.js`, `sidebar-favorites.js`,
-`sidebar-collections.js`, `sidebar-views.js`,
+Code: `index.html`, `renderer/sidebar/*` (`sidebar-menu.js`, `sidebar-game-details.js`, `sidebar-games.js`, `sidebar-strip-html.js`, `sidebar-favorites.js`,
+`sidebar-collections.js`, `sidebar-game-actions.js`, `sidebar-game-page.js`, `sidebar-strip-scroll.js`, `sidebar-backdrop.js`, `sidebar-views.js`,
+`sidebar-launcher-grid.js`,
 `sidebar-sections.js`, `sidebar-shot-viewer.js`, `sidebar-render.js`, `sidebar-home.js` — ES modules like the whole renderer:
-[overview.md](overview.md#file-layout-and-modules)), `styles/sidebar/*` (`02-layout` rail + content · `03-games` strips,
-details, shot viewer · `04-grids` grids, popups, hint row · `05-settings` the docked Settings · `06-color-schemes`; the tokens: `styles/01-base.css`). **The only home screen** since
+[overview.md](overview.md#file-layout-and-modules)), `styles/sidebar/*` (`01-sidebar-layout` rail + content — the widened
+rail only without the docked Settings · `02-sidebar-games` strips · `03-sidebar-selected-game` the details under the strip, the shot viewer (on the
+scheme's `--bg`) · `04-sidebar-grids` grids, popups, hint row · `05-sidebar-settings` the docked Settings · `06-sidebar-color-schemes` ·
+`07-sidebar-strip-bottom` + `08-sidebar-game-page` the [game strip at the bottom and the game page](#game-strip-at-the-bottom-and-the-game-page); the tokens:
+`styles/01-base.css`). **The only home screen** since
 2026-12-02 — the earlier classic carousel layout is on the `classic-ui` git branch ([../history.md](../history.md)). How the shared
 renderer reaches it: [overview.md](overview.md#home-screen-homeview); the helpers around it (launcher menu, quick power,
 screensaver, splash): [home.md](home.md). The visual target is the design mockup set kept with the project's private notes
@@ -16,6 +20,7 @@ screensaver, splash): [home.md](home.md). The visual target is the design mockup
 - [Structure](#structure)
 - [Input](#input)
 - [Favorites order](#favorites-order)
+- [Game strip at the bottom and the game page](#game-strip-at-the-bottom-and-the-game-page)
 - [Look](#look)
 - [Color schemes](#color-schemes)
 - [Settings and the setup wizard](#settings-and-the-setup-wizard)
@@ -52,7 +57,9 @@ store API under the cover switch), the hero in the newer Steam cache layout, Her
   closing "All games" tile = the Games panel, the agreed place for the full library).
 - **Game strip views** (`sidebar-games.js`, `createSidebarStripView({ titleKey, labelKey, tiles, emptyKey, title?, reorder? })` — each
   with its own `state` `{ focus, zone, action }`; e2e / user-guide scripts set `sbGamesView.state.focus` etc.; the selected game's
-  `get-game-details` cache + the facts shown from it: `sidebar-game-details.js`): `sbGamesView` (below) and
+  `get-game-details` cache + the facts shown from it: `sidebar-game-details.js`; the strip's HTML — the tiles, the info block under
+  the strip, its buttons (`sbTileHtml` / `sbGameInfoHtml` / `sbGameActions`, and its pieces `sbGameSubline` / `sbGameActionsHtml` /
+  `sbGameStatsHtml` the game page reuses): `sidebar-strip-html.js`; the buttons + screenshots focus zone under it: `sidebar-game-actions.js`): `sbGamesView` (below) and
   **`sbFavoritesView`** (`sidebar-favorites.js`) = the pinned games (`sidebarFavoriteTiles(gamesPanelFavorites, gamesHiddenGames)` — no
   running-game tile, hidden ones left out, "All games" last; empty → the `.sb-empty` note how to pin) in their **stored order**, which
   the user sets by hand ([below](#favorites-order)). Same selected-landscape card, details, buttons, □ = details
@@ -69,7 +76,7 @@ store API under the cover switch), the hero in the newer Steam cache layout, Her
   its portrait cover contained on a blurred fill; a text-less hero with a `logo` [Steam, RecompLauncher] shows that title art
   bottom-left in place of the name — `has-logo`; a broken logo file → `wireSidebarIconFallbacks` drops it and the name is back), the
   others portrait; the screen backdrop (`#sbBackdrop`, the view's
-  `backdrop()`) is the same art, sharp (no blur — user request 2026-12-03) + darkened. Below it: name, launcher · developer, description (≤ 3 lines, CSS clamp),
+  `backdrop()`; the image on a `.sb-backdrop-layer` child — `sidebar-backdrop.js`) is the same art, sharp (no blur — user request 2026-12-03) + darkened. Below it: name, launcher · developer, description (≤ 3 lines, CSS clamp),
   buttons "Launch game" + "LAUNCHER <name> open" (`gameLauncherIdOf`: the entry's `kind` is the launcher id, `custom` → its
   `launcherId`; only if that launcher is added), and a stats card with playtime (the client's own measurement first) + last played
   (`sidebarLastPlayed`: today / yesterday / N days / a date) + the achievement progress bar + up to 3 screenshot thumbnails with "+N"
@@ -85,20 +92,23 @@ store API under the cover switch), the hero in the newer Steam cache layout, Her
   2026-12-02 — earlier △ was details). There is no quick button for the
   game's launcher (user decision): it is the second button. The strip leaves out the individually hidden games
   (`sidebarGameTiles(…, gamesHiddenGames)`), so details → Hide drops the game from here too (e2e "details → Hide").
-- **Launcher grids** (`sidebarGridView`): the groups of a view (`sidebarGridGroups`: Launchers = `launcher` + `emulator`,
+- **Launcher grids** (`sidebarGridView`, `sidebar-launcher-grid.js`): the groups of a view (`sidebarGridGroups`: Launchers = `launcher` + `emulator`,
   Multimedia = `media`, a user section = its id) → `sidebarGridLines` (each group's launchers by `l.category` + a closing
   "＋" tile, wrapped at `SB_GRID_COLS` = 5) → `sidebarGridStep` (◀▶ in the line, ▲▼ keep the column / clamp, across
   groups). Both pure and tested; the focus is kept per view (`sbGridFocus`). A card: the launcher icon on an accent-tinted
-  tile, name, `hint` (or "● RUNNING"). **✕ on a launcher / emulator = the popup** (`openCardMenu(id, 'actions')`: Launch /
+  tile, name, `hint` (or "● RUNNING", or *Not installed* — `l.missing`, `.sb-card.missing`: the `--warn` line + a faded grey icon,
+  [../launchers/README.md](../launchers/README.md#install-state-of-the-added-launchers)). **✕ on a launcher / emulator = the popup** (`openCardMenu(id, 'actions')`: Launch /
   Its games / Launcher settings ▸), **✕ on a media / user-section card = launch** (user decision, after the two
-  mockups), **□ = its settings** everywhere (user decision 2026-12-03 — earlier △; △ only undoes a removal); ✕ on "＋" = Settings → Launchers with the add wizard open and the group's
+  mockups; a missing launcher's ✕ opens the popup everywhere — its fix rows are there), **□ = its settings** everywhere (user decision 2026-12-03 — earlier △; △ only undoes a removal); ✕ on "＋" = Settings → Launchers with the add wizard open and the group's
   category preset (`openLauncherAddFor`). The grid views are cached per id (`sbGridViews` — the input asks for the view on every
   frame); `homeView.render()` drops them (`forgetSidebarGridViews`).
 - **User-made sections and game collections** (`sidebar-sections.js`): "＋ Custom section" and □ on such a menu row open one form
   popup (`#sbSectionOverlay`, own `createOverlay`, reached by gamepad.js through `homeView.overlays`): Name (on-screen
   keyboard — opens at once for a new one), for a new one **Content** (✕: Programs = a launcher section ↔ Games = a game collection;
   an untouched default icon follows: star / folder), Icon ▸ (a 5-column grid of `SB_SECTION_ICONS`, shared by both), Create / Save,
-  Delete (armed). The kind picks the IPC (`save-custom-section` / `save-game-collection`, …); an existing row's kind is fixed.
+  Delete (armed, `createArm`; a section's delete mutes the generic `launchers-changed` toast — `setSuppressLaunchersToast` — so only
+  "deleted" shows). Cancelling a new section's name keyboard drops the form and syncs home's edge state with `currentPad()` (the
+  closing ○ / Start is still held). The kind picks the IPC (`save-custom-section` / `save-game-collection`, …); an existing row's kind is fixed.
   Programs go into a section with the launcher settings' Category ▸, games into a collection in their details. A deleted section's
   launchers return to their default category (main); a deleted collection only drops its list; either on screen falls back to Games.
   Main side: `lib/ipc/launcher-sections-ipc.js` (`set-launcher-category`, `get-custom-sections`, `save-custom-section`,
@@ -108,7 +118,8 @@ store API under the cover switch), the hero in the newer Steam cache layout, Her
   menu + view (title, `body[data-sb-section]` for the ambient glow color) + hints. The hint rows (home, shot viewer, the docked
   Settings) are built by `hintChipsHtml(rows, cls)` (controller-labels.js).
 - **Shared elements**: the clock and the controller badge are the shared `#clock` / `#controllerStatus`, re-positioned into
-  the header row (`styles/02-home.css`).
+  the header row (`styles/02-home.css`); the badge sits in `.top-status` together with the download chips (`#downloadStatus`,
+  [home.md](home.md#download-chips)) — the row carries the position, so the chips stay next to the badge.
 - **Screenshot viewer** (`renderer/sidebar/sidebar-shot-viewer.js`, `#sbShotOverlay`; a `homeView.overlays` entry, so gamepad.js dispatches it and `sidebarKey` feeds it the keyboard): the focused thumbnail's ✕
   opens ONE screenshot over the whole screen (opaque, the home hint row steps back), ◀▶ / the left stick step over **all** of the
   game's screenshots — the details' `screenshots.full` (`sidebarShots` / `sidebarShotSlots`: a thumbnail opens its own full copy, "+N"
@@ -142,7 +153,7 @@ The Favorites strip's order is the `favoriteGames` array's order (a new pin goes
 (backlog Ú9, user decision 2026-12-05 on the buttons):
 
 - **Held □** (`HOLD_MS`) on a game tile **picks it up** (`squareHold` → `sbFavoritesReorder.grab`); a short □ stays the details overlay
-  (on release now, `edgeHold`). Its tag reads `◀ Move ▶` and the other tiles dim (`.sb-tile.moving`, `03-sidebar-games.css` —
+  (on release now, `edgeHold`). Its tag reads `◀ Move ▶` and the other tiles dim (`.sb-tile.moving`, `02-sidebar-games.css` —
   **no lift**: the strip's box clips anything above the focus ring, e2e `sidebar-10b-favorites-move`; the `aria-label` says it is being
   moved).
 - **◀▶ moves it** one place per step (held = repeat, stops at the ends — no wrap). An **individually hidden** favorite (not on the strip)
@@ -153,10 +164,68 @@ The Favorites strip's order is the `favoriteGames` array's order (a new pin goes
 - **A short ○ cancels** (the game goes back where it was; `view.back()` consumes the ○, the menu does not open). **L2/R2 are off** and
   the hint row shows only Move / Drop / Cancel while moving (`view.locked()`); △ (Games panel) is ignored.
 - While moving, the strip is a **draft** (`sbFavMove.keys`, every favorite's key incl. the hidden ones) laid over the stored list
-  (`applyFavoriteOrder`) — a `refreshSidebarGames()` meanwhile (a `running-changed` / cover push) does not undo the move; a game
+  (`orderFavoritesByKeys` of `shared/favorite-order.js` — the rule the main side stores the order with) — a `refreshSidebarGames()` meanwhile (a `running-changed` / cover push) does not undo the move; a game
   unpinned meanwhile ends it. The draft is in memory only until the drop.
 - Only the Favorites strip moves (the `reorder` option of the strip factory); the recent strip and the game collections do not. The
   Games panel's `★ FAVORITE` chip follows its sort mode, not this order.
+
+## Game strip at the bottom and the game page
+
+A second look of the three game strip views (Games, Favorites, the game collections), switched in Settings → Appearance → *Game strip at
+the bottom* (`gameStripBottom` pref, default off; user request 2026-12-10). The switch is a `createToggleSubview` with `apply`
+(`settings-simple-prefs.js` keeps the value in `gameStripBottom` and redraws through `homeView.render()`); the sidebar files read it.
+Every view says its arrangement through the optional `layout()` of the `SidebarView` contract → `body[data-sb-layout]` (`strip-bottom` /
+`game-page`), the CSS hook of `styles/sidebar/07-sidebar-strip-bottom.css` + `08-sidebar-game-page.css`.
+
+- **The strip** (`createSidebarStripView`, `sidebar-games.js`): only the strip is drawn — no section label, no info block under it (user
+  request: nothing but the art) — and the view column puts it at the bottom, above the hint row; the backdrop is the selected game's art,
+  lighter than under the classic details (darkened only behind the header and the strip). The tiles are the classic ones (the selected one
+  landscape with its title art — user decision 2026-12-10), a bit closer together (gap 1rem, the classic strip 1.5rem). **The selected
+  game's name sits above its tile, off the art** (user request 2026-12-10; `sbCaptionedTileHtml` wraps the selected tile in a
+  `.sb-tile-slot` with an `aria-hidden` `.sb-tile-caption` — the tile's `aria-label` already says the name): as wide as the tile, at most
+  2 lines, `--text` (it is on the backdrop); the strip's height is `auto`, and as it is bottom-anchored only the name grows upwards. The
+  name on the art is hidden there (a title art stays, with its bottom shade). ▼ does nothing (the zone is always `strip`); ✕ launches as
+  before; **□ opens the game page** (hint "Game page") instead of the details overlay; held □ on Favorites still moves.
+- **Its scrolling** (`sidebar-strip-scroll.js`, user request 2026-12-10): the selection walks right until its middle reaches the strip's
+  middle, then it stays there and the tiles slide under it — one tile per step — until the last tile is in view; from there the
+  selection walks on (◀ the same way back). The tiles sit on a `.sb-strip-track` inside the clipping `.sb-strip`; after every draw
+  `renderSidebarView` calls `placeStripTrack` instead of the focus' `scrollIntoView`: the offset (`stripScrollOffset`, pure —
+  `clamp(selected middle − view middle, 0, track − view)`) goes into the track's `transform`, and a change slides there in 180 ms (an
+  `Element.animate` — compositor). As #sbView is rebuilt on every step, the slide starts from the offset drawn just BEFORE the rebuild
+  (`stripDrawnOffset`, the computed transform — mid-slide too), so a held direction (95 ms repeat) glides on instead of jumping back; an
+  identical redraw (`data-offset` unchanged) is left alone, another strip (the section is the key) is placed without a slide. The step onto
+  "All games" slides the tiles back right a little: the landscape tile shrinks, the track's end stays at the view's edge. e2e: "sidebar:
+  game strip at the bottom — the selection stops in the middle …" (14 games, ▶ through and ◀ back, every state measured).
+- **Its selection and backdrop** (user request 2026-12-10): the focused tile has no accent ring but a soft accent glow around it
+  (`0 0 1.25rem 0.125rem`, 55%; "All games" keeps its dashed edge, a shade lighter, so the glow has a body). The strip has 1.5rem of
+  padding for it (the margins keep the tiles where they were) and `.sb-view` does not clip in this layout. A step to another game
+  **cross-fades the backdrop** (`sidebar-backdrop.js` `showSidebarBackdrop(img, fade)`, `fade` = this layout): the new art comes on a
+  new `.sb-backdrop-layer` over the old one with a 200 ms opacity `Element.animate`, and a layer that is fully in removes the ones under
+  it — no dip to dark in between, and a held direction (95 ms steps) keeps at most 3 layers (the oldest goes). From no backdrop ("All
+  games", the ambient glow) the art is swapped at once (the backdrop's own `.active` transition fades it in); the classic layout swaps
+  at once too.
+- **The game page** (`sidebar-game-page.js`): a `SidebarView` that stands in for its section (`sidebarViewFor(section)` returns
+  `sbGamePageView` while `sidebarGamePageOpen()`), opened by □ with the strip's header title (`heading`). It drops itself when the layout
+  is switched back, the section changes or the game gets hidden (details → Hide). First screen, over the same backdrop: the title art
+  (`logo`, else the name — a broken logo file falls back to the name), the subtitle, the two buttons and the stats card — the classic
+  pieces (`sbGameSubline` / `sbGameActionsHtml` / `sbGameStatsHtml`) arranged bottom-left / bottom-right — and a "▼ Settings and details"
+  cue. No description here (user request: background, info block, the two buttons); it is in the lower half. Input: ◀▶ = the buttons and
+  past them the screenshots (`sidebar-game-actions.js`, the same zone as under the classic strip — ◀ at the first button does not open the
+  menu), ✕ = the button / the zoomed viewer, **▼ = the lower half**, ○ = back to the strip (the strip's focus is untouched, so the same
+  game). `locked()`: L2/R2 are off. A launch from the page keeps it (the return from the game lands on it, the details refetched).
+- **The lower half = the shared details view docked** (`gamesDetails.open(entry, { docked: true })`, games-panel-details.js): every row,
+  sub-list (cover picker, Proton switches, collections, versions), the launch-options keyboard and the input of the popup, unchanged —
+  nothing is rebuilt for the page, and the shared file still does not reach the home screen. Docked: `#gamesDetailsOverlay.docked` fills
+  the content area next to the rail (like the docked Settings; the clock + badge stay above it), its rows on the left (they alone
+  scroll), the facts + description on the right, no cover / blurred hero (the page shows the art); the Launch and Back rows are left out
+  (the page has the button; **▲ on the first row** — not on a held repeat — or ○ closes it, `gameDetailsDocked` in
+  games-panel-details-input.js); the opening ▼ is in `enterStates` (not a step to the second row). The `docked` class stays after a close
+  (so it slides back down) and is flushed before `.visible` when the look changes. **"Scrolling"**: the panel slides up from below while
+  the first screen (`.sb-main`, with its header title — it showed through the docked title) moves up and fades — a compositor transition
+  of transform + opacity. The hint row has the home's filled circles (`renderSidebarHints` copies `data-pad` onto `#gamesDetailsHint`).
+- The Games panel's □ (△ → All games) stays the details popup in both looks. e2e: "sidebar: game strip at the bottom — …" (shots
+  `sidebar-15-strip-bottom`, `sidebar-16-game-page`, `sidebar-17-game-page-details`); the leak rounds open and close the page + its
+  docked half.
 
 ## Look
 
@@ -187,7 +256,7 @@ neon (e2e `sidebar-01c-shutting-down`).
 
 Settings → Appearance → **Colour scheme** (`colorScheme` pref, 2026-12-06): **mint** (the default — the base tokens above), **ocean** (blue),
 **amber** (orange), **oled** (true black, no ambient glow) and **light**. One token block each in
-`styles/sidebar/06-sidebar-color-schemes.css`, switched by `<html data-color-scheme>` (`renderer/settings/settings-color-scheme.js`
+`styles/sidebar/06-sidebar-color-schemes.css`, switched by `<html data-color-scheme>` (`renderer/settings/interface/settings-color-scheme.js`
 `applyColorScheme`; no attribute = mint); it is a `createPrefSelectSubview`, so ◀▶ in the item list tries the schemes live, and the startup
 `load()` of the pref views applies the saved one (behind the boot splash, so there is no flash). The picker's rows carry a **swatch** with
 the row's own `data-color-scheme` — the blocks match any element, not only `:root`, and a small `mint` block repeats the base values the swatch
@@ -247,4 +316,4 @@ not a restore.)
 
 - No first-paint skeleton (the rail and the views are drawn by the renderer; the splash covers the start).
 - **Not verified on the machine yet** (only offscreen e2e): the real pad feel of the ○ tap vs. hold, L2/R2, the anchored popup, the
-  game counts on real libraries.
+  game counts on real libraries; the game strip at the bottom + the game page (the slide, a real hero / logo, a long details list).

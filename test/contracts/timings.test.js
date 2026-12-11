@@ -1,18 +1,19 @@
 'use strict';
 
-// The timeouts in ONE place (lib/timings.js).
+// The timeouts in ONE place (lib/timings.js, the values by domain in lib/timings/).
 // The test fails if:
 //   - a value is not a positive integer ms, or a constant is not used anywhere;
 //   - an old export name of a module (e.g. `EXEC_TIMEOUT_MS` in `lib/exec.js`) differs from lib/timings.js;
 //   - a hard-coded number `timeout:` or `withTimeout(…, <number>, …)` shows up again in
 //     lib/** / main.js / bootstrap.js (a new timeout belongs in lib/timings.js);
-//   - the renderer launch watchdog is not longer than the main-side launch timers.
+//   - the renderer launch watchdog is not longer than the main-side launch timers;
+//   - a module requires a lib/timings/ domain file directly, or two domain files export the same name.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
+const { listFiles } = require('../helpers/source-tree.js');
 const timings = require('../../lib/timings.js');
 
 const root = path.join(__dirname, '..', '..');
@@ -30,11 +31,10 @@ const expected = new Map([
     ...GROUPS.flatMap((g) => Object.entries(timings[g]).map(([f, v]) => [`${g}.${f}`, v])),
 ]);
 
-// The main-side source where the constants must be used (except lib/timings.js).
+// The main-side source where the constants must be used (except lib/timings.js + its domain files).
+const isTimingsFile = (rel) => rel === 'lib/timings.js' || rel.startsWith('lib/timings/');
 const mainSources = [
-    ...listJsFiles(path.join(root, 'lib'))
-        .map((rel) => `lib/${rel.split(path.sep).join('/')}`)
-        .filter((rel) => rel !== 'lib/timings.js'),
+    ...listFiles('lib', '.js').filter((rel) => !isTimingsFile(rel)),
     'main.js', 'bootstrap.js',
 ].map((rel) => ({ rel, src: strip(read(rel)) }));
 
@@ -45,8 +45,9 @@ function rendererConst(rel, name) {
     return Number(m[1]);
 }
 const RENDERER = {
-    LAUNCH_WATCHDOG_MS: rendererConst('renderer/gamepad.js', 'LAUNCH_WATCHDOG_MS'),
-    MONITOR_SWITCH_GUARD_MS: rendererConst('renderer/settings/settings-startup.js', 'MONITOR_SWITCH_GUARD_MS'),
+    LAUNCH_WATCHDOG_MS: rendererConst('renderer/launching.js', 'LAUNCH_WATCHDOG_MS'),
+    MONITOR_SWITCH_GUARD_MS: rendererConst('renderer/settings/output/settings-startup.js', 'MONITOR_SWITCH_GUARD_MS'),
+    RENDERER_HEARTBEAT_MS: rendererConst('renderer/heartbeat.js', 'RENDERER_HEARTBEAT_MS'),
 };
 
 // The arguments of a call (with paren balancing, skipping strings) from after the opening `(`.
@@ -85,7 +86,9 @@ test('every constant is used by some module (no dead entry)', () => {
         assert.ok(mainSources.some(({ src }) => re.test(src)), `${name}: not used anywhere`);
     }
     // The state machine = the controller + the parts it hands its merged `T` to.
-    const machineFiles = ['launch-controller', 'launch-window', 'launch-session', 'external-process-watch'].map((f) => `lib/launch/${f}.js`);
+    const machineFiles = [
+        'launch-controller', 'launch-child', 'launch-window', 'launch-session', 'external-process-watch', 'launch-return', 'launch-force-close',
+    ].map((f) => `lib/launch/${f}.js`);
     const machine = mainSources.filter((s) => machineFiles.includes(s.rel)).map((s) => s.src).join('\n');
     assert.equal(mainSources.filter((s) => machineFiles.includes(s.rel)).length, machineFiles.length, 'a state machine file is missing');
     for (const f of Object.keys(LAUNCH_TIMINGS)) {
@@ -98,12 +101,11 @@ test('the old export names of the modules give the values of lib/timings.js', ()
     assert.equal(exec.EXEC_TIMEOUT_MS, timings.EXEC_TIMEOUT_MS);
     assert.equal(exec.PACTL_OPTS.timeout, timings.EXEC_TIMEOUT_MS);
     assert.equal(exec.BT_TIMEOUT_OPTS.timeout, timings.BT_CONNECT_TIMEOUT_MS);
-    const flatpak = require('../../lib/flatpak.js');
+    const flatpak = require('../../lib/flatpak/flatpak-cli.js');
     for (const k of ['FLATPAK_QUERY_TIMEOUT_MS', 'FLATPAK_REMOTE_TIMEOUT_MS', 'FLATPAK_INSTALL_TIMEOUT_MS']) {
         assert.equal(flatpak[k], timings[k], k);
     }
     assert.equal(require('../../lib/net.js').DEFAULT_TIMEOUT_MS, timings.DOWNLOAD_TIMEOUT_MS);
-    assert.equal(require('../../lib/output/monitor-switch.js').MONITOR_CONFIRM_MS, timings.MONITOR_CONFIRM_MS);
     assert.equal(require('../../lib/launch/launch-controller.js').DEFAULT_TIMINGS, LAUNCH_TIMINGS);
 });
 
@@ -122,22 +124,42 @@ test('no hardcoded numeric timeout in the main-side source (it belongs in lib/ti
     assert.deepEqual(found, [], `hardcoded numeric timeout(s):\n  ${found.join('\n  ')}`);
 });
 
+test('lib/timings.js is the only door: no module requires a domain file, no name in two domain files', () => {
+    const direct = mainSources.filter(({ src }) => /require\([^)]*timings\/[a-z-]+-timings(\.js)?['"]\)/.test(src)).map((s) => s.rel);
+    assert.deepEqual(direct, [], 'require lib/timings.js, not a lib/timings/ file');
+    const seen = new Map();
+    for (const f of fs.readdirSync(path.join(root, 'lib', 'timings'))) {
+        for (const name of Object.keys(require(`../../lib/timings/${f}`))) {
+            assert.ok(!seen.has(name), `${name}: in ${seen.get(name)} and ${f} (the spread in lib/timings.js would hide one)`);
+            seen.set(name, f);
+        }
+    }
+    assert.deepEqual([...seen.keys()].sort(), Object.keys(timings).sort());
+});
+
 test('the argument splitter (helper of the test above) works', () => {
     const src = "withTimeout(foo(a, [1, 2]), 6000, 'x, y')";
     assert.deepEqual(callArgs(src, src.indexOf('(')), ['foo(a, [1, 2])', '6000', "'x, y'"]);
 });
 
 test('the renderer launch watchdog is longer than the main-side launch timers', () => {
-    const { spawnWatchdogMs, hideFallbackMs, quickExitMs, bringToFrontMs } = LAUNCH_TIMINGS;
+    const { hideFallbackMs, quickExitMs, bringToFrontMs } = LAUNCH_TIMINGS;
     // On the longest branch main reports back (app-error / app-closed) or hides the window
     // within this time — the renderer watchdog must not fire earlier (a false "launch failed" toast).
     // Before the spawn a path-based emulator game may wait for the game-file check (a sleeping NAS) and its first starting config.
     const preSpawnMs = timings.ROM_CHECK_TIMEOUT_MS + timings.EMU_SEED_TIMEOUT_MS;
-    const mainWorstMs = preSpawnMs + Math.max(spawnWatchdogMs, hideFallbackMs, quickExitMs) + bringToFrontMs;
+    const mainWorstMs = preSpawnMs + Math.max(hideFallbackMs, quickExitMs) + bringToFrontMs;
     assert.ok(RENDERER.LAUNCH_WATCHDOG_MS > mainWorstMs,
         `LAUNCH_WATCHDOG_MS (${RENDERER.LAUNCH_WATCHDOG_MS}) <= ${mainWorstMs}`);
     // One kscreen-doctor call must fit within the monitor-switch UI lock.
     assert.ok(RENDERER.MONITOR_SWITCH_GUARD_MS > timings.EXEC_TIMEOUT_MS);
+});
+
+test('the hang watchdog waits out several renderer heartbeats; its probe waits for a frame within its own limit', () => {
+    // A single late beat (a long render, a GC pause) must not count as a hang.
+    assert.ok(timings.RENDERER_HEARTBEAT_TIMEOUT_MS >= 3 * RENDERER.RENDERER_HEARTBEAT_MS,
+        `RENDERER_HEARTBEAT_TIMEOUT_MS (${timings.RENDERER_HEARTBEAT_TIMEOUT_MS}) < 3 × the renderer's ${RENDERER.RENDERER_HEARTBEAT_MS}`);
+    assert.ok(timings.RENDERER_PROBE_FRAME_WAIT_MS < timings.RENDERER_PROBE_TIMEOUT_MS);
 });
 
 test('the internal relations: the step limit below the total wait, the quick query shorter than the general one', () => {

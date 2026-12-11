@@ -1,0 +1,4 @@
+{
+    "//": "shared/*.js are ES modules: the renderer imports them, the main process require()s them (require(esm), Node ≥ 22.12).",
+    "type": "module"
+}

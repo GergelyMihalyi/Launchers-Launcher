@@ -45,7 +45,6 @@ function setup({
         lsfgFlatpak: {
             checkApp: async (appId) => ({ appId, ...sandbox }),
             installLayer: async (branch) => { installs.push(branch); return { ok: true }; },
-            layerBranchFor: async () => sandbox.branch,
         },
         grants: { grant: async (...args) => { grantsCalls.push(args); return { ok: true }; } },
     });

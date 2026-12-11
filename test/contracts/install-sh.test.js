@@ -108,6 +108,15 @@ test('install.sh --dry-run — does not install a package on an unknown distro',
     assert.doesNotMatch(out, /(apt-get|dnf|pacman) install/);
 });
 
+test('install.sh --dry-run — a unit whose file changes (a moved folder) is restarted if it runs, after the enable', () => {
+    const out = dryRun([], 'ID=debian\n', { 'apt-get': 'exit 0' });
+    for (const unit of ['launchers-launcher-watcher.service', 'launchers-launcher-bt-trigger.service']) {
+        const enable = out.indexOf(`+ systemctl --user enable --now ${unit}`);
+        const restart = out.indexOf(`+ systemctl --user try-restart ${unit}`);
+        assert.ok(enable >= 0 && restart > enable, `${unit}: ${out}`);
+    }
+});
+
 test('install.sh --dry-run — any install folder: the units and the .desktop get the real repo path', () => {
     const out = dryRun([], 'ID=debian\n', { 'apt-get': 'exit 0' });
     assert.match(out, new RegExp(`install folder: ${repoDir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));

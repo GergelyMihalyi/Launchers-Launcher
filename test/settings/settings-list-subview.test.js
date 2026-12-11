@@ -136,3 +136,18 @@ test('busy: ✕ is ignored and the rows give way to the busy HTML', async () => 
     press(view, 'cross');
     assert.deepEqual(picked, []);
 });
+
+test('setFocus after the rows changed (a filter) — redrawn even when the focus and the row count stay the same', async () => {
+    let filter = 'warn';
+    const view = createListSubview({
+        id: 'filtered', load: async () => ({ ok: true, items: [] }),
+        rows: () => [], head: () => `<p>filter: ${filter}</p>`, rowHtml: (r) => r,
+    });
+    settings.setSettingsView('filtered');
+    await view.open();
+    assert.match(content(), /filter: warn/);
+    filter = 'error';
+    view.setFocus(Infinity);
+    assert.match(content(), /filter: error/);
+    settings.setSettingsView(null);
+});

@@ -3,13 +3,16 @@
 // `unifiedRetroCoverRequested`/`scheduleUnifiedRetroCoverFetch`); (2) the network covers of the Ryujinx/PCSX2/Dolphin/DuckStation root grid
 // (`networkCoverFetch`/`scheduleNetworkCoverFetch` — by the `networkCover` field of `EMULATOR_SOURCES`). The Cemu/RPCS3/PPSSPP/melonDS
 // covers come from local decoding (nothing to do here). The pure helpers (`retroCoverBatchLabels`/`visibleMissingCoverIds`) are exported
-// (test/games-panel/games-panel.test.js). Background: docs/dev/games-panel.md#covers
+// (test/games-panel/games-panel-covers.test.js). Background: docs/dev/games-panel.md#covers
 
 import { ignoreError } from '../util.js';
 import { renderGamesPanel } from './games-panel-render.js';
 import { gamesPanelShownUnified, systemGamesView } from './games-panel-search.js';
 import { EMULATOR_SOURCES, EMULATOR_SOURCE_BY_ID } from './games-panel-sources.js';
-import { gamesPanel, gamesPanelFocusIndex, gamesPanelRetroUnified, gamesPanelRows, gamesPanelSource, gamesPanelSystem, gamesPanelSystemGames, setGamesPanelRows, setGamesPanelSystemGames } from './games-panel.js';
+import {
+    gamesPanel, gamesPanelFocusIndex, gamesPanelRetroUnified, gamesPanelRows, gamesPanelSource, gamesPanelSystem, gamesPanelSystemGames,
+    setGamesPanelRows, setGamesPanelSystemGames,
+} from './games-panel.js';
 
 // SHARED lazy cover download parameters for the 5 network-downloading launchers (RetroArch + Ryujinx/PCSX2/Dolphin/DuckStation):
 // `COVER_FETCH_WINDOW` is the item range in BOTH directions around the focus index (not a pixel/DOM measurement — controller navigation moves
@@ -71,7 +74,7 @@ export function retroCoverBatchLabels(games, focusIndex, windowSize) {
 }
 
 // For the Ryujinx/PCSX2/Dolphin/DuckStation root grid: a generalization of `retroCoverBatchLabels()` to `row.id` (instead of RetroArch's
-// `label` — every EMULATOR_SOURCES grid row carries it as a stable id, see `gridCellKey()`). Pure function, no network/IPC.
+// `label` — every EMULATOR_SOURCES grid row carries it as a stable id, see `favoriteKeyOfRow()`). Pure function, no network/IPC.
 export function visibleMissingCoverIds(rows, focusIndex, windowSize) {
     if (!Array.isArray(rows) || !rows.length) return [];
     const from = Math.max(0, focusIndex - windowSize);

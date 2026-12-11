@@ -1,7 +1,8 @@
 /* styles/03-status.css — Status indicators: toast, safe-mode bar, error state, launch overlay, shared keyframes.
    The styles/NN-*.css files load in NUMERIC ORDER in index.html (test/contracts/css-links.test.js). */
-/* Status message (toast, renderer/toast.js): a card like the tip bubble, so it reads over any panel. Its layer: ABOVE the docked Settings,
-   the Games panel / details (210–230) and the on-screen keyboard (250), BELOW the idle screen / tip bubble (300) and the boot splash. */
+/* Status message (toast, renderer/toast.js): a card like the tip bubble, so it reads over any panel. Its layer (260): ABOVE the docked
+   Settings, the Games panel / details (210–230), the on-screen keyboard (250) and the volume bar (255), BELOW the idle screen / tip bubble
+   (300) and the boot splash. */
 .status {
     position: fixed;
     top: 1.5rem;
@@ -25,6 +26,12 @@
 
 .status.visible {
     opacity: 1;
+}
+
+/* A warning before the PC suspends (the automatic sleep, the sleep timer): above the idle screen (300) — the saver is usually up by then,
+   and under it the warning was never seen. */
+.status.over-idle {
+    z-index: 310;
 }
 
 /* Safe-mode warning bar (lib/startup/safe-mode.js) — above the header, it covers no navigation element. */
@@ -89,7 +96,8 @@
     animation: blink 1s ease infinite;
 }
 
-/* The game exited, the launcher is coming back (renderer/overlays.js showLoadingReturning): nothing to cancel any more. */
+/* The game took the screen or exited, the next sight of the launcher is the way back (renderer/overlays.js showLoadingReturning): nothing
+   to cancel any more. */
 .loading-overlay.returning .loading-cancel {
     display: none;
 }

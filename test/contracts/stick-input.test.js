@@ -7,14 +7,13 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
-
-const root = path.join(__dirname, '..', '..');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
 const READER = 'renderer/controller/controller-read.js';
-const files = listJsFiles(path.join(root, 'renderer')).map((rel) => `renderer/${rel}`);
-const source = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+// The reading layer: the stick fold (READER) and the raw → standard remap of a pad Chromium left unmapped (its hat is the D-pad, its
+// triggers are axes — read once, there, into standard buttons).
+const READERS = new Set([READER, 'renderer/controller/pad-mapping.js']);
+const files = listFiles('renderer', '.js');
+const source = readRepoFile;
 // Comment lines do not count (the docs in the headers name these helpers).
 const codeLines = (rel) => source(rel).split('\n')
     .map((line, i) => ({ line, n: i + 1 }))
@@ -23,7 +22,7 @@ const codeLines = (rel) => source(rel).split('\n')
 test('no renderer file reads a stick axis or its threshold — directions come from the D-pad buttons', () => {
     const bad = [];
     for (const rel of files) {
-        if (rel === READER) continue;
+        if (READERS.has(rel)) continue;
         for (const { line, n } of codeLines(rel)) {
             if (/\.axes\s*\[|\.axes\.at\(|\bAXIS_THRESHOLD\b|\bSTICK_RELEASE\b|\bstickDirection\(/.test(line)) bad.push(`${rel}:${n}: ${line.trim()}`);
         }
@@ -36,6 +35,8 @@ const RAW_PAD_ALLOWLIST = new Set([
     // idle activity (sees the axes itself), the splash gate (a drifting stick must not keep it shut), the launch-cancel input (○ only)
     // — no direction is read from it
     'renderer/gamepad.js|const gpForIdle = aggregatePad(padsNow);',
+    // folded — it reuses the idle aggregate when nothing is masked (the same pads), so a frame aggregates once
+    'renderer/gamepad.js|const gp = foldLeftStick(masked === padsNow ? gpForIdle : aggregatePad(masked));',
 ]);
 
 test('a pad is built only through the stick fold (pollGamepad + currentPad)', () => {
@@ -51,5 +52,6 @@ test('a pad is built only through the stick fold (pollGamepad + currentPad)', ()
 });
 
 test('pollGamepad hands every handler the folded pad', () => {
-    assert.match(source('renderer/gamepad.js'), /const gp = foldLeftStick\(aggregatePad\(maskChordButtons\(/);
+    assert.match(source('renderer/gamepad.js'),
+        /const masked = maskChordButtons\(padsNow, psHeldIndices\);\s+const gp = foldLeftStick\(masked === padsNow \? gpForIdle : aggregatePad\(masked\)\);/);
 });

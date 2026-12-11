@@ -100,6 +100,24 @@ test('main — --move quarantines the surplus copies and their entries; --restor
     assert.deepEqual(JSON.parse(fs.readFileSync(playlist, 'utf8')), original);
 });
 
+test('main — Ctrl+C during --move stops after the current file (exit 1, only its entries leave the playlist)', async (t) => {
+    const { dir, ra, roms, playlist } = fakeSetup();
+    const q = path.join(dir, 'quarantine');
+    const rename = fs.renameSync;
+    let moves = 0;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (String(to).startsWith(q) && ++moves === 1) process.kill(process.pid, 'SIGINT');
+        return rename(from, to);
+    });
+    const res = await run(['--retroarch', ra, '--move', q, '--yes']);
+    assert.equal(res.code, 1, res.text);
+    assert.equal(moves, 1, 'one file moved, then it stopped');
+    assert.match(res.text, /Moved 1 files/);
+    const left = JSON.parse(fs.readFileSync(playlist, 'utf8')).items.map((it) => it.path);
+    assert.equal(left.length, 4);
+    assert.equal(left.filter((p) => p.startsWith(path.join(roms, 'fds/gg'))).length, 1);
+});
+
 test('main — refuses a quarantine folder inside a ROM folder, and while RetroArch runs', async () => {
     const { ra, roms } = fakeSetup();
     const inside = await run(['--retroarch', ra, '--move', path.join(roms, 'gg', 'dups'), '--yes']);

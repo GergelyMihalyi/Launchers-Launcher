@@ -6,17 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { requireRenderer } = require('../helpers/renderer-env.js');
-const { applyFavoriteOrder, stepFavoriteOrder } = requireRenderer('sidebar/sidebar-favorites.js');
-
-const keysOf = (list) => list.map((e) => e.key);
-
-test('applyFavoriteOrder — no draft → the list itself; the draft order, a pin it does not know in front, unknown keys ignored', () => {
-    const list = [{ key: 'a' }, { key: 'b' }, { key: 'c' }];
-    assert.equal(applyFavoriteOrder(list, null), list);
-    assert.deepEqual(keysOf(applyFavoriteOrder(list, ['c', 'a', 'b'])), ['c', 'a', 'b']);
-    assert.deepEqual(keysOf(applyFavoriteOrder([{ key: 'new' }, ...list], ['c', 'a', 'b', 'gone'])), ['new', 'c', 'a', 'b']);
-    assert.deepEqual(keysOf(applyFavoriteOrder(list, ['b', 'b'])), ['a', 'c', 'b']);
-});
+const { stepFavoriteOrder } = requireRenderer('sidebar/sidebar-favorites.js');
 
 test('stepFavoriteOrder — a swap with the neighbor; null at either edge / for an unknown key / without a direction', () => {
     assert.deepEqual(stepFavoriteOrder(['a', 'b', 'c'], 'a', 1), ['b', 'a', 'c']);

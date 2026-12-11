@@ -1,10 +1,10 @@
 'use strict';
 
-// renderer/home/tips.js — pure helpers of the first-use tips.
+// renderer/home/tips.js — the table of the first-use tips.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { requireRenderer } = require('../helpers/renderer-env.js');
-const { TIPS, unseenTips } = requireRenderer('home/tips.js');
+const { TIPS } = requireRenderer('home/tips.js');
 
 test('TIPS — unique identifiers, each has an i18n key and a params function', () => {
     const ids = TIPS.map((t) => t.id);
@@ -13,9 +13,4 @@ test('TIPS — unique identifiers, each has an i18n key and a params function', 
         assert.match(t.textKey, /^tip\./);
         assert.equal(typeof t.params, 'function');
     }
-});
-
-test('unseenTips — only the identifiers not yet seen, in order', () => {
-    assert.deepEqual(unseenTips(['a', 'b', 'c'], new Set(['b'])), ['a', 'c']);
-    assert.deepEqual(unseenTips(['a'], new Set(['a'])), []);
 });

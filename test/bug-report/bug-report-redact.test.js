@@ -58,3 +58,19 @@ test('value() — a deep copy with every string (object keys too) redacted, the 
 test('nothing to hide → the text is unchanged', () => {
     assert.equal(createRedactor().text('plain line'), 'plain line');
 });
+
+test('Wi-Fi names: the same short hash per network, as written and JSON-escaped in its mark; a short name only inside the mark', () => {
+    const r = createRedactor({ wifiNames: ['Home "5G"', 'ab'] });
+    const out = r.text('Wi-Fi connect: ssid="Home \\"5G\\"" (with password)\nError: No network with SSID \'Home "5G"\' found.\nssid="ab" tab');
+    const token = out.match(/<wifi:[0-9a-f]{4}>/)[0];
+    assert.equal(out, `Wi-Fi connect: ssid="${token}" (with password)\nError: No network with SSID '${token}' found.\nssid="<wifi:${out.match(/ssid="<wifi:([0-9a-f]{4})>" tab/)[1]}>" tab`);
+    assert.ok(!out.includes('5G'));
+    assert.ok(out.endsWith(' tab'), 'the short name is not cut out of other words');
+});
+
+test('a network name that contains a device name goes whole (one longest-first list across both kinds)', () => {
+    const r = createRedactor({ deviceNames: ['Mihi'], wifiNames: ["Mihi's Home"] });
+    const out = r.text('connected to Mihi\'s Home with Mihi');
+    assert.doesNotMatch(out, /Home|Mihi/);
+    assert.match(out, /^connected to <wifi:[0-9a-f]{4}> with <device-name>$/);
+});

@@ -19,6 +19,7 @@ One file per launcher/emulator in this folder; this page holds what they have in
 - [The installed-apps list of the Add-launcher wizard](#the-installed-apps-list-of-the-add-launcher-wizard)
 - [In-app install](#in-app-install)
 - [Native vs flatpak variant](#native-vs-flatpak-variant)
+- [Install state of the added launchers](#install-state-of-the-added-launchers)
 - [ROM storage](#rom-storage-local-nfs-samba)
 - [Flatpak access to ROM folders](#flatpak-access-to-rom-folders)
 - [Shared helpers](#shared-helpers-liblaunchersshared)
@@ -30,11 +31,10 @@ One file per launcher/emulator in this folder; this page holds what they have in
 
 `lib/launchers/<id>-library.js` holds one scanner per launcher (tests in `test/launchers/`).
 The **data** part of an emulator source lives in the repo-root **`shared/launcher-registry.js`**
-(`EMULATOR_REGISTRY`, shared by main and renderer — IIFE + guarded `module.exports`, loaded by
-`<script src>` after `shared/controller-id.js` and before the renderer). Per row: `id`, `name`, `chip`,
+(`EMULATOR_REGISTRY`, shared by main and renderer — an ES module: main `require()`s it, the renderer imports it). Per row: `id`, `name`, `chip`,
 `idField`, `subheadKey`, `launchParams`, optional `networkCover`, `derivedRecent`, `nativeRecent`. From it derive: the
 renderer's `EMULATOR_SOURCES` and `SOURCE_FILTER_LABELS`, the card quick-menu tables, main's
-`GAMES_SOURCE_IDS` (`lib/prefs.js`), `DERIVED_RECENT_LAUNCHER_IDS` / `READ_TIME_RECENT_IDS` (`lib/recent/usage.js`) and the
+`GAMES_SOURCE_IDS` (`lib/prefs.js`), `DERIVED_RECENT_LAUNCHER_IDS` / `READ_TIME_RECENT_IDS` (`lib/recent/derived-recent-cache.js`) and the
 data part of `NETWORK_COVER_SOURCES`. The function-heavy main-side wiring is **one file per emulator in
 `lib/launchers/emulator-sources/`** (the "descriptor"): `ryujinx-source.js`, `pcsx2-source.js`, `cemu-source.js`,
 `rpcs3-source.js`, `ppsspp-source.js`, `dolphin-source.js`, `melonds-source.js`, `duckstation-source.js`,
@@ -47,8 +47,8 @@ launch-time-recorded list → the main process fills the cover at once), `recent
 download for a `networkCover` source), `invalidateModuleCache` (a `derivedRecent` source's loader), the `label` of `nativePlay`,
 `label`, `library`. The `kit` a spec gets: `scan()`, `scanRecent()` (the scanned rows' own `lastPlayedAt` → the recent list,
 launched with the registry's `launchParams` — `scanRecentFor(id, rows)`), `rootDirs()`, `cachedLoader(configRoot)`,
-`fromPlaytimeMap(map, id)`, `config`, `RECENT_MAX`, `activeRpcs3ConfigRoot`. `main.js` has no per-emulator branch and never requires the library modules one
-by one — new behaviour = a new spec field (or a registry flag the composer reads). `main.js` calls `createEmulatorSources({ config, workerScans, activeRpcs3ConfigRoot, coverFetcher })` once (the
+`fromPlaytimeMap(map, id)`, `config`, `MAX_RECENT`, `activeRpcs3ConfigRoot`. `main.js` has no per-emulator branch and never requires the library modules one
+by one — new behaviour = a new spec field (or a registry flag the composer reads). `lib/games/game-data-services.js` (for `main.js`) calls `createEmulatorSources({ config, workerScans, activeRpcs3ConfigRoot, coverFetcher })` once (the
 last two are lazy getters — the descriptor ↔ recent-covers cycle), and `games-ipc`, `usage` and `recent-covers` build from the result.
 
 The flatpak app-id is the library's `<ID>_FLATPAK_ID` constant (= the catalog `flathubId`); import it
@@ -61,7 +61,7 @@ Every `findRecentlyPlayed()` returns `lastLaunchedAt` as an **ISO string** (`bui
 ## Adding an emulator
 
 **Start with the generator:** `npm run new-emulator -- <id> --name "<Name>" --flatpak <app.id> --ext .a,.b
-[--dry-run]` (`tools/new-emulator.js`). It creates the library + test skeleton and the descriptor file
+[--dry-run]` (`tools/new-emulator/new-emulator.js`; the new files' templates: `emulator-templates.js` beside it). It creates the library + test skeleton and the descriptor file
 `lib/launchers/emulator-sources/<id>-source.js` (`platform`, `scan`, `launch` with `<id>GameArgs`), inserts the registry row,
 the warm-up id and the i18n keys, and prints what is left. Its anchors are guarded by `test/tools/new-emulator.test.js` against today's target
 files — **if you restructure a target file and that test fails, fix the generator's anchor too.**
@@ -77,8 +77,9 @@ The manual list (`test/contracts/launcher-tables.test.js` catches most omissions
    them as arguments (the worker's `xdg.js` does not know the selected variant; on NFS it would freeze the main process).
    The scan's arguments are `[root(), ...roots(), dirs()]` (`dirs` default: the game folder's system folders); the library
    exports `readGameDirs(configRoot, extraDirs)` and the composer's `romDirArgs()` is `[root(), dirs()]` — the SAME roots (the ROM
-   visibility check, `lib/launchers/rom-access.js`). `loader: kit.cachedLoader(configRoot)` (the module's own
-   `findInstalledGamesCached`) only for a source that reads a small metadata file (RPCS3 `games.yml`).
+   visibility check, `lib/launchers/rom-access.js`; only a library with `readGameDirs` gets it — RPCS3 is scanned but walks no ROM
+   folder). `loader: kit.cachedLoader(configRoot)` (the module's own `findInstalledGamesCached`) only for a source that reads nothing
+   but its own local files (RecompLauncher); anything that opens a file under the game folder is a worker scan (RPCS3: `PARAM.SFO`).
    `GAME_WARMUP_ORDER` gets the id. The game folder: the id into the `emulators` of its system(s) in
    `lib/emu-setup/emu-systems.js` + `EMU_SETUP_LAUNCHER_IDS` (renderer). `npm run new-emulator` writes all of this
    except the game-folder rows, and its test builds the descriptor from the generated tree.
@@ -96,7 +97,8 @@ The manual list (`test/contracts/launcher-tables.test.js` catches most omissions
    `launchParams`); launch-time-recorded **and** the emulator's own bookkeeping (some games it cannot name — e.g. Ryujinx's
    `p:` rows) → `nativeRecent: true` + the descriptor's `recent`, merged at read time. The emulator's own playtime for the
    details view → the descriptor's `nativePlay(params)` → `{ playtimeMs, lastPlayedAt (ms|null), label }`. Save locations →
-   `lib/saves/save-sources.js` `SAVE_SOURCE_DEFS`.
+   `lib/saves/save-sources.js` `SAVE_SOURCE_DEFS`. Frame generation: a `VULKAN_TARGETS` row in `lib/frame-gen/emulator-vulkan.js`
+   (its renderer key, or `{ unsupported: true }`).
 7. i18n `games.<x>Subhead` (hu + en), a `data/launcher-catalog.json` entry (with `"category": "emulator"` — every catalog entry has a
    `category`: `launcher` / `emulator` / `media`, `test/contracts/data.test.js`), `assets/icons/<x>.png`.
 8. **Native ↔ flatpak variant** (mandatory): the catalog's `nativeCmd` (string or candidate list), or
@@ -130,17 +132,18 @@ with an unknown flag to "see what happens" (Ryujinx starts its GUI).
 
 For a program that is not in the registry (e.g. a downloaded AppImage emulator) the user assigns a folder,
 extensions and a `{rom}` argument template to a launcher in its □ menu → "Assign games (ROM folder)…"
-(`renderer/settings/settings-launcher-roms.js`: folders → system template / custom extensions → arguments),
+(`renderer/settings/launchers/settings-launcher-roms.js`: folders → system template / custom extensions → arguments),
 stored in `customGameSources`. `lib/launchers/custom-roms-library.js`: `normalizeCustomGameSource`
 (absolute, deduplicated folders ≤ 10; lowercase `.ext` ≤ 30; a template without `{rom}` gets `{rom}`; one
 per launcher), an **async** walk (depth 4, ≤ 20 000 files, hidden folders skipped; name =
 `cleanFilenameLabel`, id = `pathHashId(path, launcherId)`), `buildCustomGameArgs(template, rom)` (`{rom}` is
-**one argv element**, replaced even when embedded), `isRomInSource` (the launch gate: the file must be under a
-source folder with a matching extension and exist), `customGameMeta` (recent under the launcher's card,
+**one argv element**, replaced even when embedded), `isRomInSource` (the launch gate: the path must be under a
+source folder with a matching extension — pure, no `stat`; the launch then asks `romFileStatus(path, { regularFile: true })`
+out of process, so a ROM on a sleeping NAS cannot freeze main and a folder named like a ROM is "missing"), `customGameMeta` (recent under the launcher's card,
 `kind: 'custom'`). In the panel it is the `custom` source (chip MISC, badge = the launcher's name; the last,
 `custom: true` row of the renderer's `EMULATOR_SOURCES`); the card menu gets "Open games"
 (`customGameLauncherIds`). IPC: `get-custom-game-sources`, `set-custom-game-source` (needs the launcher to
-exist), `list-custom-games`, `launch-custom-game`. No covers (the manual override works). `remove-launcher`
+exist), `list-custom-games`; launched over `launch-game { kind: 'custom', launcherId, path }`. No covers (the manual override works). `remove-launcher`
 also deletes the source. **Quick support = this; full support (covers, playtime) = its own library module.**
 
 ## The installed-apps list of the Add-launcher wizard
@@ -165,13 +168,16 @@ as it is — **do not wrap it in `fileUrl()`**.
 `lib/launcher-list/flatpak-installer.js` (`createFlatpakInstaller({ flatpak, log })`) is the ONE way the launcher installs from Flathub:
 `flatpak remote-add --user --if-not-exists flathub …` first (on Fedora flathub is often only a system remote, and a `--user`
 install would fail without it), then **one `flatpak install --user -y flathub <id>` per app, in order** (`LC_ALL=C`; the error line =
-`flatpakErrorLine`). One install at a time (`isBusy()`, checked synchronously).
+`flatpakErrorLine`). One install at a time (`isBusy()`, checked synchronously). The batch's bookkeeping — installed / failed, the
+result, failing the not-yet-run apps (remote failed, a batch-stopping error, an exception) and the rising overall % — is the pure
+`lib/launcher-list/flatpak-install-batch.js`.
 
 - **`-y`, not `--noninteractive`** (read in flatpak 1.18.4's source, 2026-12-06): `--noninteractive` uses flatpak's *quiet* transaction,
   which prints one `Installing <ref>` line per operation and **no percentage at all** — the progress bar sat at 0 until the end. With
   `-y` and a piped stdout the CLI transaction prints a plain progress line several times a second (`Installing 2/3… ████  45%  1.2 MB/s`);
   its prompts are skipped by `-y`, and with no tty they answer "no" instead of waiting, so nothing can block on input.
-- **Progress:** `installLinePct(line)` per output line — with an op counter (the app + its runtime + extensions) the app's % is
+- **Progress:** `installLinePct(line)` per output line — whole lines only (`runFlatpak` keeps each stream's unfinished tail,
+  `\r` ends a line too: a line split across two chunks lost its op counter, its raw % read as the whole app's); with an op counter (the app + its runtime + extensions) the app's % is
   `((n-1)·100 + pct) / m`, without it the line's own %; the batch's overall % = `(i·100 + app%) / apps`, only rising.
 - **Limits** (`lib/timings.js`): stopped only when flatpak prints nothing for `FLATPAK_APP_INSTALL_IDLE_MS` (5 min, `runFlatpak`'s
   `idleMs` → `stalled`), at the latest after `FLATPAK_APP_INSTALL_MAX_MS` (2 h) — a slow but progressing download is never cut off.
@@ -186,12 +192,19 @@ install would fail without it), then **one `flatpak install --user -y flathub <i
   emulator take the others with it, and its single error line did not say which one.
 - **Result:** `{ ok, installed: [appId], failed: [{ appId, errorKey, params?, error }], errorKey?, params?, error? }` (the top-level reason
   = the first failure's).
+- **Per app** (`install(appIds, onProgress, onApp)`): `onApp(appId, { pct })` with the app's own rising %, then `{ ok }` once —
+  `flatpak-install-ipc.js` turns it into the app's top-bar download chip ([infrastructure.md](../infrastructure.md#download-activity)).
 
-Two callers (`lib/ipc/launcher-manage-ipc.js`), both pushing `flatpak-install-progress` / `flatpak-install-done` (a failure with
+Two callers (`lib/ipc/flatpak-install-ipc.js`), both pushing `flatpak-install-progress` / `flatpak-install-done` (a failure with
 `errorKey` + `params`; `error` = the English text for the log):
 
-- `install-flatpak { id }` — Settings → Launchers' `#launcherInstallOverlay` (`renderer/launcher-install.js`); success → the launcher is
-  **added**. Pushes carry `id`. A failure shows the reason in words (flatpak's own line under it) with **Try again** / **Close** rows.
+- `install-flatpak { id }` — `#launcherInstallOverlay` (`renderer/launcher-install.js`), opened from a not-installed catalog row of
+  Settings → Launchers AND from a missing launcher's launcher menu (*Install from Flathub…*, [below](#install-state-of-the-added-launchers);
+  `openLauncherInstall(entry, ownerStates, ownerKeys)` — the home screen passes `buttonStates` + `HOME_EDGE_KEYS`, synced on close).
+  Success → the launcher is **added**; an **already added** one is not added twice: `afterFlatpakInstall` (`lib/ipc/ipc-groups.js`) runs
+  the variant self-repair (a native variant whose program is gone → the installed flatpak) and then a forced install recheck. While the
+  overlay is open, `renderer/ipc/home-pushes.js` skips the generic `launchers-changed` toast (the overlay toasts the result). Pushes
+  carry `id`. A failure shows the reason in words (flatpak's own line under it) with **Try again** / **Close** rows.
 - `install-flatpaks { ids }` — the setup wizard's "Done" step (`renderer/setup-wizard/wizard-done.js`): the chosen, not installed
   catalog launchers with a `flathubId`; it **does not add** them (`finish-setup` does). Pushes carry `ids`, the done one also `installed`
   / `failed` (catalog ids) — each renderer side ignores the other's. See [emu-setup.md](../emu-setup.md#batch-install-in-the-wizard).
@@ -218,7 +231,9 @@ there. Rules ([config-keys.md](../config-keys.md#launchers) has the surface):
   `launcherPaths` (see config keys). **A browser-downloaded AppImage has no executable bit** (and the kiosk has no terminal):
   `findLauncherExecutables` also offers a `*.AppImage` that is not executable yet if it is a regular file of the user with the
   AppImage header (ELF + `AI\x01|\x02` at offset 8 — `isPendingAppImage`), and `makeAppImageExecutable` gives it `u+x` only once it is
-  PICKED (`set-launcher-path`, and the add-launcher wizard's custom command). Listing never changes a file. A Steam adding detail: `defaultSteamRoot()` falls back from
+  PICKED (`set-launcher-path`, and the add-launcher wizard's custom command). Listing never changes a file. **The walk is sync `fs`
+  in main, so `find-launcher-executables` first lists the folder out of process** (`lib/dir-list-probe.js`, 2026-12-09): a folder
+  on the sleeping NAS whose picker listing timed out could still be chosen, and its walk froze main. A Steam adding detail: `defaultSteamRoot()` falls back from
   `~/.steam/steam` to the flatpak data root.
 - **An AppImage in the usual folders is found without a manual path** (`appimage-scan.js`, 2026-12-06): `~/Applications`
   (AppImageLauncher, EmuDeck), `~/AppImages` (Gear Lever) and `~/.local/bin`, top level only, **executable files only** (a downloaded
@@ -229,10 +244,46 @@ there. Rules ([config-keys.md](../config-keys.md#launchers) has the surface):
   every further word must be a version / build number, a commit hash or a platform / build tag (`TAG_PATTERNS`) —
   `Steam-ROM-Manager-2.5.29.AppImage` (EmuDeck puts it into `~/Applications`) is NOT Steam. Several versions: the highest number.
   The scan is cached (`nativeCmdsOf` is synchronous and frequent); `list-launcher-catalog` and the startup `repairLauncherVariants()`
-  call `rescanAppImages()` first. `launcherVariantOf` also takes an absolute path NAMED like the entry's AppImage as native
-  (`isAppImageOf`), so a launcher whose AppImage was deleted is still repaired to the installed flatpak. The catalog row's
+  call `rescanAppImages()` first. Both detect in ONE round (`detectLauncherInstalls`, `launcher-variants.js`, 2026-12-09): one
+  `flatpak list --app` answers every flatpak entry (the catalog has ~20 — a `flatpak info` each cost ~15 ms CPU), a native candidate is a
+  PATH lookup (`resolveOnPath`, no `which` spawn); a list that is not known falls back to `flatpak info` per app. `launcherVariantOf` also takes an absolute path NAMED like the entry's AppImage as native
+  (`isAppImageOf`), so a launcher whose AppImage was deleted is still repaired to the installed flatpak — **and to a newer AppImage
+  that replaced it** (`Cemu-2.4` deleted, `Cemu-2.6` placed: `planVariantRepairs` → native → native, `{ cmd }`, applied with
+  `writeSpec`; a manual path stays the user's choice; 2026-12-09 — before, the card kept the deleted path, and a found newer
+  AppImage even blocked the flatpak fallback, as the detection said `both`). The catalog row's
   `foundAppImage` (≠ `manualPath`) tells the UI where it is. A portable AppImage's own data folder (`*.AppImage.home`, Ryujinx
   `portable/`) is not followed — the libraries read the usual native data root.
+
+## Install state of the added launchers
+
+`lib/launcher-list/launcher-install-state.js` (2026-12-08; user decisions: the tile's sub line + a faded icon, the fix rows first with
+*Launch* kept under them, a recheck on every return to the launcher at most once a minute). Before it, a launcher whose program was
+removed outside the launcher (`flatpak uninstall`, a native package removed, an AppImage deleted) only showed up at launch, as a toast
+(`err.flatpakNotInstalled` / `err.cmdNotFound`).
+
+- **What is checked:** the launcher's OWN `cmd`/`args` (`installProbeOf`) — what a launch spawns, so a catalog, a custom, a native, an
+  AppImage and a manually set launcher all go the same way: for `flatpak run <id>` the app id is looked up in ONE `flatpak list --app`
+  per check round (`createProbeRound`, `installedFlatpakAppIds` in `lib/flatpak/flatpak-cli.js` — the same command as the `flatpak-list` drift
+  probe), otherwise a PATH lookup of the command / absolute path (`resolveOnPath`, `lib/command-path.js` — no `which` spawn since
+  2026-12-09). Measured 2026-12-08: the 15 launchers of the machine in ~18 ms; the earlier `flatpak info <id>` per app cost ~15 ms CPU
+  apiece (~170 ms per return from a game).
+- **Three states:** `true` / `false` (not in the list / not on PATH) / `null` (`flatpak` itself is missing — `ENOENT` —, a timeout,
+  another error, or a `flatpak list` output the parser cannot read). **Only a sure `false` marks a launcher:** a failed or drifted
+  `flatpak list` answers `null` for every flatpak.
+- **Cached per probe target** (`flatpak:<id>` / `cmd:<cmd>`): a variant switch or a new manual path is a new target, checked when the
+  next payload is built (`decorate` starts the check of an unchecked target) — the launcher-list handlers need not remember it.
+- **Carried by the launcher payload:** `launchersWithUsage()` (`lib/launcher-list/launcher-live-state.js`) → `decorate(list)` adds `missing: true`; a check that changes
+  the set of missing launchers pushes `running-changed` (the tiles redraw, no toast). No own IPC channel.
+- **When:** every target once (at the first payload); all of them in `launcherWatchers.onShown` (`lib/launch/launcher-watchers.js`: the window is shown again — also at
+  startup) at most once per `LAUNCHER_INSTALL_RECHECK_MS` (60 s); one target after a failed launch (`onTargetFailed` of the launch
+  controller: a spawn error or a quick exit — [launching.md](../launching.md#failed-launches)); all of them, forced, after an added
+  launcher's flatpak is installed again ([In-app install](#in-app-install)).
+- **UI:** the tile's sub line *Not installed* (`.sb-card.missing`: the `--warn` colour, a faded grey icon); ✕ on such a tile opens the
+  launcher menu in the media / user sections too (where ✕ otherwise launches) — its `actions` page starts with the fix rows
+  ([renderer/home.md](../renderer/home.md#launcher-menu)); Settings → Launchers shows *NOT INSTALLED* instead of *ADDED*.
+- **Known limits:** a custom launcher outside the catalog has no fix row (installing it would need an app id from the renderer); the
+  Games panel still lists a missing launcher's games (their launch gives the usual toast); a program removed while the window stays
+  visible shows at the next return to the launcher or failed launch.
 
 ## ROM storage (local, NFS, Samba)
 
@@ -243,8 +294,8 @@ small **positioned** reads, so any filesystem works. Extension matching is case-
 - Local disks (ext4, btrfs, NTFS, exFAT, FAT32) work and are faster than NFS. FAT32 cannot hold files > 4 GB
   (Wii / PS2 DVD9 / PS3 / Switch images often are bigger) — a filesystem limit; FAT/exFAT need the `utf8`
   mount option or accented names may break ("missing file" at launch).
-- Samba: an fstab `cifs` mount behaves like NFS (the scan timeout and worker thread protect against an
-  unreachable server). A file-manager-mounted share (`/run/user/<uid>/gvfs/smb-share:…`) exists only after
+- Samba: an fstab `cifs` mount behaves like NFS (the scan timeout and the killable scan child process protect
+  against an unreachable server). A file-manager-mounted share (`/run/user/<uid>/gvfs/smb-share:…`) exists only after
   someone mounted it post-login (the list is silently empty before), is slower, and flatpak emulators need
   `--filesystem=xdg-run/gvfs` — prefer an fstab mount on a kiosk.
 - Two bugs found and fixed in the shared walker (see [infrastructure.md](../infrastructure.md#paths-files-and-downloads)):
@@ -418,12 +469,18 @@ mlc01), Ryujinx `bis/user/save` + `saveMeta` + `system/Profiles.json` (**`prod.k
 excluded**), RPCS3 native and flatpak `dev_hdd0/home` + `savestates`, melonDS `SaveFilePath`/`SavestatePath` if set,
 otherwise the `.sav` files beside the ROMs (its own folder + `melondsRomDirs`, 3 levels), RecompLauncher per installed
 recomp the places its `recomplauncher.json` / the player names (`lib/saves/recomplauncher-saves.js`,
-[recomplauncher.md](recomplauncher.md)). **All I/O async** (the ROM folder may be NFS). A new emulator = one row there too.
+[recomplauncher.md](recomplauncher.md)). The emulators' own folders are read with async I/O; **the melonDS ROM folders never in
+main** — `findRomSaves` (`lib/saves/rom-saves.js`, the scan child's `melondsRomSaves`, both roots in ONE walk) finds and sizes the
+`.sav` files (until 2026-12-09 a sync `stat` + an async walk ran on the NFS game folder after every game). No answer → melonDS's
+ROM-side saves are left out of that backup, logged. A new emulator = one row there too.
 
 `lib/saves/save-backup.js` — `createSaveBackup({ destDir, sources, compressor })`: `tar -c --zstd` (if `zstd`
 exists; else `-z`) into a `.partial`, `-C /` with `/`-relative paths (restore: `tar -xf <file> -C /`), plus a
 `launchers-launcher-saves.json` manifest (date, version, the restore command, sources); success → rename to
-`launchers-launcher-saves-<date>.tar.zst`, then `pruneSaveBackups` keeps the last 5 (foreign files untouched). GNU
+`launchers-launcher-saves-<date>.tar.zst`, then `pruneSaveBackups` keeps the last 5 **and the newest one of each of the last 7
+calendar days** (`backupsToPrune`, 2026-12-08: with the automatic backup after every game the last 5 were one evening, so a save
+broken two days earlier had no good copy left; foreign files untouched); it also removes a `.partial` older than
+`SAVE_BACKUP_TIMEOUT_MS` — one a cut run (power loss, a killed launcher) left behind, which nothing else ever removed. GNU
 tar exit 1 ("file changed as we read it") is not an error. Timeout `SAVE_BACKUP_TIMEOUT_MS`. Measured: 9 sources,
 ~75 MB → 6.8 MB zstd, ~0.2 s. IPC (`lib/ipc/saves-ipc.js`): `get-save-backup-state`, `set-save-backup-dir`,
 `run-save-backup` (one at a time) → `save-backup-done`.
@@ -431,20 +488,27 @@ tar exit 1 ("file changed as we read it") is not an error. Timeout `SAVE_BACKUP_
 **Automatic backup:** `saveBackup.auto` = `off`/`afterGame`/`daily`: `afterGame` after a game session ends
 (30 s delay) at most hourly; `daily` at startup (2 min delay) and after a game, at most daily; the newest
 archive's `mtime` is the yardstick; a running backup / a running game / no source → silently skipped; no toast on
-auto success.
+auto success. **The backup folder is listed ONE call at a time** (`listBackups`, single-flight + one automatic attempt in flight,
+2026-12-09): a target folder on the `hard` NFS with the NAS asleep holds a libuv pool thread per call, and every game end / view
+opening used to add one (four stop every async fs call and DNS lookup in main). The listing itself is still in main — a probe in a
+child (`rom-root-probe.js`-style) would free even that one thread.
 
 **Restore:** ✕ on a previous backup → its contents (the manifest via `tar -xOf`) → one source or "All saves",
 two-step confirm (`restore-save-backup` + `save-restore-done`). Protections: the archive name must match
 `BACKUP_NAME_RE`; never together with a backup or a launch (`isGameActive`); **a backup of the *current* state
 first** (`keep: ∞`, so the archive being restored is not pruned — if that fails there is no restore); only
-manifest-listed, `$HOME`-relative, normalised paths are written (`safeRestoreMembers`),
-`tar -xf … --no-same-owner -C /`. The emulator must be closed (the launcher only knows its own launches).
+manifest-listed paths are written (`safeRestoreMembers`), as the names `tar` stored them (`path.resolve` — a `saves/` with a
+trailing slash used to be dropped silently, 2026-12-09; the manifest now stores the resolved name too): under `$HOME`, or a `.sav`
+under a melonDS ROM-save root (`melondsRomDirs` + the folders of the ROM-side `.sav` files the current detection found — melonDS
+keeps its saves next to the ROMs, usually on a NAS: before, every archive held them and no restore could write them),
+`tar -xf … --no-same-owner -C /`. A refused path makes the result partial (`skipped` → the `toast.saveRestorePartial` warning, not
+"SAVES RESTORED"). The emulator must be closed (the launcher only knows its own launches).
 
 ## Cross-cutting lessons
 
 - **Never read a whole file during a scan** (a header suffices): melonDS zips on NFS froze the launcher; the
   fix (positioned reads, growing prefix) took 60+ s to 1.6 s. A persisted per-file `mtime+size` metadata cache
-  ([infrastructure.md](../infrastructure.md#worker-thread-scans)) took repeat scans to ~7 ms.
+  ([infrastructure.md](../infrastructure.md#scan-child-processes)) took repeat scans to ~7 ms.
 - **Derive titles/ids from real data, not substring luck**: the DuckStation `SYSTEM.CNF` can lie hundreds of
   MB from the start of the disc — traverse ISO9660 properly.
 - **A launched emulator must exit when the game ends** or the launcher never regains control (DuckStation

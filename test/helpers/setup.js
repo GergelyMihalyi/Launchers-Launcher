@@ -6,9 +6,10 @@
 // `~/.config/launchers-launcher/` or `~/.local/share/launchers-launcher/` (e.g. the cover cache),
 // and cannot depend on what is there. The temp folder is deleted at process exit.
 //
-// `--require` is also loaded into the tests' worker threads (e.g. lib/scan/scan-pool.js) — there
-// we skip it: the worker gets a copy of the parent's (already temp) env, and the `exit` handler of a
-// `terminate()`-ed worker does not run, so its temp folder would stay behind.
+// `--require` is also loaded into a test's worker threads — there we skip it: the worker gets a copy
+// of the parent's (already temp) env, and the `exit` handler of a `terminate()`-ed worker does not run,
+// so its temp folder would stay behind. (The scan child processes, lib/scan/scan-child.js, are forked
+// with `execArgv: []`: no preload at all, they inherit the parent's already temp env.)
 
 const { isMainThread } = require('worker_threads');
 const { tmpDir } = require('./fs.js');

@@ -5,6 +5,7 @@
 // running / cover push) does not undo the move.
 // Background: docs/dev/renderer/sidebar.md#favorites-order
 
+import { orderFavoritesByKeys } from '../../shared/favorite-order.js';
 import { createSidebarStripView, sidebarFavoriteTiles } from './sidebar-games.js';
 import { feedback } from '../feedback.js';
 import { loadFavoriteGames } from '../games-panel/games-panel-favorites.js';
@@ -18,21 +19,6 @@ import { ignoreError } from '../util.js';
 /** The move in progress: the picked-up game's key, the draft order (every favorite's key, the hidden ones too) and the order at pick-up.
  * @type {{ key: string, keys: string[], original: string[] } | null} */
 let sbFavMove = null;
-
-// `list` in the order of `keys`: an entry the keys do not name stays in FRONT (a pin that arrived meanwhile is the newest), an unknown /
-// repeated key is ignored — the main side's rule too (lib/recent/favorite-games.js `orderFavoritesByKeys`). No keys → the list. Pure.
-export function applyFavoriteOrder(list, keys) {
-    if (!keys) return list;
-    const byKey = new Map(list.map((e) => [e.key, e]));
-    const named = [];
-    const seen = new Set();
-    for (const k of keys) {
-        if (!byKey.has(k) || seen.has(k)) continue;
-        seen.add(k);
-        named.push(byKey.get(k));
-    }
-    return [...list.filter((e) => !seen.has(e.key)), ...named];
-}
 
 // One move step of `key` in the draft: swapped with the nearest neighbor in direction `dir` that is NOT hidden (a hidden game keeps its
 // slot). The new key list, or null at the strip's edge / for an unknown key. Pure.
@@ -55,7 +41,7 @@ function dropFavoriteMove() {
     if (!move) return;
     feedback('nav');
     if (move.keys.every((k, i) => k === move.original[i])) return;
-    setGamesPanelFavorites(applyFavoriteOrder(gamesPanelFavorites, move.keys));
+    setGamesPanelFavorites(orderFavoritesByKeys(gamesPanelFavorites, move.keys));
     const failed = (list) => {
         showStatus(tr('toast.favoriteOrderFailed'), true);
         if (list) { setGamesPanelFavorites(list); homeView.onFavoritesChanged(); return; }
@@ -94,7 +80,7 @@ const sbFavoritesReorder = {
 export const sbFavoritesView = createSidebarStripView({
     titleKey: 'sidebar.favorites',
     labelKey: 'sidebar.favoritesLabel',
-    tiles: () => sidebarFavoriteTiles(applyFavoriteOrder(gamesPanelFavorites, sbFavMove && sbFavMove.keys), gamesHiddenGames),
+    tiles: () => sidebarFavoriteTiles(orderFavoritesByKeys(gamesPanelFavorites, sbFavMove && sbFavMove.keys), gamesHiddenGames),
     emptyKey: 'sidebar.favoritesEmpty',
     reorder: sbFavoritesReorder,
 });

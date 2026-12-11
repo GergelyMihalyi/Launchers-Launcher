@@ -35,6 +35,12 @@ The first time you start the launcher, a short wizard greets you. In a few steps
 | Main controller | which controller's connection starts Couch mode |
 | Controls | a summary of the buttons — worth a look |
 
+<p align="center">
+  <img src="clips/setup-wizard.webp" alt="The setup wizard step by step, from the language to the summary" width="360">
+</p>
+
+*The clips in this guide show the real interface with made-up sample games; the button in the corner is the one being pressed.*
+
 ![The first screen of the wizard](img/30-wizard-welcome.jpg)
 
 Use **✕** to choose and move on, **○** to go back. **Every step can be skipped** — whatever you skip can be set later in Settings.
@@ -81,7 +87,7 @@ out by accident):
 
 | Combo | Effect |
 |---|---|
-| PS + ○ | quit the launcher |
+| PS + ○ | quit the launcher (and disconnect the Bluetooth controllers — can be switched off: Settings → Controllers) |
 | PS + △ | disconnect **this** controller (before switching it off, to save battery) |
 | PS + □ | "which controller am I?" — that controller rumbles and flashes |
 | PS + Select, **held for 2 s** | close the game / app started from the launcher (e.g. a frozen emulator) and return to the launcher — works while the game runs. Unsaved progress may be lost. Not for Steam. Can be switched off: Settings → Controllers |
@@ -95,6 +101,8 @@ The full button layout can also be viewed in the launcher: **Settings → Contro
 ## 3. The home screen
 
 ![The home screen: the Games view](img/50-sidebar-games.jpg)
+
+![The home screen with a controller: the recent games strip, the Launchers and Multimedia sections, the menu](clips/home.webp)
 
 A menu on the left and big tiles, like a games console. **○** opens the **menu on the left**; **▲ ▼** chooses, **✕** opens, **○**
 closes it. **L2 / R2** jump to the previous / next item without opening the menu. A long **○** still leaves Couch mode. **Top right**
@@ -117,6 +125,16 @@ are the clock and the controllers' battery level.
 - **Your game collections** ("Couch co-op", "For the kids" …) come right after Games, each one its own menu item, shown the same way.
   Put a game into one in its details: **□** on a game → *Collections* → **✕** on a collection puts it in or takes it out, *＋ New
   collection* makes a new one with the game already in it. A collection holds up to 50 games, and you can have 12 collections.
+- **Game strip at the bottom** (Settings → Appearance → *Game strip at the bottom*): Games, Favorites and your collections then show
+  only the game strip, at the bottom of the screen, with the selected game's picture above it and its name right over its cover; stepping
+  along, the selection stops in the middle and the strip slides under it until its end comes into view. **✕** still starts the game, but **□**
+  opens the game's own page instead of the details popup: its picture, name, the *Launch game* and *open launcher* buttons (**◀ ▶**
+  between them, then on to the screenshots), playtime, achievements and screenshots. Press **▼** once for the rest of the page: every
+  setting of the details (favorite, collections, launch options, cover, hide, frame generation, performance overlay, Proton …) with
+  the game's details next to them. **▲** on the first row or **○** goes back up; **○** on the page goes back to the strip.
+
+  ![The game strip at the bottom: □ opens the game's page, ▼ its settings and details](clips/game-page.webp)
+
 - **Launchers** lists your launchers and emulators as tiles (with their game count; `● RUNNING` = the program is running right now,
   ✕ then brings it to the front instead of starting it again). **✕** opens a small menu next to the tile: start the launcher, open
   its games, or its settings. **□** goes straight to the settings. The dashed **＋** tile adds a new program to that section.
@@ -147,6 +165,8 @@ Every setting of a launcher in one place:
 - **Frame generation (Lossless Scaling)** — for emulators: opens the frame generation setup wizard for this emulator only (see
   Settings → Games → Frame generation);
 - **Emulator setup…** — for emulators: opens Settings → Games → Emulator setup (game folder, BIOS, checklist);
+- **Keep open after the game closes** (RecompLauncher) — *no* (the default): RecompLauncher is closed a few seconds after its game
+  ends; *yes*: it stays open in the background;
 - **Move to front** — the tile goes to the beginning of its group;
 - **Remove** — the tile is taken off the home screen. For safety you must press ✕ **twice**, and then you can **undo it with △ for
   8 seconds**. (The program itself is not deleted from the machine.)
@@ -181,6 +201,8 @@ Opens with the **△** button (or the "All games" tile). All your installed game
 Lutris, RetroArch ROMs and the emulators' games.
 
 ![The Games panel, "ALL" view](img/10-games-all.jpg)
+
+![The Games panel: the ALL list, the Steam grid (R2), a favourite (□ held), the genre filter (△)](clips/games-panel.webp)
 
 - **At the top the source strips** (ALL, ★ FAVORITES, your game collections, STEAM, GOG, …): **L2 / R2** switches between them.
 - **All games** in alphabetical order (your recently played ones are on the home screen's Games view).
@@ -222,10 +244,12 @@ database — with *Cover download* on). ○ or △ closes the popup.
 
 The **Share / View** button opens an on-screen keyboard. The list narrows immediately as you type. On the keyboard: **✕** = letter,
 **□** = delete, **△** = space, **○** = done. While you search, every source chip shows its number of matches, and the chips with no
-match are dimmed. The letters are in alphabetical order by default; **Settings → Appearance → Keyboard layout** switches every
+match are dimmed. The letters are in alphabetical order by default; **Settings → Controllers → Keyboard layout** switches every
 on-screen keyboard to QWERTY or QWERTZ.
 
 ![Searching with the on-screen keyboard](img/13-games-search.jpg)
+
+![Searching with the on-screen keyboard: "rob"](clips/search.webp)
 
 ### Game details (□)
 
@@ -296,6 +320,8 @@ switches an on/off item. **L2 / R2** jump to the previous / next category. Setti
 
 ![Settings](img/55-sidebar-settings.jpg)
 
+![Settings: the categories, the Controllers items, the button layout help, a switch turned on](clips/settings.webp)
+
 ![The first screen of Settings](img/20-settings.jpg)
 
 | Category | What you find in it |
@@ -303,9 +329,9 @@ switches an on/off item. **L2 / R2** jump to the previous / next category. Setti
 | **Sound** | audio output · Bluetooth audio devices · volume step and limit · navigation sound |
 | **Games** | emulator setup · grid or list · cover download · frame generation · performance overlay · Proton · playtime · play-time reminder |
 | **Launchers** | add / remove launchers · order · ROM folder permissions · launcher updates |
-| **Controllers** | Bluetooth controllers · main controller · controls · controller rumble · disconnect controllers when idle · force close with PS + Select |
+| **Controllers** | Bluetooth controllers · main controller · controls · keyboard layout · controller rumble · disconnect controllers when idle · turn off controllers when the launcher closes · force close with PS + Select |
 | **Couch mode** | startup display & audio · displays & TV (CEC) · close apps on Couch mode · Couch mode exit hold · start on controller connect · start on login · always on top · do not disturb while playing |
-| **Appearance** | interface size · colour scheme · language · keyboard layout · brightness · night mode · accessibility · tips |
+| **Appearance** | interface size · colour scheme · game strip at the bottom · language · brightness · night mode · accessibility · tips |
 | **Power and network** | Wi-Fi · power · sleep timer · automatic sleep · screensaver |
 | **System** | update · setup wizard · settings backups · transfer settings · clear cache · back up game saves · diagnostics · log |
 
@@ -330,6 +356,11 @@ way.
 then on the launcher shows this name everywhere (lists, notifications); an empty name gives back the original one. Two identical
 controllers? Press **PS + □** on the one in your hand: the focus jumps to its row, so you know which one you are naming. In this
 view PS alone does not go back (use ○). Headphones can be renamed the same way.
+
+**Forgetting a device:** press △ on a paired controller or headphone, then △ again within 3 seconds — the PC forgets it, as if it had
+never been paired (sold, broken, or it should pair with another machine). To use it again, pair it from "Search for new device"; its
+name comes back. The controller in your hand cannot be forgotten while it is the only one connected (connect another one, or use a
+keyboard). If the forgotten pad was the main controller, the main controller goes back to "Any controller".
 
 ![Bluetooth controllers](img/23-settings-controllers.jpg)
 
@@ -391,7 +422,7 @@ for that long — it does not count during a game, and warns you a minute before
 ### Game saves
 
 **System → Back up game saves**: makes a backup of the emulators' saves — and of the RecompLauncher games' — with one button press (by default into the
-`~/launchers-launcher-saves` folder, which you can change — an external drive works too; the last 5 are kept). The same screen can
+`~/launchers-launcher-saves` folder, which you can change — an external drive works too; the last 5 are kept, and one a day for a week). The same screen can
 back up **automatically** (after a game, at most hourly, or daily) and **restore** an earlier backup: ✕ arms it, another ✕
 overwrites the current saves (a safety backup of the current state is made first, and a running game blocks it).
 
@@ -406,15 +437,19 @@ not even start, the launcher goes back to the previous one by itself.
 
 If the machine is set up that way (the installer offers it), **switching on the main controller** puts the machine into "Couch mode":
 
-1. it closes the programs listed under Settings → Couch mode → **Close apps on Couch mode** (e.g. a browser, an email client): the
+1. it closes the programs listed under Settings → Couch mode → **Apps to close on controller start** (e.g. a browser, an email client): the
    running flatpak apps are ticked there with ✕; a native program is added with **＋ Add program** by its process name (the name
    `ps -e` shows, at most 15 characters — e.g. `kwrite`), ✕ edits it, **△** twice removes it,
 2. starts the launcher,
 3. switches to the **startup display and audio** (Couch mode → Startup display & audio),
 4. if the machine has HDMI-CEC and the startup display is the TV itself, **it switches the TV on**.
 
+Step 1 only happens when the controller starts the launcher: started from its icon or at login, it closes nothing. With **Start on
+controller connect** off the list never runs, and a warning at its top says so.
+
 **Leaving Couch mode:** on the home screen hold **○** for **5 seconds** (this time is adjustable). The launcher restores the desktop
-monitor and audio setup, disconnects the controllers, puts the TV into standby (if you asked for that), and closes.
+monitor and audio setup, puts the TV into standby (if you asked for that), disconnects the Bluetooth controllers and closes. To
+keep the controllers connected, switch off Settings → Controllers → **Turn off controllers when the launcher closes**.
 
 > When you change the display in Settings, the launcher asks: **"Keep this display?"** If you do not answer (e.g. because no
 > picture appeared), it goes back by itself after about 15 seconds.
@@ -425,9 +460,16 @@ monitor and audio setup, disconnects the controllers, puts the TV into standby (
 
 - **A game / launcher does not start:** the reason appears at the bottom of the screen (e.g. "not installed"). If the message says
   `LOG`, within 10 seconds the **Share / View** button opens the log directly.
+- **"Not installed" on a tile:** the launcher's program was removed from the computer (outside the launcher). Press **✕** on the
+  tile: the first row, **Install from Flathub…**, puts it back (or **Set the folder manually…** shows where a program you installed
+  yourself is). The launcher checks again whenever you come back to it.
 - **Log:** Settings → System → **Log**. It can be saved to a file (into your home folder) from there, if someone needs to be sent it.
 - **Diagnostics:** Settings → System → **Diagnostics**. Shows whether the necessary system programs are present; the missing ones
-  **can be installed from here** (the system then asks for your password in its own window — you need a keyboard for that).
+  **can be installed from here** (the system then asks for your password in its own window — you need a keyboard for that). If one
+  is missing, a red message names it at every start, after the logo animation. **Installed copies** (under Version) tells whether
+  the files the installer copied outside the launcher's folder (the auto-start watcher, its systemd units, the menu icon) still
+  match the launcher's own — after an update one may not; the row under it shows the command that copies it again (run it in a
+  terminal).
 - **Reporting a bug:** Settings → System → Diagnostics → **Save a bug report package** (the first row). It puts the log, the
   diagnostics and your settings into one `.zip` in your home folder (`launchers-launcher-bug-report-….zip`) — with your home
   folder's name, the computer's name and the Bluetooth addresses taken out. Look through it, then attach it to a

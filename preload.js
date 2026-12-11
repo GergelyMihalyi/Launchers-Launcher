@@ -6,9 +6,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 // (sendToRenderer). The other side is the `lib/ipc` modules (the same literals); the preload is sandboxed and cannot require a shared
 // constants file, so test/contracts/ipc-channels.test.js checks the two sides against each other at source level.
 
-// Synchronous boot state (the safe-mode reason) — known BEFORE the first paint. `sendSync`; the main
-// handler is registered at module load.
-let bootState = { safeMode: null };
+// Synchronous boot state (the safe-mode reason + a corrupt-config rescue of this start) — known BEFORE the first paint. `sendSync`; the
+// main handler is registered at module load.
+/** @type {{ safeMode: string|null, configRecovery: { backupDate: string|null } | null }} */
+let bootState = { safeMode: null, configRecovery: null };
 try {
     const s = ipcRenderer.sendSync('get-boot-state');
     if (s && typeof s === 'object') bootState = s;
@@ -17,9 +18,10 @@ try {
 // The preference keys reachable over the generic `get-pref` / `set-pref` / `pref-changed` triple — `PREFS` of lib/prefs.js (the preload is
 // sandboxed and cannot require it; test/contracts/pref-keys.test.js checks the two lists match). A mistyped key fails the renderer typecheck.
 /** @typedef {'language' | 'uiScale' | 'colorScheme' | 'keyboardLayout' | 'mainController' | 'controllerAutostart' | 'alwaysOnTop' | 'startWithSystem' |
- *     'coverDownload' | 'idleTimeout' | 'volumeStep' | 'volumeMax' | 'tvExitHold' | 'screenDim' | 'nightMode' |
+ *     'coverDownload' | 'idleTimeout' | 'volumeStep' | 'volumeMax' | 'tvExitHold' | 'screenDim' | 'nightMode' | 'disconnectOnExit' |
  *     'playtimeReminder' | 'autoSuspend' | 'idleDisconnect' | 'doNotDisturb' | 'forceCloseCombo' | 'appAutoUpdate' | 'gamesHiddenSources' |
- *     'gamesViewMode' | 'seenTips' | 'hiddenGames' | 'gamesSortMode' | 'feedback' | 'protonDefaults' | 'retroOneVariant'} PrefKey */
+ *     'gamesViewMode' | 'seenTips' | 'hiddenGames' | 'gamesSortMode' | 'feedback' | 'protonDefaults' | 'retroOneVariant' |
+ *     'gameStripBottom' | 'launcherStayOpen'} PrefKey */
 
 // The API exposed to the renderer (`window.launcher`). A separate constant so its type is available
 // to the renderer typecheck (`renderer/globals.d.ts` → `LauncherApi`) — a mistyped / nonexistent
@@ -27,6 +29,9 @@ try {
 const api = {
     // 'crashes' | 'renderer' | 'env' | null — the safe-mode bar (renderer/main.js), see lib/startup/safe-mode.js.
     initialSafeMode: bootState.safeMode || null,
+    // `{ backupDate }` — a corrupt config.json was set aside at this start and the daily backup of that date restored (`null` = no
+    // intact backup, clean settings); `null` = nothing happened. The one-time toast of renderer/home/config-recovery-toast.js.
+    initialConfigRecovery: bootState.configRecovery || null,
     // Preferences (lib/prefs.js PREFS): the stored value / write (validated by main, confirmed by the `pref-changed` push
     // `{ key, ok, value }` — on a failed write `value` is the old one).
     /** @param {PrefKey} key */
@@ -34,7 +39,7 @@ const api = {
     /** @param {PrefKey} key @param {any} value */
     setPref: (key, value) => ipcRenderer.send('set-pref', { key, value }),
     /** @param {(data: { key: PrefKey, ok: boolean, value: any }) => void} cb */
-    onPrefChanged: (cb) => ipcRenderer.on('pref-changed', (_, data) => cb(data)),
+    onPrefChanged: (cb) => { ipcRenderer.on('pref-changed', (_, data) => cb(data)); },
     getLaunchers: () => ipcRenderer.invoke('get-launchers'),
     getContinueGames: () => ipcRenderer.invoke('get-continue-games'),
     getFavoriteGames: () => ipcRenderer.invoke('get-favorite-games'),
@@ -70,13 +75,8 @@ const api = {
     // the setup wizard's batch: the chosen, not installed catalog launchers in one transaction (`{ ids }`)
     installFlatpaks: (ids) => ipcRenderer.send('install-flatpaks', { ids }),
     launch: (appId) => ipcRenderer.send('launch-app', appId),
-    launchRetroarchGame: (payload) => ipcRenderer.send('launch-retroarch-game', payload),
-    launchSteamGame: (payload) => ipcRenderer.send('launch-steam-game', payload),
-    launchHeroicGame: (payload) => ipcRenderer.send('launch-heroic-game', payload),
-    launchLutrisGame: (payload) => ipcRenderer.send('launch-lutris-game', payload),
-    launchEmulatorGame: (payload) => ipcRenderer.send('launch-emulator-game', payload),
-    // A game of a custom ROM-folder source: { launcherId, path, name }
-    launchCustomGame: (payload) => ipcRenderer.send('launch-custom-game', payload),
+    // A game of any source: { kind: 'steam' | 'heroic' | 'retroarch' | 'lutris' | 'custom' | <registry emulator id>, name, …params }
+    launchGame: (payload) => ipcRenderer.send('launch-game', payload),
     quit: () => ipcRenderer.send('quit-launcher'),
     readClipboardText: () => ipcRenderer.invoke('read-clipboard-text'),
     exitTvMode: () => ipcRenderer.send('exit-tv-mode'),
@@ -87,6 +87,7 @@ const api = {
     getAppInfo: () => ipcRenderer.invoke('get-app-info'),
     getStartupTimeline: () => ipcRenderer.invoke('get-startup-timeline'),
     reportStartupMark: (name) => ipcRenderer.send('startup-mark', name),
+    rendererHeartbeat: (state) => ipcRenderer.send('renderer-heartbeat', state), // `{ idle, hidden }` — the hang watchdog (renderer/heartbeat.js)
     getSelftest: () => ipcRenderer.invoke('get-selftest'),
     installHostPackages: () => ipcRenderer.invoke('install-host-packages'),
     getUsageStats: () => ipcRenderer.invoke('get-usage-stats'),
@@ -186,7 +187,7 @@ const api = {
     connectWifi: (ssid, password, hidden) => ipcRenderer.invoke('connect-wifi', { ssid, password: password == null ? null : password, hidden: hidden === true }),
     forgetWifi: (ssid) => ipcRenderer.invoke('forget-wifi', ssid),
     setWifiRadio: (on) => ipcRenderer.invoke('set-wifi-radio', !!on),
-    // PS combo: which controller (MAC) pressed it — { ok, matched, mac }, see lib/evdev-pads.js
+    // PS combo: which controller (MAC) pressed it — { ok, matched, mac }, see lib/evdev/evdev-pads.js
     resolveComboPad: () => ipcRenderer.invoke('resolve-combo-pad'),
     readLog: () => ipcRenderer.invoke('read-log'),
     listGames: () => ipcRenderer.invoke('list-games'),
@@ -213,7 +214,7 @@ const api = {
     getRomAccess: (opts) => ipcRenderer.invoke('get-rom-access', opts),
     cancelLaunch: () => ipcRenderer.invoke('cancel-launch'),
     getActiveSession: () => ipcRenderer.invoke('get-active-session'),
-    resumeActiveSession: () => ipcRenderer.invoke('resume-active-session'),
+    resumeActiveSession: (opts) => ipcRenderer.invoke('resume-active-session', opts),
     listRomGrants: () => ipcRenderer.invoke('list-rom-grants'),
     grantRomAccess: (payload) => ipcRenderer.invoke('grant-rom-access', payload),
     revokeRomAccess: (payload) => ipcRenderer.invoke('revoke-rom-access', payload),
@@ -227,6 +228,7 @@ const api = {
     setMelondsRomDirs: (dirs) => ipcRenderer.send('set-melonds-rom-dirs', dirs),
     btConnect: (kind, mac) => ipcRenderer.send('bt-connect', { kind, mac }),
     btDisconnect: (kind, mac) => ipcRenderer.send('bt-disconnect', { kind, mac }),
+    btForget: (kind, mac) => ipcRenderer.send('bt-forget', { kind, mac }),
     btScan: (kind) => ipcRenderer.send('bt-scan', { kind }),
     btPair: (kind, mac) => ipcRenderer.send('bt-pair', { kind, mac }),
     btPairRespond: (mac, accept, value) => ipcRenderer.send('bt-pair-respond', { mac, accept, value }),
@@ -234,46 +236,49 @@ const api = {
     // Renderer-side error into main's log file (the renderer scope may be dead, hence
     // fire-and-forget send). See renderer/errors.js
     logClientError: (payload) => ipcRenderer.send('log-client-error', payload),
-    onLaunchersChanged: (cb) => ipcRenderer.on('launchers-changed', (_, data) => cb(data)),
-    onCustomSectionsChanged: (cb) => ipcRenderer.on('custom-sections-changed', (_, data) => cb(data)),
-    onGameCollectionsChanged: (cb) => ipcRenderer.on('game-collections-changed', (_, data) => cb(data)),
-    onGameFacetsChanged: (cb) => ipcRenderer.on('game-facets-changed', () => cb()),
-    onRunningChanged: (cb) => ipcRenderer.on('running-changed', (_, data) => cb(data)),
-    onGamesWarmupState: (cb) => ipcRenderer.on('games-warmup-state', (_, data) => cb(data)),
-    onRetroarchCoversState: (cb) => ipcRenderer.on('retroarch-covers-state', (_, data) => cb(data)),
+    onLaunchersChanged: (cb) => { ipcRenderer.on('launchers-changed', (_, data) => cb(data)); },
+    onCustomSectionsChanged: (cb) => { ipcRenderer.on('custom-sections-changed', (_, data) => cb(data)); },
+    onGameCollectionsChanged: (cb) => { ipcRenderer.on('game-collections-changed', (_, data) => cb(data)); },
+    onGameFacetsChanged: (cb) => { ipcRenderer.on('game-facets-changed', () => cb()); },
+    onRunningChanged: (cb) => { ipcRenderer.on('running-changed', (_, data) => cb(data)); },
+    onGamesWarmupState: (cb) => { ipcRenderer.on('games-warmup-state', (_, data) => cb(data)); },
+    onRetroarchCoversState: (cb) => { ipcRenderer.on('retroarch-covers-state', (_, data) => cb(data)); },
     // payload: `{ appId, sessionMs, totalMs }` of the finished game session, or undefined
-    onAppClosed: (cb) => ipcRenderer.on('app-closed', (_, summary) => cb(summary)),
-    onAppError: (cb) => ipcRenderer.on('app-error', (_, data) => cb(data)),
+    onAppClosed: (cb) => { ipcRenderer.on('app-closed', (_, summary) => cb(summary)); },
+    onAppError: (cb) => { ipcRenderer.on('app-error', (_, data) => cb(data)); },
     // A game launch held because its launcher already runs and needs a fresh start (Heroic + frame generation / MangoHud env).
-    onLauncherRestartNeeded: (cb) => ipcRenderer.on('launcher-restart-needed', (_, data) => cb(data)),
-    onAudioSinkChanged: (cb) => ipcRenderer.on('audio-sink-changed', (_, data) => cb(data)),
-    onMonitorConfigChanged: (cb) => ipcRenderer.on('monitor-config-changed', (_, data) => cb(data)),
-    onMonitorConfigReverted: (cb) => ipcRenderer.on('monitor-config-reverted', (_, data) => cb(data)),
-    onBtDeviceChanged: (cb) => ipcRenderer.on('bt-device-changed', (_, data) => cb(data)),
-    onBtScanResult: (cb) => ipcRenderer.on('bt-scan-result', (_, data) => cb(data)),
-    onBtPairRequest: (cb) => ipcRenderer.on('bt-pair-request', (_, data) => cb(data)),
-    onVolumeChanged: (cb) => ipcRenderer.on('volume-changed', (_, data) => cb(data)),
-    onUpdateFailed: (cb) => ipcRenderer.on('update-failed', (_, data) => cb(data)),
-    onConfigRestoreFailed: (cb) => ipcRenderer.on('config-restore-failed', (_, data) => cb(data)),
-    onSaveBackupDone: (cb) => ipcRenderer.on('save-backup-done', (_, data) => cb(data)),
-    onLauncherRevealed: (cb) => ipcRenderer.on('launcher-revealed', () => cb()),
+    onLauncherRestartNeeded: (cb) => { ipcRenderer.on('launcher-restart-needed', (_, data) => cb(data)); },
+    onAudioSinkChanged: (cb) => { ipcRenderer.on('audio-sink-changed', (_, data) => cb(data)); },
+    onMonitorConfigChanged: (cb) => { ipcRenderer.on('monitor-config-changed', (_, data) => cb(data)); },
+    onMonitorConfigReverted: (cb) => { ipcRenderer.on('monitor-config-reverted', (_, data) => cb(data)); },
+    onBtDeviceChanged: (cb) => { ipcRenderer.on('bt-device-changed', (_, data) => cb(data)); },
+    onBtScanResult: (cb) => { ipcRenderer.on('bt-scan-result', (_, data) => cb(data)); },
+    onBtPairRequest: (cb) => { ipcRenderer.on('bt-pair-request', (_, data) => cb(data)); },
+    onVolumeChanged: (cb) => { ipcRenderer.on('volume-changed', (_, data) => cb(data)); },
+    onUpdateFailed: (cb) => { ipcRenderer.on('update-failed', (_, data) => cb(data)); },
+    onConfigRestoreFailed: (cb) => { ipcRenderer.on('config-restore-failed', (_, data) => cb(data)); },
+    onSaveBackupDone: (cb) => { ipcRenderer.on('save-backup-done', (_, data) => cb(data)); },
+    onLauncherRevealed: (cb) => { ipcRenderer.on('launcher-revealed', () => cb()); },
     // The startup window (created hidden while the outputs switch) was shown — the boot splash starts over (renderer/boot/boot-splash.js).
-    onStartupWindowShown: (cb) => ipcRenderer.on('startup-window-shown', () => cb()),
-    onLauncherReturning: (cb) => ipcRenderer.on('launcher-returning', () => cb()),
-    onActiveSession: (cb) => ipcRenderer.on('active-session', (_, data) => cb(data)),
-    onSettingsImportFailed: (cb) => ipcRenderer.on('settings-import-failed', (_, data) => cb(data)),
-    onSaveRestoreDone: (cb) => ipcRenderer.on('save-restore-done', (_, data) => cb(data)),
-    onApplyUpdateProgress: (cb) => ipcRenderer.on('apply-update-progress', (_, data) => cb(data)),
-    onAppUpdatesChanged: (cb) => ipcRenderer.on('app-updates-changed', (_, data) => cb(data)),
-    onSystemActionFailed: (cb) => ipcRenderer.on('system-action-failed', (_, data) => cb(data)),
-    onFlatpakInstallProgress: (cb) => ipcRenderer.on('flatpak-install-progress', (_, data) => cb(data)),
-    onFlatpakInstallDone: (cb) => ipcRenderer.on('flatpak-install-done', (_, data) => cb(data)),
-    onOutputBehaviorChanged: (cb) => ipcRenderer.on('output-behavior-changed', (_, data) => cb(data)),
-    onTvModeChanged: (cb) => ipcRenderer.on('tv-mode-changed', (_, data) => cb(data)),
-    onMelondsRomDirsChanged: (cb) => ipcRenderer.on('melonds-rom-dirs-changed', (_, data) => cb(data)),
-    onEmuSetupChanged: (cb) => ipcRenderer.on('emu-setup-changed', (_, data) => cb(data)),
-    onSleepTimerChanged: (cb) => ipcRenderer.on('sleep-timer-changed', (_, data) => cb(data)),
-    onSleepTimerWarning: (cb) => ipcRenderer.on('sleep-timer-warning', (_, data) => cb(data)),
+    onStartupWindowShown: (cb) => { ipcRenderer.on('startup-window-shown', () => cb()); },
+    onLauncherReturning: (cb) => { ipcRenderer.on('launcher-returning', () => cb()); },
+    onActiveSession: (cb) => { ipcRenderer.on('active-session', (_, data) => cb(data)); },
+    onSettingsImportFailed: (cb) => { ipcRenderer.on('settings-import-failed', (_, data) => cb(data)); },
+    onSaveRestoreDone: (cb) => { ipcRenderer.on('save-restore-done', (_, data) => cb(data)); },
+    onApplyUpdateProgress: (cb) => { ipcRenderer.on('apply-update-progress', (_, data) => cb(data)); },
+    onAppUpdatesChanged: (cb) => { ipcRenderer.on('app-updates-changed', (_, data) => cb(data)); },
+    onSystemActionFailed: (cb) => { ipcRenderer.on('system-action-failed', (_, data) => cb(data)); },
+    onFlatpakInstallProgress: (cb) => { ipcRenderer.on('flatpak-install-progress', (_, data) => cb(data)); },
+    onFlatpakInstallDone: (cb) => { ipcRenderer.on('flatpak-install-done', (_, data) => cb(data)); },
+    // The downloads in progress per launcher (lib/ipc/downloads-ipc.js) → the top bar's chips (renderer/home/download-status.js).
+    getDownloadActivity: () => ipcRenderer.invoke('get-download-activity'),
+    onDownloadActivity: (cb) => { ipcRenderer.on('download-activity-changed', (_, data) => cb(data)); },
+    onOutputBehaviorChanged: (cb) => { ipcRenderer.on('output-behavior-changed', (_, data) => cb(data)); },
+    onTvModeChanged: (cb) => { ipcRenderer.on('tv-mode-changed', (_, data) => cb(data)); },
+    onMelondsRomDirsChanged: (cb) => { ipcRenderer.on('melonds-rom-dirs-changed', (_, data) => cb(data)); },
+    onEmuSetupChanged: (cb) => { ipcRenderer.on('emu-setup-changed', (_, data) => cb(data)); },
+    onSleepTimerChanged: (cb) => { ipcRenderer.on('sleep-timer-changed', (_, data) => cb(data)); },
+    onSleepTimerWarning: (cb) => { ipcRenderer.on('sleep-timer-warning', (_, data) => cb(data)); },
 };
 
 contextBridge.exposeInMainWorld('launcher', api);

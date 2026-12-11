@@ -32,8 +32,11 @@ function fakeDeps(overrides = {}) {
                 return out;
             },
             isAccentColor: (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v),
-            isLauncherInstalled: async (entry) => entry.id === 'steam',
             detectLauncherInstall: async (entry) => ({ installed: entry.id === 'steam', nativeCmd: null }),
+            // The batch over whatever `detectLauncherInstall` a test put in (a failed one → null, like the real one).
+            detectLauncherInstalls(entries) {
+                return Promise.all(entries.map((e) => this.detectLauncherInstall(e).catch(() => null)));
+            },
             nativeCmdsOf: realLib.nativeCmdsOf,
             applyFlatpakRenames: realLib.applyFlatpakRenames,
             readLauncherPaths: () => ({}),
@@ -76,8 +79,9 @@ function fakeDeps(overrides = {}) {
             get: (key, fallback) => (key === 'launcherAccents' ? accents : (key in store ? store[key] : fallback)),
             set: (key, value) => { if (key === 'launcherAccents') accents = { ...value }; else store[key] = value; },
         },
-        log: (msg) => logs.push(msg),
+        log: Object.assign((msg) => logs.push(msg), { warn: (msg) => logs.push(msg), error: (msg) => logs.push(msg) }),
         sendToRenderer: (channel, payload) => sent.push({ channel, payload }),
+        safeList: async (label, fn) => ({ ok: true, items: await fn() }),
         repoRoot: path.join(__dirname, '..', '..'),
         getLaunchersRaw: () => launchersRaw,
         setLaunchers: (list) => { launchers = list; },

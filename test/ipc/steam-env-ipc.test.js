@@ -113,3 +113,12 @@ test('a Zink game with frame generation → the FPS cap also through MangoHud\'s
     });
     assert.match(log.lines.join('\n'), /fps_limit=120/);
 });
+
+test('a Zink game whose launch option runs MangoHud itself → read_cfg: the user\'s own overlay stays shown', async () => {
+    const { h, written } = setup({
+        launchOptions: { 10: `mangohud ${W} %command%` },
+        envProviders: [(key) => (key === 'steam-game-10' ? { MESA_LOADER_DRIVER_OVERRIDE: 'zink', LSFGVK_MULTIPLIER: '2' } : {})],
+    });
+    await h.prepareGame('10');
+    assert.equal(written['10'].MANGOHUD_CONFIG, 'read_cfg,fps_limit=120');
+});

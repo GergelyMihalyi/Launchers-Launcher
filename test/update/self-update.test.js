@@ -71,6 +71,12 @@ test('deriveUpdateStatus — available, only code changed -> needsNpmInstall fal
     assert.equal(s.needsNpmInstall, false);
 });
 
+test('deriveUpdateStatus — diverged: new upstream commits AND local ones (pull --ff-only would fail) → no update offered', () => {
+    const s = deriveUpdateStatus({ fetchOk: true, statusPorcelain: '', aheadCount: 3, localCount: 1, branch: 'main' });
+    assert.deepEqual(s, { state: 'diverged', ahead: 3, local: 1, branch: 'main' });
+    assert.equal(deriveUpdateStatus({ fetchOk: true, statusPorcelain: '', aheadCount: 0, localCount: 2 }).state, 'up-to-date');
+});
+
 test('isValidRollbackTarget — a valid full/short SHA, everything else -> false', () => {
     assert.equal(isValidRollbackTarget({ fromSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2' }), true);
     assert.equal(isValidRollbackTarget({ fromSha: 'a1b2c3d' }), true); // short (7 chars) is fine too
@@ -107,16 +113,59 @@ test('performPendingRollback — no pendingUpdateRollback marker -> false, does 
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('performPendingRollback — valid marker -> git reset --hard to the given SHA + the marker is deleted', async () => {
+test('performPendingRollback — valid marker -> git reset --keep to the given SHA + the marker and the update\'s "What\'s new" are deleted', async () => {
     const { dir, firstSha } = makeTempRepo();
     config.set('pendingUpdateRollback', { fromSha: firstSha, appliedAt: Date.now() });
+    config.set('pendingChangelog', 'abc1234');
     const result = await performPendingRollback(dir, () => {});
     assert.equal(result, true);
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir }).toString().trim();
     assert.equal(head, firstSha);
     assert.equal(fs.readFileSync(path.join(dir, 'file.txt'), 'utf8'), 'v1\n');
     assert.equal(config.get('pendingUpdateRollback', 'sentinel'), null);
+    assert.equal(config.get('pendingChangelog', 'sentinel'), '', 'the old code must not announce the undone update');
     fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('performPendingRollback — the update had changed package.json → npm install puts the old packages back; a code-only one does not', async () => {
+    const { dir, firstSha } = makeTempRepo();
+    const calls = [];
+    const npm = async (args, opts) => { calls.push({ args, cwd: opts.cwd }); };
+    config.set('pendingUpdateRollback', { fromSha: firstSha, appliedAt: Date.now() });
+    assert.equal(await performPendingRollback(dir, () => {}, { npm }), true);
+    assert.deepEqual(calls, [], 'only file.txt changed');
+
+    const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"dependencies":{"electron":"99.0.0"}}\n');
+    execFileSync('git', ['add', 'package.json'], { cwd: dir, env });
+    execFileSync('git', ['commit', '--quiet', '-m', 'v3 deps'], { cwd: dir, env });
+    const lines = [];
+    config.set('pendingUpdateRollback', { fromSha: firstSha, appliedAt: Date.now() });
+    const failing = async (args, opts) => { calls.push({ args, cwd: opts.cwd }); throw new Error('offline'); };
+    assert.equal(await performPendingRollback(dir, (m) => lines.push(m), { npm: failing }), true, 'an npm failure does not undo the rollback');
+    assert.deepEqual(calls, [{ args: NPM_INSTALL_ARGS, cwd: dir }]);
+    assert.equal(fs.existsSync(path.join(dir, 'package.json')), false);
+    assert.ok(lines.some((l) => l.includes('npm install error')));
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('performPendingRollback — --keep: an uncommitted change elsewhere survives; one in a file the update touched stops it, marker kept', async () => {
+    const { dir, firstSha } = makeTempRepo();
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine\n');
+    execFileSync('git', ['add', 'notes.txt'], { cwd: dir });
+    config.set('pendingUpdateRollback', { fromSha: firstSha, appliedAt: Date.now() });
+    assert.equal(await performPendingRollback(dir, () => {}), true);
+    assert.equal(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8'), 'mine\n', 'a staged new file is kept');
+
+    const again = makeTempRepo();
+    fs.writeFileSync(path.join(again.dir, 'file.txt'), 'my fix\n'); // the file the "update" changed
+    config.set('pendingUpdateRollback', { fromSha: again.firstSha, appliedAt: Date.now() });
+    const lines = [];
+    await assert.rejects(performPendingRollback(again.dir, (m) => lines.push(m)));
+    assert.equal(fs.readFileSync(path.join(again.dir, 'file.txt'), 'utf8'), 'my fix\n', 'not thrown away');
+    assert.equal(config.get('pendingUpdateRollback', null).fromSha, again.firstSha);
+    assert.ok(lines.some((l) => l.includes('reset --keep error')));
+    for (const d of [dir, again.dir]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 test('performPendingRollback — invalid marker (wrong type/missing fromSha) -> false, the marker stays untouched', async () => {
@@ -227,6 +276,37 @@ test('applyUpdate — no upstream (pull failed) -> { ok: false, message }, no co
     assert.ok(typeof result.message === 'string' && result.message.length > 0);
     assert.equal(config.get('pendingUpdateRollback', null), null);
     fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('applyUpdate — a file changed since the check -> { ok: false, status: dirty }, no pull, no marker', async () => {
+    const { base, originDir, workDir, gitIn } = makeRemoteRepoPair();
+    advanceOrigin(gitIn, originDir, 'v2\n');
+    fs.writeFileSync(path.join(workDir, 'file.txt'), 'local work\n');
+    config.set('pendingUpdateRollback', null);
+    const result = await applyUpdate(workDir, { log: () => {} });
+    assert.equal(result.ok, false);
+    assert.equal(result.status.state, 'dirty');
+    assert.equal(result.status.dirtyFiles, 1);
+    assert.equal(fs.readFileSync(path.join(workDir, 'file.txt'), 'utf8'), 'local work\n');
+    assert.equal(config.get('pendingUpdateRollback', null), null);
+    fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('applyUpdate — the rollback marker cannot be written → the pull is undone (git reset --keep), { ok: false }', async (t) => {
+    const { base, originDir, workDir, gitIn } = makeRemoteRepoPair();
+    const beforeSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir }).toString().trim();
+    advanceOrigin(gitIn, originDir, 'v2\n');
+    const realSet = config.set;
+    t.mock.method(config, 'set', (key, value) => {
+        if (key === 'pendingUpdateRollback') throw new Error('ENOSPC');
+        return realSet.call(config, key, value);
+    });
+    const result = await applyUpdate(workDir, { log: () => {} });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /rollback marker: ENOSPC/);
+    assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: workDir }).toString().trim(), beforeSha);
+    assert.equal(fs.readFileSync(path.join(workDir, 'file.txt'), 'utf8'), 'v1\n');
+    fs.rmSync(base, { recursive: true, force: true });
 });
 
 test('NPM_INSTALL_ARGS — never writes the lock (--no-save), and is not `npm ci` (that would delete node_modules)', () => {

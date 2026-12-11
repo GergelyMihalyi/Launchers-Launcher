@@ -83,6 +83,22 @@ for (const installed of ['both', 'native', false]) {
     });
 }
 
+test('repairLauncherVariants — a found AppImage replaced by a newer one: the launcher runs the new file (name / accent stay)', async () => {
+    const deps = dualDeps('both');
+    const gone = '/nonexistent/Applications/Steam-1.0-x86_64.AppImage';
+    const newer = '/nonexistent/Applications/Steam-2.0-x86_64.AppImage';
+    deps.customLaunchers[0].cmd = gone;
+    deps.seedRaw([deps.customLaunchers[0]]);
+    deps.launchersLib.detectLauncherInstall = async () => ({ installed: 'both', nativeCmd: newer });
+    const done = await createLauncherVariantHandlersFor(deps).repairLauncherVariants();
+    assert.deepEqual(done, [{ id: 'steam', from: 'native', to: 'native', cmd: newer }]);
+    assert.equal(deps.customLaunchers[0].cmd, newer);
+    assert.deepEqual(deps.customLaunchers[0].args, DUAL_STEAM.nativeArgs);
+    assert.equal(deps.customLaunchers[0].accent, '#abcdef');
+    assert.equal(deps.sent.filter((m) => m.channel === 'launchers-changed').length, 1);
+    assert.ok(deps.logs.some((l) => /its AppImage is gone/.test(l)), deps.logs.join('\n'));
+});
+
 test('repairLauncherVariants — an added launcher with a Flathub-renamed app id is rewritten (no detection needed)', async () => {
     const deps = dualDeps('both');
     deps.launcherCatalog.push({
@@ -159,9 +175,17 @@ test('setLauncherPath delete — the launcher using the manual path falls back t
     assert.deepEqual(deps.customLaunchers[0].args, DUAL_STEAM.args);
 });
 
-test('findExecutables — unknown id / missing folder: ok:false; otherwise the matches of the lib', () => {
-    const h = createLauncherVariantHandlersFor(pathDeps());
-    assert.equal(h.findExecutables({ id: 'nope', dir: '/x' }).ok, false);
-    assert.equal(h.findExecutables({ id: 'steam' }).ok, false);
-    assert.deepEqual(h.findExecutables({ id: 'steam', dir: '/opt/s' }), { ok: true, guess: false, items: [{ path: '/opt/s/steam', name: 'steam' }] });
+test('findExecutables — unknown id / missing or relative folder: ok:false; otherwise the matches of the lib', async () => {
+    const h = createLauncherVariantHandlersFor({ ...pathDeps(), probeDir: async () => ({ ok: true }) });
+    assert.equal((await h.findExecutables({ id: 'nope', dir: '/x' })).ok, false);
+    assert.equal((await h.findExecutables({ id: 'steam' })).ok, false);
+    assert.equal((await h.findExecutables({ id: 'steam', dir: 'opt/s' })).ok, false);
+    assert.deepEqual(await h.findExecutables({ id: 'steam', dir: '/opt/s' }), { ok: true, guess: false, items: [{ path: '/opt/s/steam', name: 'steam' }] });
+});
+
+test('findExecutables — a folder that does not answer out of process (a sleeping NAS) is never walked in main', async () => {
+    const deps = pathDeps();
+    deps.launchersLib.findLauncherExecutables = () => assert.fail('the sync walk must not run');
+    const h = createLauncherVariantHandlersFor({ ...deps, probeDir: async () => ({ ok: false }) });
+    assert.deepEqual(await h.findExecutables({ id: 'steam', dir: '/mnt/nas' }), { ok: false, guess: false, items: [] });
 });

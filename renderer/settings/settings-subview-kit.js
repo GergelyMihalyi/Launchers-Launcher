@@ -1,10 +1,10 @@
-// The shared building blocks of a Settings subview (renderer/settings/settings-*.js): the frame (title + hint), the hint chips, scrolling
+// The shared building blocks of a Settings subview (renderer/settings/<topic>/settings-*.js): the frame (title + hint), the hint chips, scrolling
 // the focus into view, the query-error view, the sectioned read-only list and the yes/no switch row. Pure HTML / DOM helpers, no panel
 // state — the panel itself is settings.js. Background: docs/dev/renderer/settings.md
 
 import { btnGlyph, btnIcon, hintChipsHtml } from '../controller/controller-labels.js';
 import { tr } from '../i18n/i18n.js';
-import { $, emptyState, esc, rawHtml, safeHtml, skeletonList } from '../util.js';
+import { $, emptyState, loadingBlock, rawHtml, safeHtml } from '../util.js';
 import { settingsSwitch } from './settings-toggle.js';
 
 // Every subview's `renderXxx()` calls this at the end: scrolls the focused row into view in the scrollable list, so the bottom items of a
@@ -15,6 +15,21 @@ export function scrollSettingsFocusIntoView(containerId) {
         const el = document.querySelector('#' + (containerId || 'settingsContent') + ' .settings-item.focused');
         if (el) el.scrollIntoView({ block: 'nearest' });
     });
+}
+
+/**
+ * ▲▼ moved the focus from row `prev` to `next`: only the `.focused` class moves between the container's `.settings-item` rows — for a
+ * view whose rows depend on the focus through that class alone (a long list is not rebuilt per step). False (the caller renders) when the
+ * shown rows are not `count` of them.
+ * @param {number} prev @param {number} next @param {number} count @param {string} [containerId]
+ */
+export function moveFocusedRow(prev, next, count, containerId = 'settingsContent') {
+    const items = $(containerId).querySelectorAll('.settings-item');
+    if (items.length !== count || !items[prev] || !items[next]) return false;
+    items[prev].classList.remove('focused');
+    items[next].classList.add('focused');
+    scrollSettingsFocusIntoView(containerId);
+    return true;
 }
 
 // A subview query failed (the main handler returned {ok:false}, e.g. pactl / kscreen-doctor / bluetoothctl timed out). An explicit message
@@ -34,7 +49,7 @@ export function renderFlatSections(sections, focusIndex, renderItem) {
     let html = '';
     let flatIndex = 0;
     for (const section of sections) {
-        html += `<div class="settings-subhead">${esc(section.title)}</div>`;
+        html += safeHtml`<div class="settings-subhead">${section.title}</div>`;
         if (section.ok === false) { html += emptyState(tr('sv.diagQueryFailed')); continue; }
         if (section.note) html += emptyState(section.note);
         if (!section.items.length) {
@@ -43,7 +58,7 @@ export function renderFlatSections(sections, focusIndex, renderItem) {
         }
         for (const item of section.items) {
             const focused = flatIndex === focusIndex ? ' focused' : '';
-            html += `<div class="settings-item${focused}">${renderItem(item)}</div>`;
+            html += safeHtml`<div class="settings-item${focused}">${rawHtml(renderItem(item))}</div>`;
             flatIndex++;
         }
     }
@@ -57,18 +72,18 @@ export function renderFlatSections(sections, focusIndex, renderItem) {
 export function setSubviewFrame({ title, hint, skeleton }) {
     $('settingsPanelTitle').textContent = title;
     if (hint !== undefined) $('settingsPanelHint').innerHTML = subviewHint(hint);
-    if (skeleton) $('settingsContent').innerHTML = skeletonList();
+    if (skeleton) $('settingsContent').innerHTML = loadingBlock();
 }
 
 // Shared subview panel hint: `▲▼ nav` + a confirming verb (tr key) + `back`. Most subviews show these three; hints differing from the list
 // are built inline by their own `openXxxView()`.
 /** @param {string|null} confirmKey null = no confirming verb (a read-only list: ▲▼ + back) */
 export function subviewHint(confirmKey) {
-    const confirm = confirmKey ? `<span>${btnIcon('confirm')} ${esc(tr(confirmKey))}</span>` : '';
-    return `
-        <span>▲▼ ${esc(tr('hint.nav'))}</span>
-        ${confirm}
-        <span>${btnIcon('back')} ${esc(tr('hint.back'))}</span>
+    const confirm = confirmKey ? safeHtml`<span>${rawHtml(btnIcon('confirm'))} ${tr(confirmKey)}</span>` : '';
+    return safeHtml`
+        <span>▲▼ ${tr('hint.nav')}</span>
+        ${rawHtml(confirm)}
+        <span>${rawHtml(btnIcon('back'))} ${tr('hint.back')}</span>
     `;
 }
 

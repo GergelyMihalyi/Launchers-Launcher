@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { spawnNamed } = require('../helpers/proc.js');
 const { tmpDir } = require('../helpers/fs.js');
 const {
     parseLibraryFolders, parseAppManifest, isInstalled, isLikelyTool, findInstalledGames, findRecentlyPlayed,
@@ -227,40 +228,33 @@ test('findInstalledGames — an empty array for a missing libraryfolders.vdf (St
     assert.deepEqual(findInstalledGames(root), []);
 });
 
-test('isSteamRunning — true for a live PID (with that of the test process itself, without mocking)', () => {
+function homeWithSteamPid(pid) {
     const home = tmpDir('gl-steam-pid-');
     fs.mkdirSync(path.join(home, '.steam'), { recursive: true });
-    fs.writeFileSync(path.join(home, '.steam', 'steam.pid'), String(process.pid));
-    assert.equal(isSteamRunning(home), true);
+    fs.writeFileSync(path.join(home, '.steam', 'steam.pid'), String(pid));
+    return home;
+}
+
+test('isSteamRunning / steamClientPid — a live process named steam: running, with its PID', async (t) => {
+    const steam = await spawnNamed('steam', t);
+    assert.equal(isSteamRunning(homeWithSteamPid(steam.pid)), true);
+    assert.equal(steamClientPid(homeWithSteamPid(steam.pid)), steam.pid);
 });
 
-test('isSteamRunning — false for a nonexistent PID', () => {
-    const home = tmpDir('gl-steam-pid-dead-');
-    fs.mkdirSync(path.join(home, '.steam'), { recursive: true });
-    // On a real machine this PID is almost surely not running - but if it happens to be, the test
-    // still behaves correctly (the point is that it does not throw).
-    fs.writeFileSync(path.join(home, '.steam', 'steam.pid'), '999999999');
-    assert.equal(isSteamRunning(home), false);
+test('steamClientPid — a PID left behind in steam.pid that another program now has: not running', async (t) => {
+    const other = await spawnNamed('kwrite', t);
+    assert.equal(steamClientPid(homeWithSteamPid(other.pid)), null);
+    assert.equal(steamClientPid(homeWithSteamPid(process.pid)), null, 'this test process is alive, but not Steam');
 });
 
-test('isSteamRunning — false for a missing steam.pid (not an error)', () => {
-    const home = tmpDir('gl-steam-pid-missing-');
-    assert.equal(isSteamRunning(home), false);
-});
-
-test('steamClientPid — gives the number for a live PID, null for a dead/missing one', () => {
-    const live = tmpDir('gl-steam-cpid-');
-    fs.mkdirSync(path.join(live, '.steam'), { recursive: true });
-    fs.writeFileSync(path.join(live, '.steam', 'steam.pid'), String(process.pid));
-    assert.equal(steamClientPid(live), process.pid);
-
-    const dead = tmpDir('gl-steam-cpid-dead-');
-    fs.mkdirSync(path.join(dead, '.steam'), { recursive: true });
-    fs.writeFileSync(path.join(dead, '.steam', 'steam.pid'), '999999999');
-    assert.equal(steamClientPid(dead), null);
-
-    const missing = tmpDir('gl-steam-cpid-missing-');
-    assert.equal(steamClientPid(missing), null);
+test('steamClientPid — a dead PID, a zombie, a missing or junk steam.pid: null (not an error)', () => {
+    const procRoot = tmpDir('gl-steam-proc-');
+    fs.mkdirSync(path.join(procRoot, '4242'));
+    fs.writeFileSync(path.join(procRoot, '4242', 'stat'), '4242 (steam) Z 1 4242 4242');
+    assert.equal(steamClientPid(homeWithSteamPid(4242), procRoot), null, 'a zombie');
+    assert.equal(steamClientPid(homeWithSteamPid(999999999)), null);
+    assert.equal(steamClientPid(homeWithSteamPid('x')), null);
+    assert.equal(isSteamRunning(tmpDir('gl-steam-pid-missing-')), false);
 });
 
 test('steamClientPid — does NOT read the steam.pid of the flatpak sandbox (namespace-internal PID, meaningless on the host)', () => {

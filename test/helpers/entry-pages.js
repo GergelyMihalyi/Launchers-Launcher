@@ -1,12 +1,13 @@
 'use strict';
 
-// The renderer entry page (lib/launch/main-window.js ENTRY_PAGE): its markup, shared (main + renderer) and renderer <script src> lists (in order), boot scripts,
+// The renderer entry page (lib/window/main-window.js ENTRY_PAGE): its markup, its renderer <script src> list (in order; with the shared/
+// ES modules the import graph brings in), boot scripts,
 // stylesheet links and DOM ids. Shared by the source-level contract tests (renderer-smoke, dom-ids, csp, css-links, entry-pages). A list
 // (`ENTRY_PAGES`) so the tests stay page-agnostic — today it holds the one page.
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { ENTRY_PAGE } = require('../../lib/launch/main-window.js');
+const { ENTRY_PAGE } = require('../../lib/window/main-window.js');
 
 const root = path.join(__dirname, '..', '..');
 
@@ -41,8 +42,6 @@ function readEntry(file) {
         file,
         html,
         markup,
-        // `shared/` = the main + renderer modules (IIFE + guarded module.exports), loaded before the renderer.
-        shared: [...markup.matchAll(/<script\s+src="(shared\/[^"]+)"><\/script>/g)].map((m) => m[1]),
         // `renderer/boot/` (before the first paint, top-level IIFEs) is NOT part of the bundle. In EXECUTION order: the classic scripts,
         // then the deferred ones and the module graphs.
         scripts: [...tags.filter((t) => !t.module && !t.defer).map((t) => t.src), ...late],

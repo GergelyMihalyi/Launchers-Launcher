@@ -34,7 +34,8 @@ test('macAddress — only the regular AA:BB:CC:DD:EE:FF shape', () => {
 test('flatpakAppId — dot-separated identifier, not an option', () => {
     assert.equal(flatpakAppId('org.libretro.RetroArch'), 'org.libretro.RetroArch');
     assert.equal(flatpakAppId('com.valvesoftware.Steam'), 'com.valvesoftware.Steam');
-    for (const bad of ['', 'steam', '--help', '-x.y', 'a b.c', 'a.b;c', 'org..x', 5, null, 'a.'.repeat(200)]) assert.equal(flatpakAppId(bad), null);
+    for (const bad of ['', 'steam', '--help', '-x.y', 'a b.c', 'a.b;c', 'org..x', 5, null, 'a.'.repeat(200), 'org.App', 'org.1x.App']) assert.equal(flatpakAppId(bad), null);
+    assert.equal(flatpakAppId('io.github.ryubing.Ryujinx'), 'io.github.ryubing.Ryujinx');
 });
 
 test('arrayOf — the valid items stay, a non-array is empty', () => {

@@ -26,11 +26,13 @@ Updater** (the launcher downloads no core).
 | File | Role |
 |---|---|
 | `lib/emu-setup/emu-systems.js` | the system table: ES-DE folder → standalone emulators + RetroArch's (libretro) system name |
-| `lib/emu-setup/rom-root.js` | the game folder: suggestion, validity, BIOS folder, creating the layout, the flatpak permission plan, file counts |
+| `lib/emu-setup/rom-root.js` | the game folder's pure rules: suggestion, validity, BIOS folder, the missing layout, the flatpak permission plan |
+| `lib/emu-setup/rom-root-probe.js` | the game folder looked at and made OUT of the main process (one `sh` / `mkdir -p` with a timeout) — [below](#the-game-folder) |
 | `lib/emu-setup/retroarch-scan.js` | which game-folder systems RetroArch scans, and the scan (`retroarch --scan=<dir>`, one run at a time) |
 | `lib/emu-setup/bios-catalog.js` | recognizing a file: MD5 + size against `data/bios-catalog.json`, a PS2 BIOS by its ROMVER, a key file by name |
 | `lib/emu-setup/bios-targets.js` | where each emulator expects its BIOS / keys (one table row per emulator) and under which names |
-| `lib/emu-setup/bios-import.js` | walking the BIOS folder, planning and making the copies, the per-emulator BIOS status |
+| `lib/emu-setup/bios-folder-scan.js` | walking a BIOS folder + hashing its candidates — sync, ONLY in the scan child (`biosFolder`, the `rom` lane) |
+| `lib/emu-setup/bios-import.js` | planning and making the copies (existence, folders and `cp -n` out of process), the per-emulator BIOS status |
 | `lib/emu-config/ini-text.js` | the INI / cfg reads and the INI writer (shared with the other domains, [architecture.md](architecture.md#lib-folder-map)) |
 | `lib/emu-setup/emu-seed-templates.js` | the starting configs (DuckStation, PCSX2) as INI tables |
 | `lib/emu-setup/emu-seeds.js` | writing a starting config before an emulator's first launch, only where none exists (`EMU_SEEDS` table) |
@@ -40,12 +42,12 @@ Updater** (the launcher downloads no core).
 | `tools/build-bios-catalog.js` | rebuilds `data/bios-catalog.json` from libretro's `System.dat` (only hashes and names go into the repo) |
 
 Renderer: the wizard's game folder step (`renderer/setup-wizard/wizard-games-folder.js`) and its "Done" step with the batch install
-(`wizard-done.js`), the Settings view (`renderer/settings/settings-emu-setup.js`), the launcher menu's "Emulator setup…" row
+(`wizard-done.js`), the Settings view (`renderer/settings/games/settings-emu-setup.js`), the launcher menu's "Emulator setup…" row
 (`renderer/home/card-menu.js`).
 
 IPC (`lib/ipc/emu-setup-ipc.js`, registered in `registerGamesDomainIpc`): `get-emu-setup`, `set-rom-root`, `refresh-emu-setup`,
 `set-bios-dir`, `import-bios`, `scan-retroarch` (all `invoke`), the push `emu-setup-changed` (`{ retroarchScan }` when RetroArch's
-background scan ends). The batch install is `install-flatpaks` of `lib/ipc/launcher-manage-ipc.js`.
+background scan ends). The batch install is `install-flatpaks` of `lib/ipc/flatpak-install-ipc.js`.
 
 ## The game folder
 
@@ -63,6 +65,14 @@ background scan ends). The batch install is `install-flatpaks` of `lib/ipc/launc
 - **Valid** = the flatpak permission rule (`isSafeGrantDir`): absolute, normalised, ≥ 2 deep, not `$HOME` itself, not a system folder.
 - **Applying** (`applyRoot`, the same for `set-rom-root` and `refresh-emu-setup`, idempotent): creates every system folder + the BIOS
   folder (existing ones untouched), saves the key, invalidates the lists, grants, copies the BIOS, starts RetroArch's scan.
+- **Looked at out of process (2026-12-08):** the game folder may be a `hard` NFS mount whose NAS sleeps, so main never touches it with
+  `fs` — not even async: one `readdir` per system folder (~30 at once) took all four libuv pool threads, and with them the DNS of every
+  download, until the NAS woke. `lib/emu-setup/rom-root-probe.js` `inspectRomRoot` asks ONE short-lived `sh` (own process group,
+  SIGKILLed after `ROM_DIR_PROBE_TIMEOUT_MS`, 8 s — a `ls` stuck on the mount is a grandchild, killing `sh` alone would leave it):
+  the real path, the entries per system folder, the EmuDeck BIOS sibling and the known roots of the suggestion; the missing folders are
+  made with one `mkdir -p` (`makeDirs`). No answer → the checklist's game-folder row says *not responding* (`reachable: false`),
+  `set-rom-root` fails with `not reachable`, a starting config names no game folder. `test/contracts/rom-path-fs.test.js` keeps `fs`
+  out of these modules.
 - **Permissions:** from the ROM-access check's NOT visible items under the game folder, one `flatpak override --user --filesystem=`
   per flatpak emulator for the WHOLE game folder (`planRootGrants`) — its real path: a symlinked game folder needs its target; a system
   folder symlinked out of it gets its own target. Booked in `flatpakGrants` (revocable in Settings → Launchers → ROM folder permissions).
@@ -81,7 +91,7 @@ background scan ends). The batch install is `install-flatpaks` of `lib/ipc/launc
   per folder. When it ends: the RetroArch lists are invalidated and `emu-setup-changed` → a toast.
 - **Cores are not downloaded** (user decision): the checklist names the systems with games but no core and points to RetroArch → Online
   Updater → Core Downloader. So that a core from the updater is used even when it is not the fixed table's (`SYSTEM_CORES`),
-  `corePathForSystem` falls back to `installedCoreForSystem`: the first installed `cores/*_libretro.so` whose `.info` file's
+  `corePathForSystem` falls back to `installedCoreForSystem` (`lib/launchers/retroarch-cores.js`): the first installed `cores/*_libretro.so` whose `.info` file's
   `database` line names the system (info folders: next to the cores, `<root>/info`, the flatpak's `share/libretro/info` in both install
   roots, `/usr/share/libretro/info`). Verified: Sega CD → `genesis_plus_gx`.
 
@@ -99,8 +109,16 @@ background scan ends). The batch install is `install-flatpaks` of `lib/ipc/launc
   root** — the flatpak writes a document-portal folder as `../../…`), PCSX2 `[Folders] Bios` of `inis/PCSX2.ini`, RetroArch
   `system_directory` (`default`, `~`, `:` = the config folder). Names: `first` (DuckStation), `base` (PCSX2: without the dat's
   sub-folder), `all` (RetroArch: every name — its cores each look for their own; a ROMVER-only PS2 file goes to `pcsx2/bios/`).
-- **Copying** (`importBios`): `COPYFILE_EXCL`, an existing destination is skipped — **never overwritten**. It runs when the game folder
-  is applied, on "Copy BIOS files now", and before a starting config is written. `BIOS_IMPORT_TIMEOUT_MS` caps a run.
+- **Copying** (`importBios`): an existing destination is skipped — **never overwritten** (`cp -n` as well). It runs when the game folder
+  is applied, on "Copy BIOS files now", and before a starting config is written (**not when the game folder did not answer** — a
+  sleeping NAS). `BIOS_IMPORT_TIMEOUT_MS` caps a run.
+- **Nothing of the BIOS folder is read in main** (2026-12-09; it sits in the game folder, on this machine a `hard` NFS mount): the walk
+  and the hashing run in the scan child — `biosFolder` (`rom` lane) for the user's folder **and the emulators' own ones** (`biosStatus`,
+  the newest PS2 BIOS) —, a copy is one `cp -n` with `ROM_DIR_PROBE_TIMEOUT_MS`, SIGKILLed. **An emulator's own folder is no `$HOME`
+  file either:** a flatpak's file chooser stores a document-portal view there (`/run/user/<uid>/doc/<token>/…`, FUSE) — on this
+  machine DuckStation's and PCSX2's are views of `/mnt/Download/…` folders. So it is walked in the `rom` lane too (it was the `local`
+  lane's `biosFolderLocal` until the 2026-12-09 review: a sleeping NAS would have held the RetroArch lists behind it), and the
+  destinations are checked (`existingPaths`, one `sh` with `[ -e ]`) and made (`makeDirs`, `mkdir -p`) out of process.
 
 ## Starting configs
 

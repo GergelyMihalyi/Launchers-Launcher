@@ -19,7 +19,8 @@
   `$` matches before every newline); it hid because the live config had one `RecursivePaths` line.
 - **Title:** serial → official name from PCSX2's own installed `GameIndex.yaml`
   (`findPcsx2ResourcesDir()` tries the user and system flatpak `…/files/bin/resources/`; `lookupGameName` is a
-  regex lookup, not a YAML parser; cached once per process — the ~2.6 MB file only changes with a PCSX2 update).
+  key-index lookup, not a YAML parser — `ps-game-db.js` indexes the last text it was asked about once, `gameDbOffsets`, instead of a
+  regex over the whole file per disc; cached once per process — the ~2.6 MB file only changes with a PCSX2 update).
   Read live, **not copied into the repo** (version-dependent).
 - **Recent:** `parsePlaytime`/`readPlaytime` read `inis/playtime.dat` (`<serial> <seconds> <unix s>`) →
   derived, like Steam/RetroArch.

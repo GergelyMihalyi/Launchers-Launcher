@@ -103,6 +103,29 @@ test('findAppImage / nativeCmdsOf — the AppImage of the usual folders is the L
     reset();
 });
 
+test('planVariantRepairs — a found AppImage replaced by a newer one: native → native to the new file; not a manual path, not while it exists', () => {
+    reset();
+    withTempHome((home) => {
+        const apps = path.join(home, 'Applications');
+        const old = appImage(apps, 'Cemu-2.4-x86_64.AppImage');
+        const added = [{ id: 'cemu', cmd: old, args: [] }];
+        const newer = appImage(apps, 'Cemu-2.6-x86_64.AppImage');
+        launchersLib.rescanAppImages();
+        assert.deepEqual(launchersLib.planVariantRepairs(added, [CEMU], { cemu: 'both' }, { nativeById: { cemu: newer } }), [],
+            'the old file is still there');
+        fs.rmSync(old);
+        launchersLib.rescanAppImages();
+        for (const inst of ['both', 'native']) {
+            assert.deepEqual(launchersLib.planVariantRepairs(added, [CEMU], { cemu: inst }, { nativeById: { cemu: newer } }),
+                [{ id: 'cemu', from: 'native', to: 'native', cmd: newer }], inst);
+        }
+        assert.deepEqual(launchersLib.planVariantRepairs(added, [CEMU], { cemu: 'both' },
+            { nativeById: { cemu: newer }, manualPaths: { cemu: old } }), [], 'a manual path stays the user\'s choice');
+    });
+    scan.rescanAppImages();
+    reset();
+});
+
 test('a found AppImage: native variant, the add-launcher gate takes it as native, and it stays native after the file is gone', () => {
     reset();
     withTempHome((home) => {

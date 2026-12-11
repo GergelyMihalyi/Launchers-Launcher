@@ -8,10 +8,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
-const { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids, redactBluetoothctlNames } = require('../../tools/capture-host-output.js');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
+const { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids, redactBluetoothctlNames, redactBluezNames } = require('../../tools/capture-host-output.js');
 
-const root = path.join(__dirname, '..', '..');
 
 for (const probe of PROBES) {
     const dir = path.join(FIXTURE_DIR, probe.id);
@@ -33,7 +32,7 @@ test('there is at least one recorded sample (otherwise the check above is empty)
 });
 
 test('every probe id also gets a format alert in the lib (checkParsed)', () => {
-    const libSrc = listJsFiles(path.join(root, 'lib')).map((rel) => fs.readFileSync(path.join(root, 'lib', rel), 'utf8')).join('\n');
+    const libSrc = listFiles('lib', '.js').map(readRepoFile).join('\n');
     const missing = PROBES.map((p) => p.id).filter((id) => !libSrc.includes(`checkParsed('${id}'`));
     assert.deepEqual(missing, [], 'checkParsed(...) is missing at the call site in the lib — or the probe id is misspelled');
 });
@@ -41,6 +40,21 @@ test('every probe id also gets a format alert in the lib (checkParsed)', () => {
 test('redactMacs — deterministic pseudonym, upper/lower case is kept', () => {
     assert.equal(redactMacs('A AA:BB:CC:DD:EE:FF b aa:bb:cc:dd:ee:ff c 11:22:33:44:55:66'),
         'A 02:00:00:00:00:01 b 02:00:00:00:00:01 c 02:00:00:00:00:02');
+});
+
+test('redactMacs — BlueZ\'s underscore form (object paths, PipeWire node names) gets the same alias as the colon form', () => {
+    assert.equal(redactMacs('"/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF":{"Address":{"type":"s","data":"AA:BB:CC:DD:EE:FF"}} bluez_output.11_22_33_44_55_66.1'),
+        '"/org/bluez/hci0/dev_02_00_00_00_00_01":{"Address":{"type":"s","data":"02:00:00:00:00:01"}} bluez_output.02_00_00_00_00_02.1');
+    // a UUID is not a MAC
+    assert.equal(redactMacs('00001124-0000-1000-8000-00805f9b34fb'), '00001124-0000-1000-8000-00805f9b34fb');
+});
+
+test('redactBluezNames — every Name / Alias (device names, the adapter\'s host name) → Device-N, the same text the same alias', () => {
+    const raw = '{"Name":{"type":"s","data":"Zoë\'s \\"pad\\""},"Alias":{"type":"s","data":"Zoë\'s \\"pad\\""},"Icon":{"type":"s","data":"input-gaming"},'
+        + '"Name":{"type":"s","data":"my-host"}}';
+    assert.equal(redactBluezNames(raw),
+        '{"Name":{"type":"s","data":"Device-1"},"Alias":{"type":"s","data":"Device-1"},"Icon":{"type":"s","data":"input-gaming"},'
+        + '"Name":{"type":"s","data":"Device-2"}}');
 });
 
 test('redactNmcliSsids — the SSID (with \\:-escape too) gets a pseudonym, the other fields stay', () => {

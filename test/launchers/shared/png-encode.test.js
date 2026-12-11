@@ -26,8 +26,3 @@ test('encodePng — PNG signature + IHDR (size, 8-bit RGBA)', () => {
 test('encodePng — the IDAT decoded back to pixels is exactly the input', () => {
     assert.deepEqual(inflatePngPixels(encodePng(2, 2, SAMPLE_2X2), 2, 2), SAMPLE_2X2);
 });
-
-test('the launcher modules re-export the same function', () => {
-    assert.equal(require('../../../lib/launchers/cemu-library.js').encodePng, encodePng);
-    assert.equal(require('../../../lib/launchers/melonds-library.js').encodePng, encodePng);
-});

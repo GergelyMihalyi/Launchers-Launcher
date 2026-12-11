@@ -71,3 +71,17 @@ test('createRendererCrashGuard — reloads up to the limit, then gives up; a cra
     assert.equal(g2.record(200), 'give-up');
     assert.ok(windowMs > 0);
 });
+
+test('createRepeatedCrashHandler — not in safe mode: forces the next start safe + relaunches; already safe: exits (the watcher restarts)', () => withTempHome(() => {
+    const calls = [];
+    const log = { error: (msg) => calls.push(['error', msg]) };
+    safeMode.createRepeatedCrashHandler({ safe: false, log, exit: () => calls.push(['exit']), relaunch: (r) => calls.push(['relaunch', r]) })();
+    assert.deepEqual(calls.map((c) => c[0]), ['relaunch']);
+    assert.match(calls[0][1], /safe mode/);
+    assert.equal(safeMode.beginStartup({ now: Date.now(), env: {} }).reason, 'renderer');
+    safeMode.markHealthy();
+    calls.length = 0;
+    safeMode.createRepeatedCrashHandler({ safe: true, log, exit: () => calls.push(['exit']), relaunch: (r) => calls.push(['relaunch', r]) })();
+    assert.deepEqual(calls.map((c) => c[0]), ['error', 'exit']);
+    safeMode.markHealthy();
+}));

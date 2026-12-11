@@ -11,10 +11,11 @@
 // every game with frame generation on — the games panel cells and the sidebar strips (`frameGenBadge`, `frameGenGames`): Lossless Scaling's
 // logo from the user's Steam cache (`get-frame-gen-games` `badge`), our own duck when the cache has none. Background: docs/dev/frame-gen.md
 
+import { retroarchRomKey } from '../../shared/game-key.js';
 import { tr } from '../i18n/i18n.js';
-import { openFrameGenWizardFor } from '../settings/settings-frame-gen.js';
+import { openFrameGenWizardFor } from '../settings/games/settings-frame-gen.js';
 import { showStatus } from '../toast.js';
-import { ignoreError } from '../util.js';
+import { ignoreError, safeHtml } from '../util.js';
 import { rerenderCoverBadges } from './games-panel-badges.js';
 import { closeGameDetails } from './games-panel-details.js';
 import { closeGamesPanel, gamesPanel } from './games-panel.js';
@@ -221,11 +222,11 @@ export function frameGenRowKey(row, favKey) {
 }
 
 /** The badge of a cover (bottom right) when the game has frame generation on, else ''. `.fg-logo` crops the duck out of the logo
- *  (the Steam logo is 640×360, the duck its left part — styles/06-games-panel.css). */
+ *  (the Steam logo is 640×360, the duck its left part — styles/16-cover-badges.css). */
 export function frameGenBadge(key) {
     if (!key || !frameGenGames[key]) return '';
     return frameGenLogoSrc
-        ? `<img class="fg-duck fg-logo" src="${frameGenLogoSrc}" alt="" aria-hidden="true">`
+        ? safeHtml`<img class="fg-duck fg-logo" src="${frameGenLogoSrc}" alt="" aria-hidden="true">`
         : `<img class="fg-duck" src="${FRAME_GEN_DUCK_SRC}" alt="" aria-hidden="true">`;
 }
 

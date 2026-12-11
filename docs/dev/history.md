@@ -63,6 +63,16 @@ Only things that could come back as a question, or whose "why not that way" save
   from the classic look; its values were merged into those rules and the file removed (its fonts, tokens and scrollbars are in
   `styles/01-base.css`). Verified by a computed-style snapshot of every element in 44 scenes × the 5 colour schemes (scratch tool, built
   on `tools/user-guide/`): identical, apart from two dead values of the always hidden `.clock-date`.
+- **The spawn watchdog** (`spawnWatchdogMs` 6 s, `err.spawnTimeout`, removed 2026-12-09): it waited for a child's `spawn` / `error`
+  event, but Node emits one of them on the very next tick after `spawn()` (a throwing `spawn` is caught in `launch-child.js` `start`), so
+  it could never fire — [launching.md](launching.md#the-launch-state-machine).
+- **The "● RUNNING" poll with a `ps` spawn every 4 s** (until 2026-12-08) → the process names read from `/proc` every 10 s
+  (`lib/proc/proc-table.js`). The spawn cost ~33 ms CPU a round, ~0.8 % of a core on an idle home screen; the `/proc` walk ~3–5 ms
+  ([launching.md](launching.md#running-detection-and-the--running-badge)).
+- **A `showStatus()` that overwrote the running toast** (one 3 s timeout per call) → a queue (`renderer/toast.js`): poller pushes
+  arriving together swallowed each other, and an old timeout cleared the new toast early.
+- **△ = a launcher tile's settings on the home grid** (until 2026-12-03, user decision) → □, as everywhere else; △ there is only the
+  undo after a removal.
 
 ## Deliberately rejected (do not re-add)
 
@@ -95,8 +105,15 @@ Only things that could come back as a question, or whose "why not that way" save
 - **Sending CEC standby when switching *away* from the TV** to a desktop monitor — only power-on is implemented; standby on switching back could disturb an AVR-passthrough
   setup (a `standbyOnExit` hand flag covers leaving TV mode instead).
 - **Ball-to-ball collisions in the screensaver:** measured as negligible in CPU/GPU (n ≈ 4–12 icons → tens of pair checks; no tunnelling at ≤ 7.5 px/frame), so purely
-  an aesthetic and complexity decision: it needs a `resolveCollisions(icons)` over the whole array (worse testability than the pure per-axis `stepAxis`) and a
-  non-overlapping spawn; left out.
+  an aesthetic and complexity decision: it needs a `resolveCollisions(icons)` over the whole array (worse testability than the then pure per-axis `stepAxis`) and a
+  non-overlapping spawn; left out. Since 2026-12-08 the motion is compositor animations ([renderer/home.md](renderer/home.md#screensaver)) —
+  collisions would need a per-frame JavaScript step again, i.e. the ~3× CPU that change removed.
+- **Node's compile cache (`module.enableCompileCache()`) in `bootstrap.js`** (measured 2026-12-08): plain Node 24 loaded all of `lib/`
+  in ~58 ms instead of ~77 ms, but inside Electron 45's main process it gained nothing (~62 ms with and without, after a warm cache) —
+  not worth a cache folder.
+- **Replacing the home screen's `.sb-glow` `filter: blur(10rem)` with a `radial-gradient`** (measured 2026-12-08 in a nested KWin, the
+  real `index.html` with the user-guide data, separate runs): VRAM 144.5 MiB at 1080p and 306.6 MiB at 4K with and without it, the idle
+  CPU the same (~0.5–1 %) — Chromium does not keep a costly layer for it. Not worth a visual change.
 - **Considered and dropped in the Electron 44 review:** replacing `get-boot-state`'s `sendSync` by `webPreferences.additionalArguments` (~1 ms gain, a second data path to
   maintain); moving `lib/net.js` to Node 24's global `fetch` (the redirect/`maxBytes`/timeout logic must stay and `lib/` is tested on Node ≥ 22.12); `@types/node`
   ^22 → ^24 (it would admit APIs the supported Node 22.12 lacks — only together with an `engines` bump: done 2026-12-06); a blanket rewrite to modern CSS
@@ -107,13 +124,22 @@ Only things that could come back as a question, or whose "why not that way" save
   Electron 44 and 45 pixel-identical and the switch itself darker (KWin no longer converts the untagged surface). Reverted the
   same day — see [platforms.md](platforms.md#wayland-vs-x11-ozone).
 
+- **The user-guide clips as GIF, or encoded by ffmpeg's `libwebp_anim`** (2026-12-10): a GIF's 256 colours band the dark gradients
+  and the backdrop cross-fades, at several times the size. ffmpeg's animated WebP encoder sets no key frames and treats a change below
+  its quality-dependent threshold as "unchanged", so a slow dark fade left the previous screen's outlines in the picture (still faint
+  at quality 95). Pillow's encoder with `kmin`/`kmax` key frames was clean and ~2× smaller, but a Python dependency for a Node tool;
+  the clips are encoded by Chromium + our own container writer instead ([testing.md](testing.md#the-end-user-guide-screenshots-and-clips)).
+
 ## Decisions whose reason is easy to forget
+
+- **A TV that does not answer the CEC power-on still gets the picture** (user decision 2026-12-08): after the 3 verified attempts the
+  startup profile switches the desktop monitor off anyway — no fallback to the desktop ([output-tv.md](output-tv.md#cec)).
 
 - Config keys never change type; a new shape gets a new name (a downgrade guard protects a rollback).
 - The scan metadata cache persists only when a worker explicitly enables it, so tests cannot wipe the real cache.
 - `bootstrap.js` is the entry so a parse error in `main.js` is catchable and the self-update rollback can act; the
   single-instance lock lives there too.
-- `main.js` is a pure composition root with a line ceiling (now an entry of `test/contracts/file-size.test.js`); every channel name lives next
+- `main.js` is a pure composition root with a line ceiling (now the general one of `test/contracts/file-size.test.js`, no exception); every channel name lives next
   to its handler in `lib/ipc/<domain>-ipc.js`.
 - The "always on top" setting (`alwaysOnTop`) does **not** call Electron's `BrowserWindow.setAlwaysOnTop()`: Wayland deliberately lets
   no client force its stacking order, so the API is unreliable there. The setting only switches the foreground guard on or off

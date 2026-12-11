@@ -19,15 +19,11 @@ const linked = [...html.matchAll(/<link rel="stylesheet" href="styles\/([^"/]+)"
 test('every styles/*.css is of the form NN-name.css (the number is the cascade position)', () => {
     assert.ok(files.length >= 5);
     for (const f of files) assert.match(f, /^\d{2}-[a-z0-9-]+\.css$/, f);
+    assert.equal(new Set(files.map((f) => f.slice(0, 2))).size, files.length, 'two files share a cascade number');
 });
 
 test('index.html links every styles/*.css exactly once, in NUMERIC ORDER', () => {
     assert.deepEqual(linked, files);
-});
-
-test('there is no old root styles.css and no <link> to it', () => {
-    assert.equal(fs.existsSync(path.join(root, 'styles.css')), false);
-    assert.doesNotMatch(html, /href="styles\.css"/);
 });
 
 test('the relative url()s of styles/ point to an existing file relative to the repo root (with a ../ prefix)', () => {

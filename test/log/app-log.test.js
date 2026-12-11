@@ -45,6 +45,38 @@ test('createLogger — log.warn / log.error with an explicit level marker', asyn
     assert.match(lines[1], /^\[[^\]]+\] ERROR trouble$/);
 });
 
+test('createLogger — a burst of lines lands in order, in fewer appends than lines', async (t) => {
+    const dir = tmpDir('gl-log-');
+    const logFile = path.join(dir, 'test.log');
+    const appends = t.mock.method(fs, 'appendFile');
+    const log = createLogger(logFile, 1024 * 1024);
+    for (let i = 0; i < 50; i++) log(`line ${i}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const lines = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => l.replace(/^\[[^\]]+\] /, ''));
+    assert.deepEqual(lines, Array.from({ length: 50 }, (_, i) => `line ${i}`));
+    assert.equal(appends.mock.callCount(), 2, 'the first line at once, the rest queued behind it as one chunk');
+});
+
+test('createLogger — flushSync writes the queued lines at once (the exit paths: app.exit does not wait)', () => {
+    const dir = tmpDir('gl-log-');
+    const logFile = path.join(dir, 'test.log');
+    const log = createLogger(logFile, 1024 * 1024);
+    log('first'); // in flight (async)
+    log('second'); // queued
+    log.flushSync();
+    assert.match(fs.readFileSync(logFile, 'utf8'), /\] second\n/);
+    log.flushSync(); // nothing queued: no-op
+});
+
+test('createLogger — log.sync writes its line at once even past an append in flight (bootstrap\'s fatal line before app.exit)', () => {
+    const dir = tmpDir('gl-log-');
+    const logFile = path.join(dir, 'test.log');
+    const log = createLogger(logFile, 1024 * 1024);
+    log('earlier'); // in flight (async) — before `ready` an app.exit() drops it
+    log.sync('fatal');
+    assert.match(fs.readFileSync(logFile, 'utf8'), /\] fatal\n/);
+});
+
 test('appLog — ONE instance per process (bootstrap.js and main.js share the rotation count), under the data home', () => {
     assert.equal(appLog(), appLog());
     assert.equal(appLogFile(), path.join(dataHome(), 'launchers-launcher.log'));

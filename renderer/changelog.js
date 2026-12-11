@@ -2,14 +2,16 @@
 // `pendingChangelog` marker is set), shows a one-off panel from the latest CHANGELOG.md section. ✕/○/PS = close → `dismiss-changelog` (the
 // marker is cleared).
 
-import { BTN, edge, edgeRepeat } from './controller/controller-edge.js';
+import { BTN, edge, edgeRepeat, edgePressed } from './controller/controller-edge.js';
 import { btnIcon } from './controller/controller-labels.js';
+import { createOverlay } from './controller/overlay-lifecycle.js';
 import { feedback } from './feedback.js';
 import { tr } from './i18n/i18n.js';
 import { HOME_EDGE_KEYS, buttonStates } from './state.js';
-import { $, createOverlay, emptyState, esc } from './util.js';
+import { $, emptyState, safeHtml, rawHtml } from './util.js';
 
-// Lifecycle on the shared `createOverlay` (renderer/util.js). It opens by itself at startup (no opening button press) → empty entry state.
+// Lifecycle on the shared `createOverlay` (renderer/controller/overlay-lifecycle.js). It opens by itself at startup (no opening button
+// press) → empty entry state.
 export const changelogPanel = createOverlay({
     elementId: 'changelogOverlay',
     syncOnClose: () => ({ states: buttonStates, keys: HOME_EDGE_KEYS }),
@@ -38,18 +40,18 @@ export function renderChangelog(data) {
     $('changelogTitle').textContent = data.heading
         ? tr('changelog.titleWith', { heading: data.heading })
         : tr('changelog.title');
-    $('changelogHint').innerHTML = `<span>${btnIcon('back')} ${esc(tr('hint.close'))}</span>`;
+    $('changelogHint').innerHTML = safeHtml`<span>${rawHtml(btnIcon('back'))} ${tr('hint.close')}</span>`;
 
     const rows = [];
     for (const raw of (data.lines || [])) {
         const line = raw.trim();
         if (!line) continue;
         if (line.startsWith('### ')) {
-            rows.push(`<div class="settings-subhead">${esc(stripMd(line.slice(4)))}</div>`);
+            rows.push(safeHtml`<div class="settings-subhead">${stripMd(line.slice(4))}</div>`);
         } else if (line.startsWith('- ') || line.startsWith('* ')) {
-            rows.push(`<div class="settings-item changelog-item">${esc(stripMd(line.slice(2)))}</div>`);
+            rows.push(safeHtml`<div class="settings-item changelog-item">${stripMd(line.slice(2))}</div>`);
         } else {
-            rows.push(`<div class="changelog-para">${esc(stripMd(line))}</div>`);
+            rows.push(safeHtml`<div class="changelog-para">${stripMd(line)}</div>`);
         }
     }
     $('changelogContent').innerHTML = rows.join('') || emptyState(tr('changelog.empty'));
@@ -60,7 +62,7 @@ export function closeChangelog(gp) { changelogPanel.close(gp); }
 export function handleChangelogInput(gp) {
     // Any "confirm/back/home" button closes it (the panel is purely informational).
     edge(changelogPanel.states, 'close',
-        gp.buttons[BTN.cross]?.pressed || gp.buttons[BTN.circle]?.pressed || gp.buttons[BTN.ps]?.pressed,
+        edgePressed(gp, 'cross') || edgePressed(gp, 'cancel'),
         () => { feedback('back'); closeChangelog(gp); });
     // ▲▼ = scroll (with a long changelog the list exceeds the panel's max-height).
     const el = $('changelogContent');

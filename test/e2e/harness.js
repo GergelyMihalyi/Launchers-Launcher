@@ -13,39 +13,14 @@
 
 const path = require('node:path');
 const fs = require('node:fs');
-const { RENDERER_SCOPE } = require('./renderer-scope.js');
+const { sleep, ev, waitFor, animationsDone, FAKE_PAD } = require('./e2e-helpers.js');
+const { IDLE_HOME_GUARD, PERF_GUARDS } = require('./perf-guards.js');
 const { app, BrowserWindow, ipcMain } = require('electron');
 
 const root = path.join(__dirname, '..', '..');
 const WIDTH = Number(process.env.E2E_WIDTH) || 1920;
 const HEIGHT = Number(process.env.E2E_HEIGHT) || 1080;
 const SHOTS = process.env.E2E_SHOTS || '';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// The body is an async function TEST string; it runs in the page's global scope (the `let`s are reachable).
-function ev(win, body) {
-    return win.webContents.executeJavaScript(`(async () => { ${RENDERER_SCOPE}\n${body} })()`);
-}
-
-async function waitFor(win, cond, timeoutMs = 8000) {
-    const end = Date.now() + timeoutMs;
-    while (Date.now() < end) {
-        if (await ev(win, `return !!(${cond});`)) return true;
-        await sleep(50);
-    }
-    throw new Error(`timeout: ${cond}`);
-}
-
-// A CSS transition / animation runs with the offscreen frames, not the wall clock (few frames with software rendering, e.g. a CI runner
-// without a GPU): wait for the element's own animations to finish — never a fixed sleep(). The two frames first let a transition just
-// started by a class change show up in getAnimations(). Only for elements without an infinite animation (its `finished` never settles).
-async function animationsDone(win, selector) {
-    await ev(win, `
-        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-        await Promise.all(document.querySelector(${JSON.stringify(selector)}).getAnimations().map((a) => a.finished.catch(() => {})));
-        return 0;`);
-}
 
 async function shot(win, name) {
     if (!SHOTS) return;
@@ -58,7 +33,11 @@ async function shot(win, name) {
     fs.writeFileSync(path.join(SHOTS, `${name}.png`), img.toPNG());
 }
 
-const FAKE_PAD = '{ buttons: [], axes: [] }';
+// The Games panel's element bound (`#gamesOverlay *`) with 16 000 ROMs — measured 2026-12-08: the list 273 at the top / 513 deep, the grid
+// 514 / 1030 (the fixture ROMs have no cover file: a placeholder card; a real cover adds its <img>); ≈ 2× that. A broken virtual window
+// renders all 16 000 items.
+const GAMES_PANEL_MAX_ELEMENTS = { list: 1000, grid: 2000 };
+
 // Waiting out a held button (renderer/controller/controller-edge.js HOLD_MS = 550).
 const HOLD_WAIT_MS = 650;
 
@@ -86,7 +65,41 @@ const SCENARIOS = [
             await waitFor(win, `!document.getElementById('bootSplash')`, 12000);
             const t = await ev(win, `return Math.round(performance.now());`);
             expect(t - shownAt >= 3300, `the splash did not start over: it left ${t - shownAt} ms after the reveal (the animation is 3400 ms)`);
-            return { shownAtMs: shownAt, removedAtMs: t };
+            // The fixture's self-test misses kscreen-doctor → after the splash, the startup toast names it (renderer/home/host-commands-toast.js);
+            // dismissed, so the later scenarios read their own toasts.
+            const hostMsg = await ev(win, `return tr('toast.hostCommandsMissing', { list: 'kscreen-doctor' });`);
+            await waitFor(win, `$('status').textContent === ${JSON.stringify(hostMsg)}`, 5000).catch(() => {});
+            const hostToast = await ev(win, `return { text: $('status').textContent, error: $('status').classList.contains('error') };`);
+            expect(hostToast.text === hostMsg && hostToast.error, `the missing-command toast: ${JSON.stringify(hostToast)}`);
+            await ev(win, `dismissStatus(${JSON.stringify(hostMsg)}); return 0;`);
+            await waitFor(win, `!_toastActive`, 20000);
+            return { shownAtMs: shownAt, removedAtMs: t, hostToast: hostToast.text };
+        },
+    },
+    {
+        // A corrupt config.json rescued at this start (lib/config/config-boot.js → the boot state's `configRecovery`): one error toast
+        // (renderer/home/config-recovery-toast.js). The fixture boots with `null` (nothing shown); here the splash is already gone → at once.
+        name: 'boot: a corrupt-config rescue → an error toast with the backup date / the clean-start text; nothing without one',
+        async run(win, expect) {
+            const out = await ev(win, `
+                const read = () => ({ text: $('status').textContent, error: $('status').classList.contains('error') });
+                const res = {};
+                notifyConfigRecovery();
+                res.none = { active: _toastActive };
+                notifyConfigRecovery({ backupDate: '2026-12-07' });
+                res.restored = read();
+                res.restoredWant = tr('toast.configRestored', { date: '2026-12-07' });
+                dismissStatus(res.restoredWant);
+                return res;`);
+            expect(!out.none.active, `a toast without a rescue: ${JSON.stringify(out.none)}`);
+            expect(out.restored.text === out.restoredWant && out.restored.error && /2026-12-07/.test(out.restored.text),
+                `the restored toast: ${JSON.stringify(out.restored)}`);
+            await waitFor(win, `!_toastActive`, 5000);
+            const reset = await ev(win, `notifyConfigRecovery({ backupDate: null });
+                const r = { text: $('status').textContent, want: tr('toast.configReset') }; dismissStatus(r.want); return r;`);
+            expect(reset.text === reset.want, `the clean-start toast: ${JSON.stringify(reset)}`);
+            await waitFor(win, `!_toastActive`, 5000);
+            return { restored: out.restored.text, reset: reset.text };
         },
     },
     {
@@ -107,6 +120,61 @@ const SCENARIOS = [
             const hidden = await ev(win, running);
             expect(!hidden.length, `still running in the hidden loading overlay: ${hidden.join(', ')}`);
             return { shown: shown.length };
+        },
+    },
+    {
+        // Main's hang watchdog (lib/window/renderer-watchdog.js) lives on these: the input loop (pollGamepad → renderer/heartbeat.js) beats
+        // `{ idle, hidden }`, and a visibility change is told at once, not at the next 5 s beat.
+        name: 'heartbeat: the input loop beats { idle, hidden }, a visibility change beats at once',
+        async run(win, expect) {
+            await waitFor(win, `__e2e.heartbeats.length > 0`, 8000);
+            const first = await ev(win, `return __e2e.heartbeats[0];`);
+            expect(first && first.idle === false && typeof first.hidden === 'boolean', `the first beat: ${JSON.stringify(first)}`);
+            const before = await ev(win, `return __e2e.heartbeats.length;`);
+            const after = await ev(win, `document.dispatchEvent(new Event('visibilitychange')); return __e2e.heartbeats.length;`);
+            expect(after === before + 1, `a visibility change did not beat at once (${before} → ${after})`);
+            return { beats: after };
+        },
+    },
+    {
+        // The screensaver's motion is compositor animations (renderer/home/attract-motion.js): per icon X + Y + spin, the clock X + Y, the
+        // items stay on screen and move; hiding it CANCELS them (an infinite animation outlives its removed element) and main hears `idle`.
+        name: 'screensaver: icons + clock bounce as animations, all cancelled on hide, the heartbeat carries idle',
+        async run(win, expect) {
+            // The screensaver counts only with a focused page (resolveIdleFocus) — the offscreen window never has the focus.
+            await ev(win, `document.hasFocus = () => true; return 0;`);
+            await sleep(200); // a checkIdle round sees the focus "return" first (it resets lastInputAt)
+            await ev(win, `setLastInputAt(performance.now() - 60 * 60 * 1000); return 0;`);
+            await waitFor(win, `document.querySelectorAll('#idleOverlay .attract-icon').length > 0`, 5000);
+            const shown = await ev(win, `
+                // the items' animations — not the overlay's own fade-in transition
+                window.__ssAnims = document.getAnimations().filter((a) => a.effect && a.effect.target && a.effect.target.id !== 'idleOverlay'
+                    && a.effect.target.closest('#idleOverlay'));
+                const rects = () => [...document.querySelectorAll('#idleOverlay .attract-icon, #idleOverlay .attract-clock')]
+                    .map((el) => el.getBoundingClientRect());
+                window.__ssRects = rects();
+                return { icons: document.querySelectorAll('#idleOverlay .attract-icon').length, launchers: launchers.length,
+                         anims: __ssAnims.length, running: __ssAnims.filter((a) => a.playState === 'running').length,
+                         idleBeat: __e2e.heartbeats.at(-1) && __e2e.heartbeats.at(-1).idle };`);
+            expect(shown.icons === shown.launchers, `an icon per launcher: ${JSON.stringify(shown)}`);
+            expect(shown.anims === 3 * shown.icons + 2 && shown.running === shown.anims, `the animations: ${JSON.stringify(shown)}`);
+            expect(shown.idleBeat === true, 'the screensaver did not beat idle: true at once');
+            await sleep(400);
+            const moved = await ev(win, `
+                const now = [...document.querySelectorAll('#idleOverlay .attract-icon, #idleOverlay .attract-clock')].map((el) => el.getBoundingClientRect());
+                const slack = 12; // the spinning icon's box grows by up to ~27 px diagonally
+                return { moved: now.filter((r, i) => Math.abs(r.x - __ssRects[i].x) + Math.abs(r.y - __ssRects[i].y) > 1).length, total: now.length,
+                         outside: now.filter((r) => r.left < -slack || r.top < -slack || r.right > innerWidth + slack || r.bottom > innerHeight + slack).length };`);
+            expect(moved.moved === moved.total, `not every item moved: ${JSON.stringify(moved)}`);
+            expect(moved.outside === 0, `an item left the screen: ${JSON.stringify(moved)}`);
+            await ev(win, `setLastInputAt(performance.now()); return 0;`);
+            await waitFor(win, `!document.querySelector('#idleOverlay .attract-icon')`, 5000);
+            const hidden = await ev(win, `return { live: __ssAnims.filter((a) => a.playState !== 'idle').length,
+                idleBeat: __e2e.heartbeats.at(-1).idle };`);
+            expect(hidden.live === 0, `${hidden.live} screensaver animation(s) not cancelled`);
+            expect(hidden.idleBeat === false, 'hiding did not beat idle: false');
+            await ev(win, `delete document.hasFocus; delete window.__ssAnims; delete window.__ssRects; return 0;`);
+            return { icons: shown.icons, anims: shown.anims };
         },
     },
     {
@@ -187,7 +255,7 @@ const SCENARIOS = [
         },
     },
     {
-        // The TV's speaker appears seconds after a switch to the TV (renderer/settings/settings-audio.js `startSinkRefresh`): the open
+        // The TV's speaker appears seconds after a switch to the TV (renderer/settings/output/settings-audio.js `startSinkRefresh`): the open
         // list takes it in without reopening the view, and the focused row stays the same device.
         name: 'Startup display and audio: an audio device appearing meanwhile joins the open list, the focus stays on its device',
         async run(win, expect) {
@@ -246,32 +314,82 @@ const SCENARIOS = [
         },
     },
     {
-        name: 'Games panel: 16 000 RetroArch ROMs, virtualized list, deep focus is visible',
+        // The DOM stays bounded however long the list is: the panel renders a window of `VIRT_HALF_WINDOW` (120) items on each side of the
+        // focus (renderer/games-panel/games-panel-virtual.js) — counted in items, so the screen size does not change it. Walking back up
+        // must replace the window, never pile rows up.
+        name: 'Games panel: 16 000 RetroArch ROMs, virtualized list, deep focus is visible, the DOM stays bounded (list + grid, deep + back)',
         async run(win, expect) {
             await ev(win, `setGamesPanelMemory(null); openGamesPanel(); return 0;`);
             await waitFor(win, `gamesPanelRetroUnified && gamesPanelRetroUnified.length > 15000`);
             await sleep(300);
+            const panelEls = `document.querySelectorAll('#gamesOverlay *').length`;
+            const frames = `await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));`;
             const r1 = await ev(win, `
-                return { rows: gamesPanelVisibleRows.length,
+                return { rows: gamesPanelVisibleRows.length, els: ${panelEls},
                          dom: document.querySelectorAll('#gamesPanelContent .settings-item, #gamesPanelContent .game-cell').length };`);
             expect(r1.rows > 16000, `visible rows: ${r1.rows}`);
             expect(r1.dom < 800, `not virtualized: ${r1.dom} DOM rows`);
             const t0 = Date.now();
             const r2 = await ev(win, `
-                setGamesPanelFocusIndex(12000); renderGamesPanel();
-                await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-                renderGamesPanel();
-                await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+                setGamesPanelFocusIndex(12000); renderGamesPanel(); ${frames}
+                renderGamesPanel(); ${frames}
                 const c = document.getElementById('gamesPanelContent').getBoundingClientRect();
                 const f = document.querySelector('#gamesPanelContent .focused');
                 if (!f) return { found: false };
                 const fr = f.getBoundingClientRect();
-                return { found: true, inView: fr.top >= c.top - 1 && fr.bottom <= c.bottom + 1, fTop: fr.top, cTop: c.top, cBottom: c.bottom };`);
+                return { found: true, inView: fr.top >= c.top - 1 && fr.bottom <= c.bottom + 1, fTop: fr.top, cTop: c.top, cBottom: c.bottom,
+                         els: ${panelEls} };`);
             const ms = Date.now() - t0;
             expect(r2.found, 'no focused row in the DOM');
             expect(r2.inView, `the focused row is not visible: ${JSON.stringify(r2)}`);
             await shot(win, '03-games-deep');
-            return { ...r1, deepJumpMs: ms };
+            // Back up from deep in the list, a render per 250 items, then the same in the grid (a cover cell is ~4 elements).
+            const walkBack = `for (let i = 12000; i >= 0; i -= 250) { setGamesPanelFocusIndex(i); renderGamesPanel(); }
+                ${frames} renderGamesPanel(); ${frames} return ${panelEls};`;
+            const listBack = await ev(win, walkBack);
+            const grid = await ev(win, `
+                setGamesViewModeMap({ all: 'grid' }); setGamesPanelFocusIndex(0); renderGamesPanel(); ${frames}
+                const top = ${panelEls};
+                setGamesPanelFocusIndex(12000); renderGamesPanel(); ${frames} renderGamesPanel(); ${frames}
+                return { top, deep: ${panelEls} };`);
+            const gridBack = await ev(win, walkBack);
+            await ev(win, `setGamesViewModeMap({}); setGamesPanelFocusIndex(0); renderGamesPanel(); return 0;`);
+            const els = { list: { top: r1.els, deep: r2.els, back: listBack }, grid: { ...grid, back: gridBack } };
+            for (const [mode, counts] of Object.entries(els)) {
+                for (const [where, n] of Object.entries(counts)) {
+                    expect(n < GAMES_PANEL_MAX_ELEMENTS[mode], `${mode}, ${where}: ${n} elements in the panel (bound ${GAMES_PANEL_MAX_ELEMENTS[mode]})`);
+                }
+            }
+            return { rows: r1.rows, dom: r1.dom, deepJumpMs: ms, els };
+        },
+    },
+    {
+        // ▲ from the second grid row keeps the column: a top-row cell other than the first must scroll the chip row back into view too.
+        name: 'Games panel: in the ALL grid ▲ onto the top row (not its first cell) brings the chip row back into view',
+        async run(win, expect) {
+            await ev(win, `setGamesPanelMemory(null); openGamesPanel(); return 0;`);
+            await waitFor(win, `gamesPanelRetroUnified && gamesPanelRetroUnified.length > 15000`);
+            const frames = `await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));`;
+            const r = await ev(win, `
+                setGamesViewModeMap({ all: 'grid' }); setGamesPanelFocusIndex(0); renderGamesPanel(); ${frames}
+                const cols = gamesPanelGridCols;
+                setGamesPanelFocusIndex(40 * cols + 2); renderGamesPanel(); ${frames}
+                setGamesPanelFocusIndex(cols + 2); renderGamesPanel(); ${frames} // row by row back up: the second row at the top edge
+                const content = $('gamesPanelContent');
+                const chipRow = () => document.querySelector('#gamesPanelContent .games-filter').getBoundingClientRect();
+                const hiddenBefore = chipRow().bottom <= content.getBoundingClientRect().top + 1;
+                const pad = (b) => ({ buttons: Object.assign([], b), axes: [] });
+                handleGamesPanelInput(pad({}));
+                handleGamesPanelInput(pad({ [BTN.up]: { pressed: true } })); handleGamesPanelInput(pad({}));
+                ${frames}
+                return { cols, hiddenBefore, focus: gamesPanelFocusIndex, scrollTop: content.scrollTop,
+                    chipsShown: chipRow().top >= content.getBoundingClientRect().top - 1 };`);
+            await ev(win, `setGamesViewModeMap({}); closeGamesPanel(${FAKE_PAD}); setGamesPanelMemory(null); return 0;`);
+            expect(r.cols > 2, `grid columns: ${r.cols}`);
+            expect(r.hiddenBefore, `the chip row was in view on the second row already: ${JSON.stringify(r)}`);
+            expect(r.focus === 2, `▲ from the second row: focus ${r.focus} (expected 2)`);
+            expect(r.chipsShown && r.scrollTop === 0, `the top row's third cell left the chip row out of view: ${JSON.stringify(r)}`);
+            return r;
         },
     },
     {
@@ -391,6 +509,53 @@ const SCENARIOS = [
         },
     },
     {
+        // The header's download chips (renderer/home/download-status.js, the main side lib/downloads/download-activity.js): a row left
+        // of the clock with the controller badge, at most 3 chips + "+N", the bar's % / the sliding segment, a broken icon → the
+        // fallback icon; an empty push hides the row.
+        name: 'download chips: left of the clock, 3 + "+N", the % and the sliding bar, a broken icon falls back; an empty push hides them',
+        async run(win, expect) {
+            const items = [
+                { id: 'retroarch', kind: 'install', name: 'RetroArch', icon: 'assets/icons/retroarch.svg', pct: 42, state: 'active' },
+                { id: 'pcsx2', kind: 'update', name: 'PCSX2', icon: 'assets/icons/does-not-exist.svg', pct: null, state: 'active' },
+                { id: 'steam', kind: 'details', name: 'Steam', icon: 'assets/icons/steam.svg', pct: null, state: 'done' },
+                { id: 'melonds', kind: 'covers', name: 'melonDS', icon: '', pct: null, state: 'active' },
+            ];
+            await ev(win, `__e2e.emit('onDownloadActivity', { items: ${JSON.stringify(items)} }); return 0;`);
+            await sleep(400); // the icons load / fail, the bar's width transition
+            await shot(win, '01b-download-chips');
+            const r = await ev(win, `
+                const box = document.getElementById('downloadStatus');
+                const chips = [...box.querySelectorAll('.dl-chip')];
+                const clock = document.getElementById('clock').getBoundingClientRect();
+                const row = box.getBoundingClientRect();
+                return {
+                    hidden: box.hidden, ids: chips.map((c) => c.dataset.dl), more: (box.querySelector('.dl-more') || {}).textContent,
+                    label: chips[0].getAttribute('aria-label'), width: chips[0].querySelector('.dl-fill').style.width,
+                    sliding: chips.map((c) => c.querySelector('.dl-bar').classList.contains('sliding')),
+                    done: chips[2].classList.contains('done'), brokenIcon: chips[1].querySelector('.dl-icon').src.slice(0, 5),
+                    leftOfClock: row.right <= clock.left, sameLine: Math.abs((row.top + row.bottom) / 2 - (clock.top + clock.bottom) / 2) < 12,
+                    visible: row.width > 0 && getComputedStyle(box).display !== 'none',
+                };`);
+            expect(!r.hidden && r.visible, `the row is not shown: ${JSON.stringify(r)}`);
+            expect(JSON.stringify(r.ids) === JSON.stringify(['retroarch', 'pcsx2', 'steam']), `chips: ${JSON.stringify(r.ids)}`);
+            expect(r.more === '+1', `"+N": ${r.more}`);
+            expect(r.width === '42%' && /RetroArch/.test(r.label) && /42%/.test(r.label), `the % chip: ${r.width} / ${r.label}`);
+            expect(JSON.stringify(r.sliding) === JSON.stringify([false, true, false]), `sliding bars: ${JSON.stringify(r.sliding)}`);
+            expect(r.done, 'the finished chip is not marked done');
+            expect(r.brokenIcon === 'data:', `a broken icon did not fall back: ${r.brokenIcon}`);
+            await ev(win, `__e2e.emit('onDownloadActivity', { items: ${JSON.stringify(items)} }); return 0;`); // the next progress push
+            await sleep(300);
+            const again = await ev(win, `return document.querySelectorAll('#downloadStatus .dl-chip')[1].querySelector('.dl-icon').src.slice(0, 5);`);
+            expect(again === 'data:', `the next push put the broken icon back: ${again}`);
+            expect(r.leftOfClock && r.sameLine, `not in the clock's row, left of it: ${JSON.stringify(r)}`);
+            await ev(win, `__e2e.emit('onDownloadActivity', { items: [] }); return 0;`);
+            const gone = await ev(win, `const box = document.getElementById('downloadStatus');
+                return { hidden: box.hidden, chips: box.querySelectorAll('.dl-chip').length, display: getComputedStyle(box).display };`);
+            expect(gone.hidden && gone.chips === 0 && gone.display === 'none', `an empty push left: ${JSON.stringify(gone)}`);
+            return r;
+        },
+    },
+    {
         name: 'RetroArch card menu: "One entry per game" flips the retroOneVariant preference, its push toasts',
         async run(win, expect) {
             await ev(win, `openCardMenu('retroarch'); return 0;`);
@@ -415,7 +580,7 @@ const SCENARIOS = [
         name: 'RetroArch card menu: "Download missing covers" — the estimate per system, start every system, the job push, back',
         async run(win, expect) {
             const NES = 'Nintendo - Nintendo Entertainment System';
-            // anchored low, like next to a tile in the bottom row (sidebar-views.js openAnchoredCardMenu)
+            // anchored low, like next to a tile in the bottom row (sidebar-launcher-grid.js openAnchoredCardMenu)
             await ev(win, `const ov = $('cardMenuOverlay'); ov.style.setProperty('--pop-x', '700px'); ov.style.setProperty('--pop-y', '600px');
                 ov.classList.add('anchored'); openCardMenu('retroarch'); return 0;`);
             await waitFor(win, `cardMenu.isOpen() && cardMenuRootRows().some((r) => r.id === 'retroCovers')`);
@@ -1009,8 +1174,8 @@ const SCENARIOS = [
     },
     {
         // The emulator sections are built from the registry (melonDS is `background`
-        // → the panel opens without it, its rows pop in later), the launch goes over the shared IPC.
-        name: 'Games panel: registry-driven emulator sections + shared launch-emulator-game',
+        // → the panel opens without it, its rows pop in later), the launch goes over the one `launch-game` IPC.
+        name: 'Games panel: registry-driven emulator sections + the launch-game IPC with the emulator kind',
         async run(win, expect) {
             await ev(win, `setGamesPanelMemory(null); openGamesPanel(); return 0;`);
             await waitFor(win, `gamesPanelRows.some((r) => r.type === 'melonds-game')`);
@@ -1022,16 +1187,51 @@ const SCENARIOS = [
                 const sources = availableSources();
                 __e2e.calls.length = 0;
                 startGameLaunch({ ...EMULATOR_SOURCE_BY_TYPE['melonds-game'].launch(gamesPanelVisibleRows[0]), name: 'x', fromPanel: true });
-                const call = __e2e.calls.find((c) => c.name === 'launchEmulatorGame');
+                const call = __e2e.calls.find((c) => c.name === 'launchGame');
                 const launched = isLaunching;
                 endLaunching(); hideLoading();
                 return { pcsx2, melonds, sources, payload: call && call.args[0], launched };`);
             expect(r.pcsx2.rows === 30 && r.pcsx2.types.join() === 'pcsx2-game', `PCSX2: ${JSON.stringify(r.pcsx2)}`);
             expect(r.melonds.rows === 10 && r.melonds.types.join() === 'melonds-game', `melonDS: ${JSON.stringify(r.melonds)}`);
             expect(r.sources.includes('pcsx2') && r.sources.includes('melonds'), `chips: ${r.sources}`);
-            expect(r.payload && r.payload.source === 'melonds' && r.payload.path === '/nds/0.nds', `payload: ${JSON.stringify(r.payload)}`);
+            expect(r.payload && r.payload.kind === 'melonds' && r.payload.path === '/nds/0.nds', `payload: ${JSON.stringify(r.payload)}`);
             expect(r.launched, 'startGameLaunch did not start');
             return { pcsx2: r.pcsx2.rows, melonds: r.melonds.rows };
+        },
+    },
+    {
+        // A launch held because Heroic already runs (MangoHud / frame generation): the panel closed for the launch reopens on the held
+        // game, so the confirming ✕ sends the SAME game with `closeRunning` — not the home screen's focused one (2026-12-08, user test).
+        name: 'Games panel: a held launch (launcher restart) reopens the panel on the held game, ✕ there confirms it',
+        async run(win, expect) {
+            await ev(win, `setGamesPanelMemory(null); openGamesPanel(); return 0;`);
+            await waitFor(win, `gamesPanelRows.some((r) => r.source === 'gog')`);
+            const tap = `const pad = (b) => ({ buttons: Object.assign([], b), axes: [] });
+                __e2e.calls.length = 0;
+                handleGamesPanelInput(pad({})); handleGamesPanelInput(pad({ [BTN.cross]: { pressed: true } })); handleGamesPanelInput(pad({}));
+                const call = __e2e.calls.find((c) => c.name === 'launchGame');`;
+            const first = await ev(win, `
+                setGamesPanelSource('gog'); setGamesPanelFocusIndex(3); renderGamesPanel();
+                const key = gamesRowKey(gamesPanelVisibleRows[3]);
+                ${tap}
+                return { key, closed: !gamesPanel.isOpen(), payload: call && call.args[0] };`);
+            const held = { appId: first.key, launcherId: 'heroic', name: 'Heroic', appName: first.payload && first.payload.appName };
+            await ev(win, `__e2e.emit('onLauncherRestartNeeded', ${JSON.stringify(held)}); return 0;`);
+            await waitFor(win, `gamesPanel.isOpen() && gamesRowKey(gamesPanelVisibleRows[gamesPanelFocusIndex]) === ${JSON.stringify(first.key)}`);
+            const second = await ev(win, `
+                const toast = document.getElementById('status').textContent;
+                ${tap}
+                endLaunching(); hideLoading(); setGamesPanelMemory(null);
+                const queued = _toastQueue.map((t) => t.msg);
+                setToastQueue([]); dismissStatus(document.getElementById('status').textContent);
+                return { toast, queued, closed: !gamesPanel.isOpen(), payload: call && call.args[0] };`);
+            await waitFor(win, `!_toastActive`, 5000);
+            expect(first.closed && first.payload && first.payload.kind === 'heroic' && first.payload.closeRunning === false,
+                `first launch: ${JSON.stringify(first)}`);
+            expect(/HEROIC/.test(second.toast), `the restart toast: ${second.toast}`);
+            expect(second.closed && second.payload && second.payload.appName === first.payload.appName && second.payload.closeRunning === true,
+                `the confirming launch: ${JSON.stringify(second.payload)}`);
+            return { key: first.key, queued: second.queued };
         },
     },
     {
@@ -1140,7 +1340,7 @@ const SCENARIOS = [
                 __e2e.emit('onAppError', { appId: 'pcsx2-game-x', error: 'x', errorKey: 'err.flatpakNotInstalled', params: { app: 'net.pcsx2.PCSX2' } });
                 await new Promise((res) => setTimeout(res, 50));
                 const toast = document.getElementById('status').textContent;
-                const jumpArmed = Date.now() - launchErrorAt < LOG_JUMP_MS;
+                const jumpArmed = performance.now() - launchErrorAt < LOG_JUMP_MS;
                 openSettingsView('log');
                 await new Promise((res) => setTimeout(res, 150));
                 const out = { toast, jumpArmed, view: settingsView, zone: settingsZone,
@@ -1162,12 +1362,18 @@ const SCENARIOS = [
             await shot(win, '07b-diagnostics');
             const r = await ev(win, `
                 const first = document.querySelector('#settingsContent .settings-item.focused');
+                const rowTexts = [...document.querySelectorAll('#settingsContent .settings-item')].map((el) => el.textContent.trim());
+                const execRow = rowTexts.find((t) => t.startsWith(tr('sv.diagExecRate')));
+                const copiesRow = [...document.querySelectorAll('#settingsContent .settings-item')]
+                    .find((el) => el.textContent.trim().startsWith(tr('sv.diagInstalledCopies')));
+                const copies = copiesRow && { text: copiesRow.textContent.trim(), warn: !!copiesRow.querySelector('.tag-warn'),
+                    fix: rowTexts.find((t) => t.startsWith(tr('sv.copyWatcherScript')) && t.includes('sudo cp')) };
                 const pad = (b) => ({ buttons: Object.assign([], b), axes: [] });
                 handleSettingsInput(pad({}));                      // releasing the entering ✕
                 handleSettingsInput(pad({ 0: { pressed: true } })); // ✕ on the first row
                 await new Promise((res) => setTimeout(res, 150));
                 const call = __e2e.calls.find((c) => c.name === 'exportBugReport');
-                return { first: first && first.textContent.trim(), label: tr('sv.diagBugReport'), devices: call && Object.keys(call.args[0].devices),
+                return { first: first && first.textContent.trim(), label: tr('sv.diagBugReport'), execRow, copies, devices: call && Object.keys(call.args[0].devices),
                          monitors: call && call.args[0].devices.monitors.items.length };`);
             // the toast queue (a previous scenario's error toast may still be up) runs with the offscreen frames
             await waitFor(win, `document.getElementById('status').textContent.includes('bug-report-')`, 20000);
@@ -1176,6 +1382,11 @@ const SCENARIOS = [
             expect(r.devices && ['monitors', 'sinks', 'headsets', 'controllers', 'catalog', 'romAccess'].every((k) => r.devices.includes(k)),
                 `exportBugReport devices: ${JSON.stringify(r.devices)}`);
             expect(r.monitors > 0, 'the device lists went without their items');
+            // the spawn counts of `get-app-info` (fixture: 240 in 20 min) as one Version row
+            expect(/12/.test(r.execRow || '') && /ps, flatpak ps, pactl list/.test(r.execRow || ''), `the external-commands row: ${r.execRow}`);
+            // the installed copies (fixture: the /usr/local/bin watcher differs) — a warning badge + the row with its copy command
+            expect(r.copies && r.copies.warn && r.copies.fix && /\/usr\/local\/bin\/$/.test(r.copies.fix),
+                `the installed-copies rows: ${JSON.stringify(r.copies)}`);
             expect(/bug-report-2026-12-04_120000\.zip/.test(r.toast), `toast: ${r.toast}`);
             return r;
         },
@@ -1843,6 +2054,41 @@ const SIDEBAR_SCENARIOS = [
         },
     },
     {
+        // lib/launcher-list/launcher-install-state.js: main pushes `running-changed` with `missing: true` for a launcher whose program is gone.
+        name: 'sidebar: a launcher whose program is gone — "Not installed" tile, ✕ popup starts with its fix rows, Install opens the installer',
+        async run(win, expect) {
+            await ev(win, `__e2e.emit('onRunningChanged', launchers.map((l) => (l.id === 'pcsx2' ? { ...l, missing: true } : l))); return 0;`);
+            await ev(win, `sbState.section = 'launchers'; sbState.menuOpen = false; homeView.render();
+                const lines = sidebarGridLines([{ category: 'launcher' }, { category: 'emulator' }], launchers);
+                lines.forEach((ln, line) => ln.tiles.forEach((t, col) => { if (t.launcher && t.launcher.id === 'pcsx2') sbGridFocus.launchers = { line, col }; }));
+                homeView.render(); return 0;`);
+            await ev(win, `await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res))); return 0;`);
+            const tile = await ev(win, `
+                const c = document.querySelector('#sbView .sb-card.focused');
+                const icon = c && c.querySelector('.sb-card-icon');
+                return { missing: !!c && c.classList.contains('missing'), sub: c && c.querySelector('.sb-card-sub').textContent, text: tr('card.notInstalled'),
+                         label: c && c.getAttribute('aria-label'), opacity: icon ? parseFloat(getComputedStyle(icon).opacity) : 1,
+                         others: document.querySelectorAll('#sbView .sb-card.missing').length };`);
+            expect(tile.missing && tile.sub === tile.text && tile.others === 1, `the tile: ${JSON.stringify(tile)}`);
+            expect(tile.opacity < 0.6 && /PCSX2/.test(tile.label) && tile.label.includes(tile.text), `faded icon / label: ${JSON.stringify(tile)}`);
+            await ev(win, `sidebarViewFor('launchers').activate(); return 0;`);
+            await waitFor(win, `cardMenu.isOpen() && cardMenuActionRows()[0].id === 'installFlathub'`);
+            const rows = await ev(win, `return { page: cardMenuPage, rows: cardMenuActionRows().map((r) => r.id), focus: cardMenuFocus };`);
+            expect(rows.page === 'actions' && rows.rows.join() === 'installFlathub,setPath,launch,games,settings' && rows.focus === 0,
+                `fix rows first, Launch kept: ${JSON.stringify(rows)}`);
+            await shot(win, 'sidebar-06b-missing-launcher');
+            await ev(win, `handleCardMenuInput(${padFrame()}); handleCardMenuInput(${padFrame(0)}); return 0;`);
+            const inst = await ev(win, `return { menu: cardMenu.isOpen(), open: launcherInstall.isOpen(), entry: liEntry };`);
+            expect(!inst.menu && inst.open && inst.entry && inst.entry.id === 'pcsx2' && inst.entry.flathubId === 'net.pcsx2.PCSX2',
+                `the installer: ${JSON.stringify(inst)}`);
+            await ev(win, `launcherInstall.close(${FAKE_PAD});
+                __e2e.emit('onRunningChanged', launchers.map((l) => { const { missing, ...rest } = l; return rest; })); return 0;`);
+            const after = await ev(win, `return document.querySelectorAll('#sbView .sb-card.missing').length;`);
+            expect(after === 0, `still marked after the push without missing: ${after}`);
+            return { tile, rows: rows.rows };
+        },
+    },
+    {
         name: 'sidebar: Launchers grid (launchers + emulators) → ✕ popup → Settings ▸ → Category ▸ → set-launcher-category',
         async run(win, expect) {
             await ev(win, `sbState.section = 'launchers'; sbState.menuOpen = false; sbGridFocus.launchers = { line: 0, col: 0 }; homeView.render(); return 0;`);
@@ -2103,6 +2349,140 @@ const SIDEBAR_SCENARIOS = [
         },
     },
     {
+        // Settings → Appearance → "Game strip at the bottom" (`gameStripBottom`, renderer/sidebar/sidebar-game-page.js): the strip at the
+        // bottom with only the art above it; □ = the game's page (title art, buttons, stats card); ▼ = the details docked under it (no
+        // Launch / Back rows), ▲ on its first row = back up; ○ = back to the strip on the same game.
+        name: 'sidebar: game strip at the bottom — only the art + the game\'s name above the strip, □ = the game page, ▼ = the docked details, ▲ / ○ back',
+        async run(win, expect) {
+            const press = (b) => `homeView.handleInput(${padFrame(b)}); homeView.handleInput(${padFrame()});`;
+            await ev(win, `__e2e.emit('onPrefChanged', { key: 'gameStripBottom', ok: true, value: true });
+                sbState.section = 'games'; sbState.menuOpen = false; setButtonStates({}); sbGamesView.state.zone = 'strip';
+                sbGamesView.state.focus = sbGamesView.tiles().findIndex((t) => t.type === 'game' && t.entry.key === 'steam-game-2'); homeView.render(); return 0;`);
+            await waitFor(win, `document.querySelector('#sbView .sb-tile.selected.has-logo')`);
+            const strip = await ev(win, `const r = document.querySelector('#sbView .sb-strip').getBoundingClientRect();
+                const tile = document.querySelector('#sbView .sb-tile.selected'), cap = document.querySelector('#sbView .sb-tile-caption');
+                const t = tile.getBoundingClientRect(), c = cap.getBoundingClientRect(), bs = getComputedStyle(tile).boxShadow;
+                const sh = bs.match(/(-?[\\d.]+)px (-?[\\d.]+)px ([\\d.]+)px ([\\d.]+)px/);
+                return { layout: document.body.dataset.sbLayout, info: !!document.querySelector('#sbView .sb-game-info'), top: r.top, bottom: r.bottom,
+                    caption: cap.textContent, above: c.bottom <= t.top && Math.abs(c.left - t.left) < 1 && Math.abs(c.width - t.width) < 1 && c.top >= r.top,
+                    nameOnArt: getComputedStyle(tile.querySelector('.sb-tile-name')).display !== 'none',
+                    glow: !!sh && +sh[1] === 0 && +sh[2] === 0 && +sh[3] >= 12 && !bs.includes('px, '),
+                    hints: $('sbHints').textContent, down: (sbGamesView.move(0, 1) === null) && sbGamesView.state.zone === 'strip' };`);
+            expect(strip.layout === 'strip-bottom' && !strip.info && strip.top > HEIGHT * 0.5 && strip.bottom < HEIGHT - 80 && strip.down
+                && strip.caption === 'Ashen Frontier' && strip.above && !strip.nameOnArt && strip.glow
+                && /Játék oldala/.test(strip.hints), `the strip at the bottom: ${JSON.stringify(strip)}`);
+            await shot(win, 'sidebar-15-strip-bottom');
+            // □ = the page: the title art, the two buttons, the stats card (playtime + last played, achievements, screenshots).
+            await ev(win, `${press(2)} return 0;`);
+            await waitFor(win, `document.querySelector('#sbView .sb-page .sb-game-stats') && document.querySelectorAll('#sbView .sb-shot').length === 4`);
+            const page = await ev(win, `const main = document.querySelector('.sb-page-main').getBoundingClientRect();
+                const stats = document.querySelector('.sb-page .sb-game-stats').getBoundingClientRect();
+                return { layout: document.body.dataset.sbLayout, title: $('sbTitle').textContent, logo: !!document.querySelector('.sb-page-logo'),
+                    buttons: [...document.querySelectorAll('.sb-page .sb-btn')].map((b) => b.textContent.trim()), focused: !!document.querySelector('.sb-page .sb-btn.focused'),
+                    stats: document.querySelectorAll('.sb-page .sb-stat').length, mainBottom: main.bottom, statsLeft: stats.left, mainRight: main.right,
+                    statsBottom: stats.bottom, hints: $('sbHints').textContent, more: (document.querySelector('.sb-page-more') || {}).textContent };`);
+            expect(page.layout === 'game-page' && page.title === 'Játékok' && page.logo && page.buttons.length === 2 && page.focused && page.stats === 2,
+                `the page: ${JSON.stringify(page)}`);
+            expect(page.statsLeft >= page.mainRight && page.mainBottom < HEIGHT - 80 && page.statsBottom < HEIGHT - 80
+                && /Beállítások és részletek/.test(page.hints) && /Beállítások és részletek/.test(page.more), `the page layout: ${JSON.stringify(page)}`);
+            await shot(win, 'sidebar-16-game-page');
+            // ▶ ▶ = the first screenshot; ✕ = the zoomed viewer, as under the classic strip.
+            await ev(win, `${press(15)} ${press(15)} ${press(0)} return 0;`);
+            await waitFor(win, `shotViewer.isOpen()`);
+            await ev(win, `shotViewer.close(${FAKE_PAD}); homeView.handleInput(${padFrame()}); return 0;`);
+            // ▼ = the docked details: no Launch / Back rows, the first row focused, the facts on the right; the first screen moved away.
+            await ev(win, `${press(13)} return 0;`);
+            await waitFor(win, `gamesDetails.isOpen() && gameDetailsDocked && document.querySelector('#gamesDetailsContent .game-details-facts')`);
+            await animationsDone(win, '#gamesDetailsOverlay .settings-panel');
+            await animationsDone(win, '.sb-main');
+            const docked = await ev(win, `const box = $('gamesDetailsOverlay').getBoundingClientRect();
+                const rows = document.querySelector('#gamesDetailsContent > .game-details-actions').getBoundingClientRect();
+                const facts = document.querySelector('#gamesDetailsContent > .game-details').getBoundingClientRect();
+                return { ids: gameDetailsActions().map((a) => a.id), focus: gameDetailsFocus, left: box.left, rail: $('sbMenu').getBoundingClientRect().right,
+                    rowsRight: rows.right, factsLeft: facts.left, factsBottom: facts.bottom, view: getComputedStyle(document.querySelector('.sb-main')).opacity };`);
+            expect(!docked.ids.includes('launch') && !docked.ids.includes('back') && docked.ids[0] === 'pin' && docked.focus === 0,
+                `the docked rows: ${JSON.stringify(docked)}`);
+            expect(Math.abs(docked.left - docked.rail) <= 2 && docked.factsLeft >= docked.rowsRight && docked.factsBottom <= HEIGHT && docked.view === '0',
+                `the docked layout: ${JSON.stringify(docked)}`);
+            await shot(win, 'sidebar-17-game-page-details');
+            // ▲ on the first row = back up to the page; the held ▲ is not a home press.
+            await ev(win, `handleGameDetailsInput(${padFrame(12)}); homeView.handleInput(${padFrame(12)}); homeView.handleInput(${padFrame()}); return 0;`);
+            const up = await ev(win, `return { open: gamesDetails.isOpen(), page: sidebarGamePageOpen(), layout: document.body.dataset.sbLayout };`);
+            expect(!up.open && up.page && up.layout === 'game-page', `▲ back up: ${JSON.stringify(up)}`);
+            // ○ = back to the strip, the same game focused, the menu stays closed.
+            await ev(win, `handleHomeCircle(${padFrame(1)}); handleHomeCircle(${padFrame()}); return 0;`);
+            const back = await ev(win, `const t = sbGamesView.tiles()[sbGamesView.state.focus];
+                return { page: sidebarGamePageOpen(), menu: sbState.menuOpen, key: t && t.entry && t.entry.key, layout: document.body.dataset.sbLayout };`);
+            expect(!back.page && !back.menu && back.key === 'steam-game-2' && back.layout === 'strip-bottom', `○ back: ${JSON.stringify(back)}`);
+            await ev(win, `__e2e.emit('onPrefChanged', { key: 'gameStripBottom', ok: true, value: false }); return 0;`);
+            await waitFor(win, `document.querySelector('#sbView .sb-game-info') && document.body.dataset.sbLayout === ''`);
+            await waitFor(win, `!_toastActive`, 20000);
+            return { page: page.buttons, docked: docked.ids.length };
+        },
+    },
+    {
+        // The bottom strip's scrolling (renderer/sidebar/sidebar-strip-scroll.js): ▶ walks the selection to the strip's middle, then the
+        // tiles slide under it (the selection stays) until the last tile is in view, then the selection walks on; ◀ the same way back.
+        // And its backdrop (renderer/sidebar/sidebar-backdrop.js): a step fades the new art in over the old one.
+        name: 'sidebar: game strip at the bottom — the selection stops in the middle, the tiles slide under it until the end is in view; back the same; the backdrop cross-fades',
+        async run(win, expect) {
+            const arts = JSON.stringify(['dusk', 'carbon', 'aurora', 'ember', 'forest'].map((b) => path.join(root, 'test', 'fixtures', 'e2e-images', `${b}.svg`)));
+            await ev(win, `const arts = ${arts}; __e2e.overrides.getContinueGames = () => Array.from({ length: 14 }, (_, i) => ({ key: 'steam-game-' + (100 + i),
+                    name: 'Játék ' + i, cover: arts[i % arts.length], kind: 'steam', params: { appid: String(100 + i) } }));
+                __e2e.emit('onPrefChanged', { key: 'gameStripBottom', ok: true, value: true });
+                sbState.section = 'games'; sbState.menuOpen = false; setButtonStates({}); sbGamesView.state.zone = 'strip'; sbGamesView.state.focus = 0;
+                refreshSidebarGames(); return 0;`);
+            await waitFor(win, `document.querySelectorAll('#sbView .sb-strip-track .sb-tile').length === 15`);
+            // mid = the selected tile's middle − the strip's middle; lastRight = the view's right edge − the last tile's (< 0: not in view yet).
+            const at = `const strip = document.querySelector('#sbView .sb-strip'), r = strip.getBoundingClientRect();
+                const pad = parseFloat(getComputedStyle(strip).paddingRight), track = strip.querySelector('.sb-strip-track');
+                const sel = strip.querySelector('.sb-tile.selected').getBoundingClientRect(), last = [...track.children].pop().getBoundingClientRect();
+                return { focus: sbGamesView.state.focus, offset: Number(track.dataset.offset), mid: Math.round(sel.left + sel.width / 2 - (r.left + r.width / 2)),
+                    lastRight: Math.round(r.right - pad - last.right) };`;
+            const walk = async (button) => {
+                const states = [];
+                for (let i = 0; i < 14; i++) {
+                    const slides = await ev(win, `homeView.handleInput(${padFrame(button)}); homeView.handleInput(${padFrame()});
+                        return document.querySelector('#sbView .sb-strip-track').getAnimations().length;`);
+                    await animationsDone(win, '#sbView .sb-strip-track');
+                    states.push({ ...(await ev(win, at)), slides });
+                }
+                return states;
+            };
+            // Each state: at the start (offset 0) the selection is left of the middle; slid, but the end not in view → right in the middle;
+            // the end in view → right of the middle. A step that moves the track slides it (an animation), one that does not, does not.
+            const rule = (st) => (st.offset === 0 ? st.mid <= 1 : (st.lastRight < -1 ? Math.abs(st.mid) <= 1 : st.mid >= -1 && Math.abs(st.lastRight) <= 1));
+            const right = await walk(15);
+            const slid = right.filter((st, i) => st.offset !== (i ? right[i - 1].offset : 0));
+            expect(right.every(rule) && right.at(-1).focus === 14 && right.at(-1).offset > 0 && Math.abs(right.at(-1).lastRight) <= 1
+                && right.some((st) => st.offset > 0 && st.lastRight < -1) && slid.length > 3 && slid.every((st) => st.slides === 1)
+                && right.filter((st) => st.offset === 0).every((st) => st.slides === 0), `▶ through the strip: ${JSON.stringify(right)}`);
+            const left = await walk(14);
+            expect(left.every(rule) && left.at(-1).focus === 0 && left.at(-1).offset === 0 && left.some((st) => st.offset > 0 && st.lastRight < -1),
+                `◀ back: ${JSON.stringify(left)}`);
+            // The backdrop: a step fades the next game's art in over the old one (two layers, the new one animating), then only the new
+            // one is left; a burst of steps never piles up more than three layers.
+            const layers = `document.querySelectorAll('#sbBackdrop .sb-backdrop-layer')`;
+            await waitFor(win, `${layers}.length === 1`); // the walk's last fade over
+            const fade = await ev(win, `homeView.handleInput(${padFrame(15)}); homeView.handleInput(${padFrame()});
+                const l = [...${layers}]; return { n: l.length, fading: l.at(-1).getAnimations().length, under: l[0].style.backgroundImage };`);
+            await animationsDone(win, '#sbBackdrop .sb-backdrop-layer:last-child');
+            await waitFor(win, `${layers}.length === 1`);
+            const faded = await ev(win, `return document.querySelector('#sbBackdrop .sb-backdrop-layer').style.backgroundImage;`);
+            const burst = await ev(win, `let most = 0;
+                for (let i = 0; i < 6; i++) { homeView.handleInput(${padFrame(15)}); homeView.handleInput(${padFrame()}); most = Math.max(most, ${layers}.length); }
+                return most;`);
+            await waitFor(win, `${layers}.length === 1`);
+            expect(fade.n === 2 && fade.fading === 1 && /dusk\.svg/.test(fade.under) && /carbon\.svg/.test(faded) && burst === 3,
+                `the backdrop cross-fade: ${JSON.stringify({ fade, faded, burst })}`);
+            await ev(win, `delete __e2e.overrides.getContinueGames; __e2e.emit('onPrefChanged', { key: 'gameStripBottom', ok: true, value: false });
+                sbGamesView.state.focus = 0; refreshSidebarGames(); return 0;`);
+            await waitFor(win, `document.querySelector('#sbView .sb-game-info') && document.body.dataset.sbLayout === ''`);
+            await waitFor(win, `!_toastActive`, 20000);
+            return { steps: right.length + left.length, slides: slid.length };
+        },
+    },
+    {
         name: 'sidebar: more menu rows than the height (12 collections) → the rail scrolls the focused row into view; Content: Games makes a collection',
         async run(win, expect) {
             await ev(win, `
@@ -2146,7 +2526,7 @@ const SIDEBAR_SCENARIOS = [
 // An Electron upgrade can break this most silently (see "Preload and the sandbox" in docs/dev/architecture.md).
 async function checkRealPreload() {
     ipcMain.on('get-boot-state', (event) => {
-        event.returnValue = { safeMode: 'env' };
+        event.returnValue = { safeMode: 'env', configRecovery: { backupDate: '2026-12-07' } };
     });
     const w = new BrowserWindow({
         show: false, width: 400, height: 300,
@@ -2156,6 +2536,7 @@ async function checkRealPreload() {
     const r = await w.webContents.executeJavaScript(`({
         has: typeof window.launcher === 'object' && window.launcher !== null,
         safeMode: window.launcher && window.launcher.initialSafeMode,
+        configRecovery: window.launcher && window.launcher.initialConfigRecovery,
         fns: window.launcher ? Object.values(window.launcher).filter((v) => typeof v === 'function').length : 0,
         nodeLeak: typeof require !== 'undefined' || typeof process !== 'undefined',
     })`);
@@ -2173,6 +2554,9 @@ async function main() {
             details = await checkRealPreload();
             if (!details.has) failures.push('the real preload.js did not expose window.launcher');
             if (details.safeMode !== 'env') failures.push(`initialSafeMode: ${details.safeMode} (the sendSync boot-state did not arrive)`);
+            if (!details.configRecovery || details.configRecovery.backupDate !== '2026-12-07') {
+                failures.push(`initialConfigRecovery: ${JSON.stringify(details.configRecovery)} (the boot state's config rescue did not arrive)`);
+            }
             if (details.fns < 100) failures.push(`only ${details.fns} window.launcher functions`);
             if (details.nodeLeak) failures.push('require/process is visible in the renderer (contextIsolation is broken)');
         } catch (err) {
@@ -2211,10 +2595,11 @@ async function main() {
     }
 
     let before = 0; // the first scenario also sees the errors during loading
-    // The boot splash first, then the sidebar boot check (it expects the startup state), the shared infra, the rest of the sidebar.
+    // The boot splash first, then the sidebar boot check (it expects the startup state) + the idle home's animation guard, the shared
+    // infra, the rest of the sidebar, the performance guards last (the leak rounds would disturb the place memories the others expect).
     const [splash, ...shared] = SCENARIOS;
     const [sidebarBoot, ...sidebarRest] = SIDEBAR_SCENARIOS;
-    for (const sc of [splash, sidebarBoot, ...shared, ...sidebarRest]) {
+    for (const sc of [splash, sidebarBoot, IDLE_HOME_GUARD, ...shared, ...sidebarRest, ...PERF_GUARDS]) {
         const failures = [];
         const expect = (cond, msg) => { if (!cond) failures.push(msg); };
         const t0 = Date.now();

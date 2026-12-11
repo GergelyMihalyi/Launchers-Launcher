@@ -1,0 +1,202 @@
+/* styles/sidebar/08-sidebar-game-page.css — the GAME PAGE of the "game strip at the bottom" layout (renderer/sidebar/sidebar-game-page.js,
+   `body[data-sb-layout="game-page"]`): its first screen over the game's backdrop (the title art / name, subtitle and buttons bottom-left, the
+   stats card bottom-right, the "▼ more" cue) and its lower half — the shared details view DOCKED into the content area
+   (`#gamesDetailsOverlay.docked`, games-panel-details.js `open(entry, { docked: true })`): it slides up from below while the first screen
+   moves up and fades, so ▼ reads as scrolling the page. Only the details' frame is re-styled: its rows, sub-lists and facts render unchanged.
+   The pieces shared with the classic details (title, subtitle, buttons, stats card): 03-sidebar-selected-game.css. */
+
+/* --- The first screen --- */
+.sb-page {
+    position: relative;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    gap: 4rem;
+}
+
+.sb-page-main {
+    flex: 1;
+    min-width: 0;
+    max-width: 60rem;
+}
+
+.sb-page-head {
+    display: flex;
+    align-items: flex-end;
+}
+
+/* A text-less hero's title art (Steam `logo.png`, the RecompLauncher store's logo) in the name's place; it sits on the game art in every
+   colour scheme → a fixed dark shadow, like the strip tile's. */
+.sb-page-logo {
+    display: block;
+    max-width: min(100%, 38rem);
+    max-height: 15rem;
+    object-fit: contain;
+    object-position: left bottom;
+    filter: drop-shadow(0 0.125rem 0.75rem rgba(0, 0, 0, 0.6));
+}
+
+.sb-page-head.has-logo .sb-game-title {
+    display: none;
+}
+
+/* "▼ Settings and details": under the buttons, in the view's bottom padding (the hint row's line, left). */
+.sb-page-more {
+    position: absolute;
+    left: 0;
+    bottom: -4.5rem;
+    font-size: 1.25rem;
+    letter-spacing: 0.04em;
+    color: var(--sb-text-3);
+}
+
+body[data-sb-layout="game-page"] .sb-backdrop.active {
+    opacity: 1;
+}
+
+body[data-sb-layout="game-page"] .sb-backdrop.active::after {
+    background:
+        linear-gradient(90deg, color-mix(in srgb, var(--bg) 85%, transparent) 0%, color-mix(in srgb, var(--bg) 40%, transparent) 50%, color-mix(in srgb, var(--bg) 0%, transparent) 80%),
+        linear-gradient(0deg, color-mix(in srgb, var(--bg) 92%, transparent) 0%, color-mix(in srgb, var(--bg) 0%, transparent) 55%);
+}
+
+/* ▼: the first screen (with its header title — it would show through the docked title) moves up and fades while the docked details slide
+   in (a compositor transition — transform + opacity only). */
+body[data-sb-layout="game-page"] .sb-main {
+    transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+}
+
+body[data-sb-layout="game-page"]:has(#gamesDetailsOverlay.docked.visible) .sb-main {
+    transform: translateY(-35%);
+    opacity: 0;
+}
+
+/* --- The lower half: the details view docked next to the rail --- */
+#gamesDetailsOverlay.docked {
+    left: 6.5rem;
+    align-items: stretch;
+    justify-content: stretch;
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
+}
+
+#gamesDetailsOverlay.docked .settings-panel {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    padding: 3rem 5rem 2.25rem;
+    gap: 2rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    transform: translateY(100%);
+    transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+#gamesDetailsOverlay.docked.visible .settings-panel {
+    transform: none;
+}
+
+/* The clock + controller badge stay in the header line above it (as above the docked Settings). */
+body:has(#gamesDetailsOverlay.docked.visible):not(:has(.settings-overlay.visible:not(#gamesDetailsOverlay))) :is(.clock, .top-status) {
+    z-index: 215;
+}
+
+#gamesDetailsOverlay.docked .settings-panel-title {
+    height: 3rem;
+    display: flex;
+    align-items: center;
+    text-align: left;
+    font-size: 1.875rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    text-transform: none;
+    color: var(--text);
+}
+
+#gamesDetailsOverlay.docked .settings-list {
+    flex: 1 1 auto;
+    padding: 0.5rem;
+}
+
+/* The rows left (they alone scroll), the facts + description right; the page above already shows the art, so no cover and no blurred hero. */
+#gamesDetailsOverlay.docked #gamesDetailsContent:has(> .game-details-actions) {
+    display: grid;
+    grid-template-columns: minmax(0, 46rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0 5rem;
+}
+
+#gamesDetailsOverlay.docked #gamesDetailsContent > .game-details-actions {
+    grid-column: 1;
+    grid-row: 1;
+    min-height: 0;
+    margin-top: 0;
+    padding: 0.5rem;
+}
+
+#gamesDetailsOverlay.docked #gamesDetailsContent > .game-details {
+    grid-column: 2;
+    grid-row: 1;
+    font-size: 1.25rem;
+}
+
+#gamesDetailsOverlay.docked :is(.game-details-hero, .game-details-cover) {
+    display: none;
+}
+
+#gamesDetailsOverlay.docked .game-details-facts,
+#gamesDetailsOverlay.docked .game-details-source {
+    font-size: 1.125rem;
+}
+
+#gamesDetailsOverlay.docked .game-details-desc {
+    font-size: 1.125rem;
+    -webkit-line-clamp: 9;
+}
+
+/* A sub-list (cover picker, Proton switches, collections, versions) takes the whole box — kept to a readable column. */
+#gamesDetailsOverlay.docked #gamesDetailsContent:not(:has(> .game-details-actions)) {
+    max-width: 52rem;
+}
+
+#gamesDetailsOverlay.docked .settings-item {
+    flex: none;
+    min-height: 4rem;
+    padding: 1rem 1.375rem;
+    border: 0;
+    border-radius: 1rem;
+    font-size: 1.375rem;
+    letter-spacing: 0;
+    color: var(--sb-text-3);
+}
+
+#gamesDetailsOverlay.docked .settings-item.focused {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--text);
+    box-shadow: var(--focus-shadow);
+}
+
+#gamesDetailsOverlay.docked .settings-subhead {
+    padding: 0.75rem 0.25rem 0.25rem;
+    font-size: 1rem;
+    letter-spacing: 0.12em;
+    color: var(--sb-text-2);
+}
+
+/* The hint row like the home screen's (its filled button circles: 04-sidebar-grids.css, `data-pad` from renderSidebarHints). */
+#gamesDetailsOverlay.docked .settings-panel-hint {
+    justify-content: flex-end;
+    gap: 1rem 2.25rem;
+    font-family: var(--font-body);
+    font-size: 1.25rem;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--sb-text-3);
+}
+
+#gamesDetailsOverlay.docked .settings-panel-hint > span {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+}

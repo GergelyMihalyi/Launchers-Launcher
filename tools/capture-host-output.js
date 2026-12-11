@@ -3,8 +3,8 @@
 
 // Captures the REAL output of external commands as test fixtures.
 //
-// Why: the launcher's parsers (`pactl`, `kscreen-doctor`, Mutter `busctl`, `nmcli`, `bluetoothctl`,
-// `cec-ctl`, `flatpak`) can silently break on a distro/DE upgrade (the output format changes, the parser
+// Why: the launcher's parsers (`pactl`, `kscreen-doctor`, Mutter / BlueZ `busctl`, `nmcli`, `bluetoothctl`,
+// `cec-ctl`, `flatpak`, `systemd-run`) can silently break on a distro/DE upgrade (the output format changes, the parser
 // returns an empty list). The captured samples go under `test/fixtures/host-output/<probe>/<label>.txt`,
 // and `test/tools/capture-host-output.test.js` runs the parser on EACH of them — so a parser
 // change is checked against every distro output seen so far.
@@ -27,14 +27,19 @@ const { execFileSync } = require('child_process');
 const ROOT = path.join(__dirname, '..');
 const FIXTURE_DIR = path.join(ROOT, 'test', 'fixtures', 'host-output');
 
-const { parseSinks, parseMonitors, parsePairedMacs } = require('../lib/parse.js');
-const { parseMutterState } = require('../lib/output/displays-gnome.js');
-const { parseWifiList } = require('../lib/network/wifi.js');
+const { parseSinks } = require('../lib/output/audio-parse.js');
+const { parseSystemdVersion } = require('../lib/launch/launch-scope.js');
+const { parseMonitors } = require('../lib/output/monitor-parse.js');
+const { parsePairedMacs } = require('../lib/bluetooth/bt-info-parse.js');
+const { parseMutterState } = require('../lib/output/mutter-config.js');
+const { parseWifiList } = require('../lib/network/wifi-parse.js');
 const { splitAgentOutput, parseAgentSegment } = require('../lib/bluetooth/bt-agent-parse.js');
+const { parseBluezOutput, BUSCTL_ARGS: BLUEZ_OBJECTS_ARGS } = require('../lib/bluetooth/bluez-objects.js');
 const { parsePowerStatus, CEC_OSD_NAME } = require('../lib/output/cec.js');
 const {
-    parseFlatpakInstalledApps, parseFlatpakAppVersions, parseFlatpakPermissions, parseFlatpakSandboxes, parseVulkanLayerBranches,
-} = require('../lib/flatpak.js');
+    parseFlatpakInstalledApps, parseFlatpakAppVersions, parseFlatpakPermissions, parseFlatpakSandboxes,
+} = require('../lib/flatpak/flatpak-parse.js');
+const { parseVulkanLayerBranches } = require('../lib/flatpak/flatpak-vulkan-layer.js');
 
 const MUTTER = 'org.gnome.Mutter.DisplayConfig';
 
@@ -84,6 +89,12 @@ const PROBES = [
         },
     },
     {
+        // every BlueZ device in one system-bus call — the device lists and the controller-battery poll (lib/bluetooth/bluez-objects.js)
+        id: 'bluez-objects', cmd: 'busctl', args: BLUEZ_OBJECTS_ARGS, env: { LC_ALL: 'C' },
+        parse: (s) => parseBluezOutput(s).devices,
+        redact: redactBluezNames,
+    },
+    {
         // the start of an interactive session (the pairing agent, lib/bluetooth/bt-pair-session.js): stdin is held open for 2 s (the
         // agent registers meanwhile), then its EOF quits bluetoothctl — like the session's own end
         id: 'bluetoothctl-agent', cmd: 'sh', args: ['-c', 'sleep 2 | bluetoothctl'], env: { LC_ALL: 'C' },
@@ -95,6 +106,11 @@ const PROBES = [
         // `/dev/cec*` adapter exists — elsewhere `cec-ctl` fails and the probe is skipped. Harmless: it only asks.
         id: 'cec-power-status', cmd: 'cec-ctl', args: ['-s', '--playback', '-o', CEC_OSD_NAME, '-t0', '--give-device-power-status'],
         parse: (s) => { const st = parsePowerStatus(s); return st ? [st] : []; },
+    },
+    {
+        // the systemd version behind the launch scope's flags (lib/launch/launch-scope.js `--expand-environment=no` since 254)
+        id: 'systemd-run-version', cmd: 'systemd-run', args: ['--version'],
+        parse: (s) => { const v = parseSystemdVersion(s); return v ? [v] : []; },
     },
     {
         id: 'flatpak-list', cmd: 'flatpak', args: ['list', '--app', '--columns=application,name'],
@@ -121,7 +137,7 @@ const PROBES = [
         redact: (s) => s.replace(/\/(home|run\/media|media)\/[^/;\s]+/g, '/$1/USER'),
     },
     {
-        // the metadata of an emulator's RUNTIME: the VulkanLayer extension branch (lib/flatpak.js `createVulkanLayerExtension`)
+        // the metadata of an emulator's RUNTIME: the VulkanLayer extension branch (lib/flatpak/flatpak-vulkan-layer.js `createVulkanLayerExtension`)
         id: 'flatpak-runtime-metadata', cmd: 'flatpak', args: ['info', '--show-metadata'], env: { LC_ALL: 'C' },
         resolveArgs: () => {
             const app = pickFlatpakApp();
@@ -151,15 +167,27 @@ function pickFlatpakApp() {
     return apps.find((a) => known.has(a)) || apps[0] || null;
 }
 
-/** MAC addresses → deterministic alias (`02:00:00:00:00:01` …), keeping the letter case. */
+/**
+ * MAC addresses → deterministic alias (`02:00:00:00:00:01` …), keeping the letter case and the separator: `:` / `-`, and BlueZ's `_`
+ * (object paths `/org/bluez/hci0/dev_AA_BB_…`, PipeWire's `bluez_output.AA_BB_…`) — the same device gets the same alias in every form.
+ */
 function redactMacs(text) {
     const map = new Map();
-    return text.replace(/\b([0-9A-Fa-f]{2})(([:-])[0-9A-Fa-f]{2}){5}\b/g, (mac) => {
-        const key = mac.toUpperCase();
+    return text.replace(/(?<![0-9A-Fa-f])[0-9A-Fa-f]{2}([:_-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Fa-f])/g, (mac, sep) => {
+        const key = mac.toUpperCase().split(sep).join(':');
         if (!map.has(key)) map.set(key, map.size + 1);
         const n = map.get(key).toString(16).padStart(2, '0');
-        const out = `02:00:00:00:00:${n}`;
+        const out = ['02', '00', '00', '00', '00', n].join(sep);
         return mac === mac.toLowerCase() ? out.toLowerCase() : out.toUpperCase();
+    });
+}
+
+/** busctl JSON of BlueZ: every `Name` / `Alias` string (device names, the adapter's = the host name) → `Device-N` (same text → same alias). */
+function redactBluezNames(text) {
+    const map = new Map();
+    return text.replace(/("(?:Name|Alias)":\{"type":"s","data":)"((?:\\.|[^"\\])*)"/g, (_, head, value) => {
+        if (!map.has(value)) map.set(value, `Device-${map.size + 1}`);
+        return `${head}"${map.get(value)}"`;
     });
 }
 
@@ -254,4 +282,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids, redactBluetoothctlNames, osLabel };
+module.exports = { PROBES, FIXTURE_DIR, redact, redactMacs, redactNmcliSsids, redactBluetoothctlNames, redactBluezNames, osLabel };

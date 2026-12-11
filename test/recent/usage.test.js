@@ -6,9 +6,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-    createUsage, DERIVED_RECENT_TTL_MS, MAX_SESSION_MS, mergeRecentGameLists, withOwnLaunchTimes,
-} = require('../../lib/recent/usage.js');
+const { createUsage, MAX_SESSION_MS, mergeRecentGameLists, withOwnLaunchTimes } = require('../../lib/recent/usage.js');
 
 function fakeConfig(initial = {}) {
     const store = JSON.parse(JSON.stringify(initial));
@@ -233,20 +231,6 @@ test('nativeRecent — recordRecentGame still books, globalRecentGames merges bo
     assert.equal(config.store.recentGames.cemu[0].key, 'cemu-game-x');
 });
 
-test('nativeRecent — a closed session invalidates its read-time list (the appId convention)', () => {
-    let calls = 0;
-    const u = createUsage({
-        config: fakeConfig({}), fetchSteamRecent: () => [], fetchRetroarchRecent: () => [],
-        emulatorFetchers: { ryujinx: () => { calls++; return []; } },
-    });
-    u.derivedRecentGames('ryujinx');
-    u.derivedRecentGames('ryujinx');
-    assert.equal(calls, 1);
-    u.invalidateDerivedRecent('ryujinx-game-0100F2C0115B6000');
-    u.derivedRecentGames('ryujinx');
-    assert.equal(calls, 2);
-});
-
 test('mergeRecentGameLists — the extracted core of globalRecentGames, can be called on its own (for the main.js Lutris merge)', () => {
     const lists = [
         [{ key: 'a', name: 'A', lastLaunchedAt: '2026-01-01T00:00:00.000Z' }],
@@ -294,6 +278,51 @@ test('globalRecentGames — our own launch time is the floor of a derived entry 
     assert.equal(u.globalRecentGames(5).find((g) => g.key === 'steam-game-1').lastLaunchedAt, '2026-12-04T17:41:26.000Z');
 });
 
+test('globalRecentGames — RetroArch: the latest own launch is the floor of THAT ROM\'s history entry (the history was not rewritten)', () => {
+    // Real case (2026-12-08): Home Alone, already on top of RetroArch's history, launched again — RetroArch leaves the file (its mtime is
+    // the entry's time) as it was the day before, and a Heroic game launched in between stayed first.
+    const config = fakeConfig({
+        usage: { 'retroarch-game': { count: 9, lastLaunchedAt: '2026-12-07T19:55:46.007Z', path: '/nes/Home Alone.nes' } },
+        recentGames: { heroic: [{ key: 'heroic-game-x', name: 'X', lastLaunchedAt: '2026-12-08T10:00:00.000Z' }] },
+    });
+    const history = [
+        { key: 'retroarch:NES:Home Alone', name: 'Home Alone', kind: 'retroarch', params: { system: 'NES', path: '/nes/Home Alone.nes' },
+            lastLaunchedAt: '2026-12-07T19:55:46.481Z' },
+        { key: 'retroarch:MD:College Slam', name: 'College Slam', kind: 'retroarch', params: { system: 'MD', path: '/md/cs.zip#cs.gen' },
+            lastLaunchedAt: '2026-12-07T19:55:45.481Z' },
+    ];
+    const u = createUsage({ config, fetchSteamRecent: () => [], fetchRetroarchRecent: () => history });
+    assert.equal(u.globalRecentGames(3)[0].key, 'heroic-game-x', 'before the launch: the history time');
+    u.recordUsage('retroarch-game', undefined, '/nes/Home Alone.nes');
+    const out = u.globalRecentGames(3);
+    assert.deepEqual(out.map((g) => g.key), ['retroarch:NES:Home Alone', 'heroic-game-x', 'retroarch:MD:College Slam']);
+    assert.equal(config.store.usage['retroarch-game'].path, '/nes/Home Alone.nes');
+    assert.equal(config.store.usage['retroarch-game'].count, 10);
+});
+
+test('withOwnLaunchTimes — RetroArch: only the entry of the shared entry\'s `path` gets its time; no path / another kind → unchanged', () => {
+    const ra = (p) => ({ key: `retroarch:S:${p}`, kind: 'retroarch', params: { system: 'S', path: p }, lastLaunchedAt: '2026-01-01T00:00:00.000Z' });
+    const shared = { 'retroarch-game': { lastLaunchedAt: '2026-03-01T00:00:00.000Z', path: '/a' } };
+    const [a, b] = withOwnLaunchTimes([ra('/a'), ra('/b')], shared);
+    assert.equal(a.lastLaunchedAt, '2026-03-01T00:00:00.000Z');
+    assert.equal(b.lastLaunchedAt, '2026-01-01T00:00:00.000Z');
+    assert.equal(withOwnLaunchTimes([ra('/a')], { 'retroarch-game': { lastLaunchedAt: '2026-03-01T00:00:00.000Z' } })[0].lastLaunchedAt,
+        '2026-01-01T00:00:00.000Z', 'an entry booked before the path was kept');
+    const other = { ...ra('/a'), kind: 'steam' };
+    assert.equal(withOwnLaunchTimes([other], shared)[0], other);
+    const noParams = { key: 'retroarch:S:x', kind: 'retroarch', lastLaunchedAt: '2026-01-01T00:00:00.000Z' };
+    assert.equal(withOwnLaunchTimes([noParams], shared)[0], noParams);
+});
+
+test('withOwnLaunchTimes — our own fresher launch is a real time: an estimated RetroArch entry loses its `timeEstimated`', () => {
+    const est = { key: 'retroarch:S:/a', kind: 'retroarch', params: { system: 'S', path: '/a' }, lastLaunchedAt: '1970-01-01T00:00:00.001Z',
+        timeEstimated: true };
+    const [own] = withOwnLaunchTimes([est], { 'retroarch-game': { lastLaunchedAt: '2026-03-01T00:00:00.000Z', path: '/a' } });
+    assert.equal(own.lastLaunchedAt, '2026-03-01T00:00:00.000Z');
+    assert.equal('timeEstimated' in own, false);
+    assert.equal(withOwnLaunchTimes([est], {})[0], est, 'no own launch → the estimate stays');
+});
+
 test('withOwnLaunchTimes — the fresher time wins; no / older / broken own launch leaves the entry (the same object)', () => {
     const e = (key, at) => ({ key, name: key, lastLaunchedAt: at });
     const stale = e('a-game-1', '2026-01-01T00:00:00.000Z');
@@ -326,209 +355,6 @@ test('createUsage — exposes the favorites (lib/recent/favorite-games.js) on th
     assert.deepEqual(u.getFavoriteGames().map((f) => f.key), ['a']);
     assert.equal(typeof u.toggleFavoriteGame, 'function');
     assert.equal(typeof u.setFavoriteOrder, 'function');
-});
-
-test('derivedRecentGames — TTL cache: the second time it does not call fetch again', () => {
-    let steamCalls = 0;
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => { steamCalls++; return [{ key: `s${steamCalls}` }]; },
-        fetchRetroarchRecent: () => [],
-    });
-    assert.deepEqual(u.derivedRecentGames('steam'), [{ key: 's1' }]);
-    assert.deepEqual(u.derivedRecentGames('steam'), [{ key: 's1' }]); // cache
-    assert.equal(steamCalls, 1);
-
-    u.invalidateDerivedRecent();
-    assert.deepEqual(u.derivedRecentGames('steam'), [{ key: 's2' }]); // fresh fetch
-    assert.equal(steamCalls, 2);
-});
-
-test('derivedRecentGames — fetch error -> empty list, does not throw', () => {
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => { throw new Error('no Steam'); },
-        fetchRetroarchRecent: () => { throw new Error('no RetroArch'); },
-        emulatorFetchers: {
-            pcsx2: () => { throw new Error('no PCSX2'); },
-            rpcs3: () => { throw new Error('no RPCS3'); },
-            duckstation: () => { throw new Error('no DuckStation'); },
-        },
-    });
-    assert.deepEqual(u.derivedRecentGames('steam'), []);
-    assert.deepEqual(u.derivedRecentGames('retroarch'), []);
-    assert.deepEqual(u.derivedRecentGames('pcsx2'), []);
-    assert.deepEqual(u.derivedRecentGames('rpcs3'), []);
-    assert.deepEqual(u.derivedRecentGames('duckstation'), []);
-});
-
-test('DERIVED_RECENT_TTL_MS — a positive number (exported)', () => {
-    assert.ok(typeof DERIVED_RECENT_TTL_MS === 'number' && DERIVED_RECENT_TTL_MS > 0);
-});
-
-test('invalidateDerivedRecent(launcherId) — clears ONLY the given source, NOT the others', () => {
-    let steamCalls = 0;
-    let retroCalls = 0;
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => { steamCalls++; return [{ key: `s${steamCalls}` }]; },
-        fetchRetroarchRecent: () => { retroCalls++; return [{ key: `r${retroCalls}` }]; },
-    });
-    u.derivedRecentGames('steam');
-    u.derivedRecentGames('retroarch');
-    assert.equal(steamCalls, 1);
-    assert.equal(retroCalls, 1);
-
-    u.invalidateDerivedRecent('steam');
-    u.derivedRecentGames('steam');
-    u.derivedRecentGames('retroarch');
-    assert.equal(steamCalls, 2, 'the steam source got a fresh fetch');
-    assert.equal(retroCalls, 1, 'the retroarch source was NOT queried again — it is still in the TTL window');
-});
-
-test('invalidateDerivedRecent — the appId conventions of spawnGame are merged correctly for the derived source', () => {
-    let pcsx2Calls = 0;
-    let retroCalls = 0;
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => [],
-        fetchRetroarchRecent: () => { retroCalls++; return []; },
-        emulatorFetchers: {
-            pcsx2: () => { pcsx2Calls++; return []; },
-        },
-    });
-    u.derivedRecentGames('pcsx2');
-    u.derivedRecentGames('retroarch');
-    assert.equal(pcsx2Calls, 1);
-    assert.equal(retroCalls, 1);
-
-    // Game-level appId (`<launcherId>-game-<id>`) -> merged into the matching source.
-    u.invalidateDerivedRecent('pcsx2-game-42');
-    u.derivedRecentGames('pcsx2');
-    u.derivedRecentGames('retroarch');
-    assert.equal(pcsx2Calls, 2);
-    assert.equal(retroCalls, 1, 'retroarch stayed untouched');
-
-    // RetroArch's special 'retroarch-game' literal -> 'retroarch' source.
-    u.invalidateDerivedRecent('retroarch-game');
-    u.derivedRecentGames('retroarch');
-    assert.equal(retroCalls, 2);
-});
-
-test('invalidateDerivedRecent — an appId without a read-time list (e.g. Heroic/Dolphin) invalidates NOTHING', () => {
-    let steamCalls = 0;
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => { steamCalls++; return []; },
-        fetchRetroarchRecent: () => [],
-    });
-    u.derivedRecentGames('steam');
-    assert.equal(steamCalls, 1);
-
-    u.invalidateDerivedRecent('heroic-game-SomeGame');
-    u.invalidateDerivedRecent('dolphin-game-SMNP77');
-    u.invalidateDerivedRecent(null);
-    u.derivedRecentGames('steam');
-    assert.equal(steamCalls, 1, 'none of the non-derived appIds affects the steam cache');
-});
-
-test('invalidateDerivedRecent() — without an argument (backward compatible) clears ALL 6 sources', () => {
-    let steamCalls = 0;
-    let retroCalls = 0;
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => { steamCalls++; return []; },
-        fetchRetroarchRecent: () => { retroCalls++; return []; },
-    });
-    u.derivedRecentGames('steam');
-    u.derivedRecentGames('retroarch');
-    u.invalidateDerivedRecent();
-    u.derivedRecentGames('steam');
-    u.derivedRecentGames('retroarch');
-    assert.equal(steamCalls, 2);
-    assert.equal(retroCalls, 2);
-});
-
-// Stale-while-revalidate background refresh.
-const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
-// The background refresh timer may be late during the parallel full test run — instead of a fixed
-// wait we wait for the condition (with an upper bound), so the test is not timing-dependent.
-async function waitFor(cond, timeoutMs = 2000) {
-    const until = Date.now() + timeoutMs;
-    while (!cond()) {
-        if (Date.now() > until) throw new Error('waitFor: timeout');
-        await tick(5);
-    }
-}
-
-test('derivedRecentGames — backgroundSources: does NOT call a sync fetch, returns the old list, then refreshes in the background + signals once', async () => {
-    let ppCalls = 0;
-    let dsCalls = 0;
-    let changed = 0;
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => [{ key: 'steam' }],
-        fetchRetroarchRecent: () => [],
-        emulatorFetchers: {
-            ppsspp: () => { ppCalls++; return [{ key: 'pp' }]; },
-            duckstation: async () => { dsCalls++; return [{ key: 'ds' }]; }, // a Promise is fine
-        },
-        backgroundSources: ['ppsspp', 'duckstation'],
-        onDerivedChanged: () => { changed++; },
-    });
-    assert.deepEqual(u.derivedRecentGames('ppsspp'), []); // no data yet, does not block
-    assert.deepEqual(u.derivedRecentGames('duckstation'), []);
-    assert.deepEqual(u.derivedRecentGames('steam'), [{ key: 'steam' }]); // non-background source: synchronous
-    assert.equal(ppCalls, 0);
-    await waitFor(() => changed >= 1);
-    assert.equal(ppCalls, 1);
-    assert.equal(dsCalls, 1);
-    assert.equal(changed, 1, 'the two changes are a single signal');
-    assert.deepEqual(u.derivedRecentGames('ppsspp'), [{ key: 'pp' }]);
-    assert.deepEqual(u.derivedRecentGames('duckstation'), [{ key: 'ds' }]);
-    assert.equal(ppCalls, 1, 'fresh cache → no new fetch');
-});
-
-test('derivedRecentGames — backgroundSources: a repeated call during the pending period does not reschedule, an unchanged list does not signal', async () => {
-    let calls = 0;
-    let changed = 0;
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => [],
-        fetchRetroarchRecent: () => [],
-        emulatorFetchers: {
-            pcsx2: () => { calls++; return [{ key: 'p' }]; },
-        },
-        backgroundSources: ['pcsx2'],
-        onDerivedChanged: () => { changed++; },
-    });
-    u.derivedRecentGames('pcsx2');
-    u.derivedRecentGames('pcsx2');
-    u.globalRecentGames();
-    await waitFor(() => changed >= 1);
-    assert.equal(calls, 1);
-    assert.equal(changed, 1);
-    u.invalidateDerivedRecent('pcsx2');
-    assert.deepEqual(u.derivedRecentGames('pcsx2'), [{ key: 'p' }]); // stale value at once
-    await waitFor(() => calls >= 2);
-    await tick(20); // let the running refresh round finish (so a possible false signal would show)
-    assert.equal(calls, 2);
-    assert.equal(changed, 1, 'the same list → no new signal');
-});
-
-test('derivedRecentGames — backgroundSources: fetch error → empty list, does not throw', async () => {
-    const u = createUsage({
-        config: fakeConfig({}),
-        fetchSteamRecent: () => [],
-        fetchRetroarchRecent: () => [],
-        emulatorFetchers: {
-            rpcs3: () => { throw new Error('no RPCS3'); },
-        },
-        backgroundSources: ['rpcs3'],
-    });
-    assert.deepEqual(u.derivedRecentGames('rpcs3'), []);
-    await tick(20);
-    assert.deepEqual(u.derivedRecentGames('rpcs3'), []);
 });
 
 test('todayPlaytimeMs — session lengths accumulate onto today; a record with an old date starts from 0', () => {

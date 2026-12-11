@@ -96,6 +96,32 @@ test('lookup — 404 is an empty listing (stored); a rate limit / network error 
     assert.equal(api.calls.length, 3);
 });
 
+test('lookup — a stale listing whose refresh failed is read once, not per cover; past the retry pause the API is asked again', async () => {
+    const dir = tmpDir('gl-lti-');
+    let t = 1_000_000;
+    const url = `${API}/Nintendo_-_Nintendo_64/git/trees/master:Named_Boxarts`;
+    await createLibretroThumbIndex({ download: fakeApi({ [url]: tree([['Old (USA).png', 1]]) }).download, dir, now: () => t })
+        .lookup('Nintendo - Nintendo 64');
+    t += LIBRETRO_INDEX_TTL_MS + 1;
+    const down = fakeApi({ [url]: 403 });
+    const idx = createLibretroThumbIndex({ download: down.download, dir, now: () => t });
+    const reads = [];
+    const readFile = fs.promises.readFile;
+    fs.promises.readFile = function (...args) { reads.push(String(args[0])); return readFile.apply(this, args); };
+    try {
+        const first = await idx.lookup('Nintendo - Nintendo 64');
+        assert.equal(await idx.lookup('Nintendo - Nintendo 64'), first);
+        assert.equal(await idx.lookup('Nintendo - Nintendo 64'), first);
+        assert.equal(down.calls.length, 1);
+        assert.equal(reads.filter((p) => p.endsWith('Nintendo_-_Nintendo_64.json')).length, 1, 'the stored listing is read once');
+        t += 16 * 60 * 1000;
+        assert.ok((await idx.lookup('Nintendo - Nintendo 64')).lookup.names.has('Old (USA)'));
+        assert.equal(down.calls.length, 2);
+    } finally {
+        fs.promises.readFile = readFile;
+    }
+});
+
 test('lookup — MAME 2003-Plus reads the MAME repo', async () => {
     const api = fakeApi({ [`${API}/MAME/git/trees/master:Named_Boxarts`]: tree([['Galaga (Namco rev. B).png', 1]]) });
     const idx = createLibretroThumbIndex({ download: api.download, dir: tmpDir('gl-lti-') });

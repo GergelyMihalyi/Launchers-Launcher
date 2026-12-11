@@ -6,9 +6,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 
 const {
     EMULATOR_REGISTRY, STORE_SOURCE_IDS, GAMES_SOURCE_IDS, DERIVED_RECENT_IDS, launchParamsFor,
@@ -54,13 +51,4 @@ test('launchParamsFor — the first field raw, the others || null', () => {
     assert.deepEqual(launchParamsFor(byId('rpcs3'), { titleId: 'BLUS30001', path: '/x' }), { titleId: 'BLUS30001' });
     // A missing first field is NOT normalized to null (the main-side validation rejects it).
     assert.deepEqual(launchParamsFor(byId('pcsx2'), {}), { path: undefined, serial: null });
-});
-
-test('in a browser (without module) it writes the globals onto window', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', '..', 'shared', 'launcher-registry.js'), 'utf8');
-    const window = {};
-    vm.runInNewContext(src, { window });
-    assert.ok(Array.isArray(window.EMULATOR_REGISTRY));
-    assert.equal(window.EMULATOR_REGISTRY.length, EMULATOR_REGISTRY.length);
-    assert.equal(typeof window.launchParamsFor, 'function');
 });

@@ -1,6 +1,6 @@
 'use strict';
 
-// tools/new-emulator.js — the skeleton generator. It builds the plan on a temporary copy of the REAL
+// tools/new-emulator/new-emulator.js (+ its templates, emulator-templates.js) — the skeleton generator. It builds the plan on a temporary copy of the REAL
 // target files (so the anchors are tested on today's structure — if someone rewrites a target
 // file, this test speaks up, instead of it surfacing when the next emulator is added).
 
@@ -11,18 +11,18 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 const { tmpDir } = require('../helpers/fs.js');
-const gen = require('../../tools/new-emulator.js');
+const gen = require('../../tools/new-emulator/new-emulator.js');
 
 const root = path.join(__dirname, '..', '..');
 const TARGETS = [
-    'shared/launcher-registry.js', 'lib/scan/scan-sources.js', 'lib/ipc/games-ipc.js', 'renderer/i18n/i18n-hu.js', 'renderer/i18n/i18n-en.js',
+    'shared/launcher-registry.js', 'lib/scan/scan-sources.js', 'lib/games/game-loaders.js', 'renderer/i18n/i18n-hu.js', 'renderer/i18n/i18n-en.js',
 ];
 const OPTS = { id: 'citron', name: 'Citron', flatpak: 'org.citron_emu.Citron', exts: ['.nsp', '.xci'] };
 
-// Parses `rel` as what it is: a renderer/ file is an ES module (node --check on stdin), the rest a classic script / commonjs.
+// Parses `rel` as what it is: a renderer/ or shared/ file is an ES module (node --check on stdin), the rest commonjs.
 function assertParses(dir, rel) {
     const src = fs.readFileSync(path.join(dir, rel), 'utf8');
-    if (rel.startsWith('renderer/')) {
+    if (rel.startsWith('renderer/') || rel.startsWith('shared/')) {
         assert.doesNotThrow(() => execFileSync(process.execPath, ['--input-type=module', '--check'], { input: src, stdio: 'pipe' }), rel);
     } else {
         assert.doesNotThrow(() => new vm.Script(src, { filename: rel }), rel);
@@ -62,7 +62,7 @@ test('planNewEmulator — every anchor is present in today\'s target files; the 
     for (const f of [...TARGETS.filter((t) => t.endsWith('.js')), ...created]) assertParses(dir, f);
     const reg = fs.readFileSync(path.join(dir, 'shared', 'launcher-registry.js'), 'utf8');
     assert.match(reg, /id: 'citron', name: 'Citron', chip: 'CITRON'/);
-    assert.match(fs.readFileSync(path.join(dir, 'lib/ipc/games-ipc.js'), 'utf8'), /'citron', 'custom', 'melonds',/);
+    assert.match(fs.readFileSync(path.join(dir, 'lib/games/game-loaders.js'), 'utf8'), /'citron', 'custom', 'melonds',/);
     assert.match(fs.readFileSync(path.join(dir, 'renderer/i18n/i18n-en.js'), 'utf8'), /'err\.citronMissingPath': 'Missing Citron ROM path',/);
 });
 
@@ -100,13 +100,22 @@ test('planNewEmulator — the generated emulator works on a copy of lib/: descri
     assert.deepEqual(readRomDirs('citron', [configRoot, [gameFolder]]).map((d) => d.dir), [gameFolder]);
 });
 
+test('planNewEmulator — the tables the generated emulator still misses are on the printed list (no test trips on the skeleton itself)', () => {
+    const plan = gen.planNewEmulator(OPTS, copyRoot());
+    const library = plan.creates.find((c) => c.file === 'lib/launchers/citron-library.js').content;
+    // test/games/art-origin.test.js scans comments too: a call-shaped TODO would demand a CACHE_ORIGINS row before there is a folder
+    assert.doesNotMatch(library, /createCoverStore\('citron'/);
+    const steps = gen.manualSteps(OPTS).join('\n');
+    for (const table of ['VULKAN_TARGETS', 'CACHE_ORIGINS', 'SAVE_SOURCE_DEFS', 'EMU_SYSTEMS']) assert.match(steps, new RegExp(table));
+});
+
 test('planNewEmulator — already existing id / missing anchor: does not write, gives an error', () => {
     const dir = copyRoot();
     assert.match(gen.planNewEmulator({ ...OPTS, id: 'pcsx2' }, dir).errors.join(), /such an id already exists/);
-    const f = path.join(dir, 'lib/ipc/games-ipc.js');
+    const f = path.join(dir, 'lib/games/game-loaders.js');
     fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace("'custom', 'melonds',", "'melonds', 'custom',"));
     const res = gen.planNewEmulator(OPTS, dir);
     assert.equal(res.ok, false);
-    assert.match(res.errors.join(), /anchor not found \(lib\/ipc\/games-ipc\.js\)/);
+    assert.match(res.errors.join(), /anchor not found \(lib\/games\/game-loaders\.js\)/);
     assert.equal(fs.existsSync(path.join(dir, 'lib/launchers/citron-library.js')), false);
 });

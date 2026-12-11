@@ -10,6 +10,10 @@ const path = require('node:path');
 const { tmpDir, mkdirp, writeFile } = require('../helpers/fs.js');
 const { buildFakePs2Bios } = require('../helpers/fixtures.js');
 const { createEmuSeeder, newestPs2Bios } = require('../../lib/emu-setup/emu-seeds.js');
+const { scanBiosFolder } = require('../../lib/emu-setup/bios-folder-scan.js');
+
+// the scan child's BIOS walk, in-process here
+const scanFolder = async (dir) => scanBiosFolder(dir);
 const { iniValue } = require('../../lib/emu-config/ini-text.js');
 
 function fakeConfig(initial = {}) {
@@ -26,7 +30,9 @@ function setup(extra = {}) {
     const roots = { duckstation: () => r('duck'), pcsx2: () => r('pcsx2'), retroarch: () => r('ra'), ryujinx: () => r('ryu'), cemuData: () => r('cemu') };
     const config = fakeConfig({ romRoot, ...extra });
     const lines = [];
-    const seeder = createEmuSeeder({ config, roots, getAddedIds: () => ['pcsx2', 'duckstation'], log: (m) => lines.push(m) });
+    const seeder = createEmuSeeder({
+        config, roots, getAddedIds: () => ['pcsx2', 'duckstation'], log: (m) => lines.push(m), scanUserBios: scanFolder, scanOwnBios: scanFolder,
+    });
     return { base, romRoot, roots, r, config, seeder, lines };
 }
 
@@ -66,8 +72,8 @@ test('seedIfMissing — an emulator without a seed, and no game folder: still a 
 
 test('newestPs2Bios — only top-level PS2 images count; none → null', async () => {
     const dir = tmpDir();
-    assert.equal(await newestPs2Bios(dir), null);
+    assert.equal(await newestPs2Bios(dir, scanFolder), null);
     writeFile(dir, 'a.bin', buildFakePs2Bios('0170EC20030227'));
     writeFile(dir, 'sub/b.bin', buildFakePs2Bios('0250EC20100415'));
-    assert.equal(await newestPs2Bios(dir), 'a.bin');
+    assert.equal(await newestPs2Bios(dir, scanFolder), 'a.bin');
 });

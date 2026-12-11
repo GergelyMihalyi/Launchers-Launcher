@@ -1,17 +1,21 @@
 // The Games panel's filter popup (△ Triangle): the facet filter (platform / genre / players / not played yet — its state and matching:
 // games-panel-facets.js), which launchers appear in the ALL view (`gamesHiddenSources` config key) and the hidden games (`hiddenGames`). The
-// popup uses the shared `createOverlay` (renderer/util.js). Background: docs/dev/games-panel.md#filters-platform-genre-players-not-played-yet
+// popup uses the shared `createOverlay` (renderer/controller/overlay-lifecycle.js). Background: docs/dev/games-panel.md#filters-platform-genre-players-not-played-yet
 
 import { BTN, edge, edgeRepeat, navList, stepIndex } from '../controller/controller-edge.js';
 import { btnIcon } from '../controller/controller-labels.js';
+import { createOverlay } from '../controller/overlay-lifecycle.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
 import { settingsSwitch } from '../settings/settings-toggle.js';
-import { $, createOverlay, esc, safeHtml } from '../util.js';
+import { $, safeHtml, rawHtml } from '../util.js';
 import { filterChipLabel, filterableSources, filteredGamesRows } from './games-panel-chips.js';
-import { FACET_FILTER_NONE, currentFacetFilter, facetCounts, facetOptions, facetValueLabel, gamesFacetData, gamesFacetFilter, isFacetFilterActive, storeGamesFacetFilter } from './games-panel-facets.js';
+import {
+    FACET_FILTER_NONE, currentFacetFilter, facetCounts, facetOptions, facetValueLabel, gamesFacetData, gamesFacetFilter,
+    isFacetFilterActive, storeGamesFacetFilter,
+} from './games-panel-facets.js';
 import { renderGamesPanel } from './games-panel-render.js';
-import { gamesPanel, gamesPanelRetroUnified, gamesPanelSource, gamesPanelSystem, gamesPanelSystemGames, gamesSortStats, setGamesPanelFocusIndex, setGamesPanelPendingFocusKey } from './games-panel.js';
+import { gamesPanel, gamesPanelRetroUnified, gamesPanelSource, gamesPanelSystem, gamesPanelSystemGames, gamesSortStats, moveGamesFocusToTop } from './games-panel.js';
 
 // Source filter popup (△ Triangle): which launchers should NOT appear in the ALL (mixed) view. Only narrows the ALL aggregation — the source's
 // own chip (L2/R2 cycle) and the "Open games" quick-menu row still reach it. Persistent (`gamesHiddenSources` config key).
@@ -22,8 +26,6 @@ export function setGamesHiddenSources(v) { gamesHiddenSources = v; }
 // Individually hidden games (`hiddenGames` config key: favorite keys). The Set is ALWAYS recreated on change (the ALL list's memo watches
 // identity). `gamesShowHidden` = whether the panel should show the hidden ones (marked) in this run — needed for restoring.
 export let gamesHiddenGames = new Set();
-/** @param {typeof gamesHiddenGames} v */
-export function setGamesHiddenGames(v) { gamesHiddenGames = v; }
 export let gamesShowHidden = false;
 
 // "NEW" badge: the keys of the games that appeared in the last 7 days and were not launched yet (main's `note-games-seen` response).
@@ -123,7 +125,7 @@ export function refreshGamesFilterPopup() {
     renderGamesFilter();
 }
 
-// The filter popup — lifecycle on the shared `createOverlay` (renderer/util.js).
+// The filter popup — lifecycle on the shared `createOverlay` (renderer/controller/overlay-lifecycle.js).
 export const gamesFilter = createOverlay({
     elementId: 'gamesFilterOverlay',
     // The popup must not take the opening Triangle as an immediate close while it is still held.
@@ -136,10 +138,10 @@ export const gamesFilter = createOverlay({
         gamesFilterFocusIndex = 0;
         $('gamesFilterTitle').textContent = tr('games.filterTitle');
         $('gamesFilterHint').innerHTML =
-            `<span>▲▼ ${esc(tr('hint.nav'))}</span>`
-            + `<span>◀▶ ${esc(tr('settings.hintChange'))}</span>`
-            + `<span>${btnIcon('confirm')} ${esc(tr('hint.select'))}</span>`
-            + `<span>${btnIcon('back')} / ${btnIcon('menu')} ${esc(tr('hint.close'))}</span>`;
+            safeHtml`<span>▲▼ ${tr('hint.nav')}</span>`
+            + safeHtml`<span>◀▶ ${tr('settings.hintChange')}</span>`
+            + safeHtml`<span>${rawHtml(btnIcon('confirm'))} ${tr('hint.select')}</span>`
+            + safeHtml`<span>${rawHtml(btnIcon('back'))} / ${rawHtml(btnIcon('menu'))} ${tr('hint.close')}</span>`;
         refreshGamesFilterPopup();
     },
     onClose: () => renderGamesPanel(),
@@ -152,19 +154,18 @@ export function closeGamesFilter(gp) { gamesFilter.close(gp); }
 /** A new facet filter: the panel's list restarts at the top (its rows changed), the popup recounts. */
 export function setGamesFacetFilter(next) {
     storeGamesFacetFilter(isFacetFilterActive(next) ? Object.freeze({ ...next }) : FACET_FILTER_NONE);
-    setGamesPanelFocusIndex(0);
-    setGamesPanelPendingFocusKey(null);
+    moveGamesFocusToTop();
     refreshGamesFilterPopup();
 }
 
 /** ◀▶ (`wrap` false: stops at the ends) / ✕ (`wrap` true) on a row. */
-function stepGamesFilterRow(row, d, wrap) {
+function stepGamesFilterRow(row, dir, wrap) {
     if (!row) return;
     if (row.kind === 'facet') {
         const options = facetOptions(row.dim, gamesFilterCounts, currentFacetFilter());
         const i = Math.max(0, options.indexOf(gamesFacetFilter[row.dim]));
         const n = options.length;
-        const next = options[wrap ? (((i + d) % n) + n) % n : Math.max(0, Math.min(n - 1, i + d))];
+        const next = options[wrap ? (((i + dir) % n) + n) % n : Math.max(0, Math.min(n - 1, i + dir))];
         if (next !== gamesFacetFilter[row.dim]) setGamesFacetFilter({ ...gamesFacetFilter, [row.dim]: next });
         return;
     }
@@ -187,8 +188,8 @@ function gamesFilterCountTag(n) {
 
 function gamesFilterRowHtml(row, focused) {
     const cls = `settings-item settings-row${focused ? ' focused' : ''}`;
-    const line = (label, end) => `<div class="${cls}"><span class="settings-row-main">`
-        + safeHtml`<span class="settings-row-label">${label}</span>` + `${end}</span></div>`;
+    const line = (label, end) => safeHtml`<div class="${cls}"><span class="settings-row-main">`
+        + safeHtml`<span class="settings-row-label">${label}</span>` + safeHtml`${rawHtml(end)}</span></div>`;
     const counts = gamesFilterCounts;
     if (row.kind === 'facet') {
         const value = gamesFacetFilter[row.dim];

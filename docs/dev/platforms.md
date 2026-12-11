@@ -72,6 +72,10 @@ before chasing one.
   `ID_LIKE` containing `fedora`, which `distro_id()` maps to `fedora`), Arch (pacman). The Debian 13 packaged Node is 20.x,
   below `engines.node`, so the installer fetches an official Node into `~/.local/share/launchers-launcher/node` (no sudo).
   `LAUNCHERS_LAUNCHER_OS_RELEASE` overrides the os-release for tests.
+- **KDE means Plasma 6.** The KWin scripts call Plasma 6's API (`workspace.windowList()`; Plasma 5 had `clientList()`), and the
+  package maps give `kscreen-doctor` as the Plasma 6 package (`libkscreen-bin` on Debian / Ubuntu). **Kubuntu 24.04 (Plasma 5.27) is
+  not supported**: apt cannot find `libkscreen-bin` and `install.sh`'s package step fails (smoke test, 2026-12-07). Ubuntu 24.04 with
+  its default GNOME is fine (no `kscreen-doctor` needed); Kubuntu 26.04 has Plasma 6.
 - Fedora: flathub is often only a **system** remote, so in-app `flatpak install --user` first runs
   `flatpak remote-add --user --if-not-exists flathub …`.
 - Debian: NTFS/FAT mount options and the `libfuse2` requirement for AppImages are machine setup, not launcher code.
@@ -85,10 +89,13 @@ before chasing one.
   this display?" confirmation; `keepOtherMonitors: true` (GNOME's dialog does not appear; the launcher window moves to the
   chosen monitor); expiry of the countdown restores the old layout; TV-mode exit restores the desktop layout; the flatpak
   Steam shown as running after the `flatpak ps` fix. Multi-monitor logic was also exercised against a **headless GNOME Shell on
-  a private D-Bus** (`dbus-run-session -- env XDG_RUNTIME_DIR=/tmp/gsrt gnome-shell --headless --wayland --no-x11
+  a private D-Bus** (`env XDG_RUNTIME_DIR=/tmp/gsrt dbus-run-session -- gnome-shell --headless --wayland --no-x11
   --virtual-monitor 1920x1080 --virtual-monitor 1280x720`; a short runtime dir is needed because the Wayland socket path
-  is limited to 108 bytes; `dbus-launch` is absent — without it the commands would hit the real session bus).
+  is limited to 108 bytes; `dbus-launch` is absent — without it the commands would hit the real session bus). **The
+  `XDG_RUNTIME_DIR` goes before `dbus-run-session`**, or the private bus's document portal takes the host's flatpaks down
+  ([testing.md](testing.md#a-visible-window-without-taking-over-the-screen-a-nested-compositor)).
 - **Not yet verified:** GNOME on **Wayland** (switching, expiry restore, TV-mode exit, Do not disturb, raising a running
   launcher), GNOME with a real TV (hotplug behaviour of the temporary apply), the KDE `kscreen-doctor` host-output sample, the
   `get-launchers-launcher.sh` one-liner (the GitHub repo is private as of 2026-09-25), and a hands-off install.
-  The open checks are tracked in [open-items.md](open-items.md).
+  The open checks are tracked in [open-items.md](open-items.md); a VM per distro / desktop with a checklist:
+  [vm-testing.md](vm-testing.md).

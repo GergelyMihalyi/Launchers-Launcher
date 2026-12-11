@@ -86,3 +86,14 @@ test('readLogTail — reads only the end of the file; the truncated first line i
     for (const l of out) assert.match(l.text, /^\[t\] sor-\d{3}$/, 'no truncated line');
     assert.equal(out[out.length - 1].text, '[t] sor-199');
 });
+
+const { readFileEnd } = require('../../lib/log/log-lines.js');
+
+test('readFileEnd — the whole small file / the last maxBytes with the skipped count; no file → null', async () => {
+    const dir = tmpDir();
+    const f = writeFile(dir, 'x.log', 'abcdef\nghij\n');
+    assert.deepEqual(await readFileEnd(f, 1024), { text: 'abcdef\nghij\n', skippedBytes: 0 });
+    assert.deepEqual(await readFileEnd(f, 5), { text: 'ghij\n', skippedBytes: 7 });
+    assert.equal(await readFileEnd(path.join(dir, 'missing.log'), 10), null);
+    await assert.rejects(readFileEnd(dir, 10), 'a directory is an I/O error, not "no file"');
+});

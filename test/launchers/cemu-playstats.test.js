@@ -53,6 +53,17 @@ test('parsePlayStats — the latest day gets the file write time; a never-played
     assert.deepEqual(map.get('0005000010101c00'), { playtimeMs: 7 * 60000, lastPlayedAt: null });
 });
 
+test('parsePlayStats — two titles played on the file\'s latest day both get that day\'s start, not the write time', () => {
+    const mtimeMs = Date.parse('2026-09-14T21:00:00Z');
+    const buf = buildPlayStats(2, [
+        { slot: 0, titleId: '0005000010101C00', minutes: 60, last: 0x2619 },
+        { slot: 1, titleId: '0005000010143600', minutes: 60, last: 0x2619 },
+    ]);
+    const map = parsePlayStats(buf, { mtimeMs });
+    assert.equal(map.get('0005000010101c00').lastPlayedAt, Date.UTC(2026, 8, 14));
+    assert.equal(map.get('0005000010143600').lastPlayedAt, Date.UTC(2026, 8, 14));
+});
+
 test('parsePlayStats — empty / short / not a Buffer → empty Map', () => {
     assert.equal(parsePlayStats(Buffer.alloc(0)).size, 0);
     assert.equal(parsePlayStats(Buffer.alloc(10)).size, 0);

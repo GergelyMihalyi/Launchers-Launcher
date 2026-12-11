@@ -8,22 +8,32 @@ const path = require('node:path');
 const { withTempHome, writeFile, tmpDir } = require('../helpers/fs.js');
 const { createGameDetails, fileInfo, launcherPlay } = require('../../lib/games/game-details.js');
 
-test('fileInfo — file with size, folder without size, missing / no path', () => {
+test('fileInfo — file with size, folder without size, missing / no path (asked out of process)', async () => {
     const dir = tmpDir();
     const f = writeFile(dir, 'game.iso', Buffer.alloc(1234));
-    assert.deepEqual(fileInfo(f), { path: f, exists: true, isDir: false, sizeBytes: 1234 });
-    assert.deepEqual(fileInfo(dir), { path: dir, exists: true, isDir: true, sizeBytes: null });
-    assert.equal(fileInfo(path.join(dir, 'missing.iso')).exists, false);
-    assert.equal(fileInfo(undefined), null);
-    assert.equal(fileInfo(''), null);
+    assert.deepEqual(await fileInfo(f), { path: f, exists: true, isDir: false, sizeBytes: 1234 });
+    assert.deepEqual(await fileInfo(dir), { path: dir, exists: true, isDir: true, sizeBytes: null });
+    assert.deepEqual(await fileInfo(path.join(dir, 'missing.iso')), {
+        path: path.join(dir, 'missing.iso'), exists: false, isDir: false, sizeBytes: null, unreachable: false,
+    });
+    assert.equal(await fileInfo(undefined), null);
+    assert.equal(await fileInfo(''), null);
 });
 
-test('fileInfo — a ROM inside an archive (RetroArch `<zip>#<member>`): the archive\'s state and size; the shown path stays whole', () => {
+test('fileInfo — a ROM inside an archive (RetroArch `<zip>#<member>`): the archive\'s state and size; the shown path stays whole', async () => {
     const dir = tmpDir();
     const zip = writeFile(dir, 'American Gladiators (USA).zip', Buffer.alloc(321));
     const rom = `${zip}#American Gladiators (USA).sfc`;
-    assert.deepEqual(fileInfo(rom), { path: rom, exists: true, isDir: false, sizeBytes: 321 });
-    assert.equal(fileInfo(path.join(dir, 'missing.zip#a.sfc')).exists, false);
+    assert.deepEqual(await fileInfo(rom), { path: rom, exists: true, isDir: false, sizeBytes: 321 });
+    assert.equal((await fileInfo(path.join(dir, 'missing.zip#a.sfc'))).exists, false);
+});
+
+test('fileInfo — no answer in time (a sleeping NAS): unreachable, not missing; the archive is not asked again', async () => {
+    const asked = [];
+    const info = async (p) => { asked.push(p); return { status: 'unreachable', isDir: false, sizeBytes: null }; };
+    const res = await fileInfo('/mnt/nas/snes/a.zip#a.sfc', info);
+    assert.deepEqual(res, { path: '/mnt/nas/snes/a.zip#a.sfc', exists: false, isDir: false, sizeBytes: null, unreachable: true });
+    assert.deepEqual(asked, ['/mnt/nas/snes/a.zip#a.sfc']);
 });
 
 test('launcherPlay — the usage entry by key; RetroArch (not ROM-level) → null', () => {

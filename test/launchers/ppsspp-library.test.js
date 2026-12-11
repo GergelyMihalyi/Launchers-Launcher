@@ -1,38 +1,23 @@
 'use strict';
 
-// Test coverage of `lib/launchers/ppsspp-library.js`: the two-level ISO9660 (`PSP_GAME/`) traversal (`buildPspIso`), and a `.cso`
-// through the shared reader (`buildFakeCso` compresses the ISO fixture; the CSO formats themselves: test/launchers/shared/cso-reader.test.js). The
-// PARAM.SFO parser is in `test/launchers/shared/param-sfo.test.js`, the `.pbp` reader in `test/launchers/shared/pbp-reader.test.js`,
-// the shared fixtures in `test/helpers/fixtures.js`.
+// Test coverage of `lib/launchers/ppsspp-library.js`: the ini sources, the folder union, the game list. The disc readers + the disc id:
+// test/launchers/ppsspp-disc.test.js; the shared fixtures in `test/helpers/fixtures.js`.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { tmpDir, withTempHome, writeFile } = require('../helpers/fs.js');
-const { buildFakeIso, buildFakeParamSfo, buildFakePbp, buildFakeCso } = require('../helpers/fixtures.js');
+const { buildPspIso, buildFakeParamSfo, buildFakePbp } = require('../helpers/fixtures.js');
 const {
     parsePinnedPaths, parseRecentFiles, parsePlayTime, readGameDirs,
-    extractDiscMeta, ppssppGameId, findInstalledGames,
-    ppssppCoverPath, resolvePpssppCover, ensurePpssppCover,
+    ppssppGameId, findInstalledGames,
+    resolvePpssppCover, ensurePpssppCover,
     ppssppGameArgs,
 } = require('../../lib/launchers/ppsspp-library.js');
 const { scanRecentFor } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
-
-// A PSP UMD image: `PSP_GAME/PARAM.SFO` + optional `PSP_GAME/ICON0.PNG` (the PSP counterpart of
-// the PS3 `PS3_GAME/` pattern); `noPspGame` -> an empty `PSP_GAME` folder.
-function buildPspIso({ paramSfo, icon0, noMagic = false, noPspGame = false } = {}) {
-    const game = {};
-    if (!noPspGame) {
-        game['PARAM.SFO'] = paramSfo;
-        if (icon0) game['ICON0.PNG'] = icon0;
-    }
-    return buildFakeIso({ PSP_GAME: game }, { noMagic });
-}
-
-function writeTempFile(name, buf) {
-    return writeFile(tmpDir('gl-ppsspp-file-'), name, buf);
-}
+const { coverPath } = require('../../lib/launchers/shared/cover-cache.js');
+const ppssppCoverPath = (id) => coverPath('ppsspp', id, 'png'); // the library's own cover store path
 
 test('parsePinnedPaths — Path0/Path1 lines of [PinnedPaths], another section does not interfere', () => {
     const ini = [
@@ -115,42 +100,6 @@ test('readGameDirs — the parent folder of [Recent] is a source too (portal pat
     assert.deepEqual(readGameDirs(configRoot), [romsDir]);
 });
 
-test('extractDiscMeta — .iso: PSP_GAME/PARAM.SFO + PSP_GAME/ICON0.PNG with a two-level ISO9660 traversal', () => {
-    const sfo = buildFakeParamSfo({ DISC_ID: 'ULES00789', TITLE: 'Dragon Ball Z Shin Budokai 2' });
-    const icon = Buffer.from('fake-icon-bytes-iso');
-    const isoPath = writeTempFile('game.iso', buildPspIso({ paramSfo: sfo, icon0: icon }));
-    const meta = extractDiscMeta(isoPath);
-    assert.equal(meta.sfo.DISC_ID, 'ULES00789');
-    assert.ok(meta.icon.equals(icon));
-});
-
-test('extractDiscMeta — .iso: missing CD001 magic -> null', () => {
-    const sfo = buildFakeParamSfo({ DISC_ID: 'X' });
-    const isoPath = writeTempFile('bad.iso', buildPspIso({ paramSfo: sfo, noMagic: true }));
-    assert.equal(extractDiscMeta(isoPath), null);
-});
-
-test('extractDiscMeta — .iso: missing PSP_GAME subdirectory -> null', () => {
-    const sfo = buildFakeParamSfo({ DISC_ID: 'X' });
-    const isoPath = writeTempFile('nogame.iso', buildPspIso({ paramSfo: sfo, noPspGame: true }));
-    assert.equal(extractDiscMeta(isoPath), null);
-});
-
-test('extractDiscMeta — .cso: the CSO block decoding gives a byte-identical result to the plain .iso', () => {
-    const sfo = buildFakeParamSfo({ DISC_ID: 'ULES00789', TITLE: 'Dragon Ball Z Shin Budokai 2' });
-    const icon = Buffer.from('fake-icon-bytes-cso'.repeat(50)); // a size spanning a few blocks
-    const iso = buildPspIso({ paramSfo: sfo, icon0: icon });
-    const csoPath = writeTempFile('game.cso', buildFakeCso(iso));
-    const meta = extractDiscMeta(csoPath);
-    assert.equal(meta.sfo.DISC_ID, 'ULES00789');
-    assert.equal(meta.sfo.TITLE, 'Dragon Ball Z Shin Budokai 2');
-    assert.ok(meta.icon.equals(icon));
-});
-
-test('extractDiscMeta — unknown extension -> null', () => {
-    assert.equal(extractDiscMeta('/tmp/whatever.txt'), null);
-});
-
 test('ppssppGameId — DISC_ID if present; otherwise a path-hash substitute', () => {
     assert.equal(ppssppGameId('ULES00789', '/x/game.iso'), 'ULES00789');
     const id = ppssppGameId(null, '/x/homebrew.pbp');
@@ -189,6 +138,24 @@ test('findInstalledGames — pinned folder + built-in PSP/GAME scan, dedup, enri
     assert.ok(homebrew);
     assert.match(homebrew.id, /^p:[0-9a-f]{16}$/);
     assert.equal(homebrew.lastPlayedAt, null); // no DISC_ID -> no playtime match
+});
+
+test('findInstalledGames — homebrew packages sharing mksfo\'s placeholder DISC_ID are separate rows; a PSN package keeps its id', () => {
+    const configRoot = tmpDir('gl-ppsspp-hb-cfg-');
+    const hb = { DISC_ID: 'UCJS10041', PSP_SYSTEM_VER: '1.00' }; // PSPSDK mksfo defaults, no DISC_TOTAL
+    for (const title of ['Homebrew One', 'Homebrew Two']) {
+        writeFile(path.join(configRoot, 'PSP', 'GAME', title), 'EBOOT.PBP', buildFakePbp({ paramSfo: buildFakeParamSfo({ ...hb, TITLE: title }) }));
+    }
+    writeFile(path.join(configRoot, 'PSP', 'GAME', 'PSN'), 'EBOOT.PBP',
+        buildFakePbp({ paramSfo: buildFakeParamSfo({ DISC_ID: 'NPUH10117', DISC_TOTAL: 1, TITLE: 'PSN Game' }) }));
+    writeFile(path.join(configRoot, 'PSP', 'SYSTEM'), 'ppsspp.ini', '[PlayTime]\r\nUCJS10041 = 10,1789401775\r\n');
+    const games = findInstalledGames(configRoot);
+    assert.deepEqual(games.map((g) => g.name), ['Homebrew One', 'Homebrew Two', 'PSN Game']);
+    for (const g of games.slice(0, 2)) {
+        assert.match(g.id, /^p:[0-9a-f]{16}$/);
+        assert.equal(g.lastPlayedAt, null, 'not the playtime of a real game with the borrowed id');
+    }
+    assert.equal(games[2].id, 'NPUH10117');
 });
 
 test('findInstalledGames — no pinned folder, empty PSP/GAME -> empty list, does not throw', () => {

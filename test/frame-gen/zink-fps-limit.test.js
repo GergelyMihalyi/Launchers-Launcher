@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { withZinkFpsLimit } = require('../../lib/frame-gen/zink-fps-limit.js');
+const { withZinkFpsLimit, launchOptionRunsMangoHud } = require('../../lib/frame-gen/zink-fps-limit.js');
 
 const ZINK_FG = { MESA_LOADER_DRIVER_OVERRIDE: 'zink', LSFGVK_ENV: '1', LSFGVK_MULTIPLIER: '2', DXVK_FRAME_RATE: '60' };
 
@@ -40,4 +40,14 @@ test('MangoHud on → the overlay\'s own look kept, the limit appended', () => {
 test('an fps_limit already in the config → left alone', () => {
     const env = { ...ZINK_FG, MANGOHUD: '1', MANGOHUD_CONFIG: 'fps,fps_limit=90' };
     assert.deepEqual(withZinkFpsLimit(env), { env, fpsLimit: null });
+});
+
+test('the client runs MangoHud itself (Steam: `mangohud %command%`) → read_cfg: its own config and overlay kept, the limit added', () => {
+    assert.equal(withZinkFpsLimit(ZINK_FG, { clientOverlay: true }).env.MANGOHUD_CONFIG, 'read_cfg,fps_limit=120');
+    assert.equal(withZinkFpsLimit(ZINK_FG).env.MANGOHUD_CONFIG, 'no_display,fps_limit=120');
+    assert.equal(launchOptionRunsMangoHud('gamemoderun mangohud %command%'), true);
+    assert.equal(launchOptionRunsMangoHud('MANGOHUD=1 %command%'), true);
+    assert.equal(launchOptionRunsMangoHud('mangohud /home/u/launchers-launcher/bin/steam-env.sh %command%'), true);
+    assert.equal(launchOptionRunsMangoHud('MANGOHUD_CONFIG=x %command% -nomangohud'), false);
+    assert.equal(launchOptionRunsMangoHud(''), false);
 });

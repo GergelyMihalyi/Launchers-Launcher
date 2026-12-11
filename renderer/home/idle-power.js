@@ -47,7 +47,7 @@ export function checkIdlePower(run, now, inputAt) {
         { suspendMs: autoSuspendMs, disconnectMs: idleDisconnectMs }, idlePowerFired);
     for (const action of actions) {
         idlePowerFired[action] = true;
-        if (action === 'warn') showStatus(tr('toast.autoSuspendWarning'), true);
+        if (action === 'warn') showStatus(tr('toast.autoSuspendWarning'), true, { overIdle: true }); // the saver is usually up by now
         else if (action === 'suspend') window.launcher.systemAction('suspend');
         else if (action === 'disconnect') window.launcher.disconnectIdleControllers();
     }

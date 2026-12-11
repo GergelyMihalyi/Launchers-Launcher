@@ -147,16 +147,6 @@ test('parsePlaytime — several lines, bad/incomplete lines skipped, does not th
     assert.equal(map.size, 1);
 });
 
-test('the launcher modules re-export the same functions', () => {
-    for (const mod of ['pcsx2-library.js', 'duckstation-library.js']) {
-        const lib = require(`../../../lib/launchers/${mod}`);
-        assert.equal(lib.lookupGameName, lookupGameName, mod);
-        if (mod === 'duckstation-library.js') assert.equal(lib.lookupGameEntry, lookupGameEntry, mod);
-        assert.equal(lib.parseGameListDirs, parseGameListDirs, mod);
-        assert.equal(lib.parsePlaytime, parsePlaytime, mod);
-    }
-});
-
 test('normalizeSerial — the boot-file name parts → the canonical PS1 / PS2 serial', () => {
     assert.equal(normalizeSerial('scus', '974', '72'), 'SCUS-97472');
     assert.equal(normalizeSerial('SLUS', '004', '02'), 'SLUS-00402');

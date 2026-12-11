@@ -72,8 +72,9 @@
     --focus-shadow-danger: 0 0 0 0.3125rem var(--accent2);
 
     --card-radius: 1.25rem;
-    /* The bottom hint row's height — the non-modal bubbles (.no-pad-hint, .tip-bubble) sit above it. */
-    --hint-row-h: 60px;
+    /* The bottom hint row's height — the non-modal bubbles (.no-pad-hint, .tip-bubble) sit above it. In rem like the row itself
+       (.sb-hints: bottom 2.25rem + its 2.125rem circles) — a px value let the bubbles cover the row on a 4K screen. */
+    --hint-row-h: 4.375rem;
 
     /* color of the "● RUNNING" badge of an already running launcher */
     --running: #5ee0b8;
@@ -89,7 +90,7 @@
     --sb-raised: #1a1e27;
     --sb-card-focus: #141a24;
 
-    /* The ambient glow behind each section (02-sidebar-layout.css .sb-glow) — the games one also tints the docked Settings. */
+    /* The ambient glow behind each section (01-sidebar-layout.css .sb-glow) — the games one also tints the docked Settings. */
     --sb-glow-games: #1b4a44;
     --sb-glow-favorites: #4a3a1b;
     --sb-glow-launchers: #1b3a5c;
@@ -172,4 +173,22 @@ body {
 
 ::-webkit-scrollbar-corner {
     background: transparent;
+}
+
+/* A game holds the screen and the launcher waits BEHIND it, still mapped (renderer/gamepad.js parks the input and sets the class): no
+   animation may keep the renderer and the compositor busy under the game — the loading screen's wave and blinking text included. Paused,
+   not stopped, so the frame shown the moment the game's window goes is the one already painted. `!important`: an element's own
+   `animation` shorthand (higher specificity) would set it back to running. */
+body.behind-game *,
+body.behind-game *::before,
+body.behind-game *::after {
+    animation-play-state: paused !important;
+}
+
+/* Behind the game with the loading screen up (a launch — its opaque `var(--bg)` covers everything below): the covered UI is not
+   rendered, so the GPU drops its tiles and images (measured 2026-12-07 at 1080p: ~150 → ~110 MiB VRAM; hidden ~100). The loading screen
+   is the frame shown when the game's window goes; the night / dim filters stay on it. The UI is back as soon as the class goes (the focus
+   returns) or the loading screen does. NOT on "back to the game" — there the home screen itself is that frame. */
+body.behind-game:has(#loadingOverlay.visible) > :not(#loadingOverlay, script, .screen-filter) {
+    visibility: hidden;
 }

@@ -1,45 +1,32 @@
 // The Games panel's "ALL" view: ONE name-sorted, memoized list of every source (Steam/GOG/Epic/Amazon/Lutris + every EMULATOR_SOURCES
-// emulator + the loaded RetroArch ROM set) + the windowed (virtualized) display (~16,000 rows). `renderGamesPanel()` calls
-// `buildUnifiedRows()`/`unifiedSectionHtml()`, `afterGamesPanelRender()` calls `applyVirtPadding()`.
+// emulator + the loaded RetroArch ROM set) + its windowed (virtualized) display (~16,000 rows — the window: games-panel-virtual.js).
+// `renderGamesPanel()` calls `buildUnifiedRows()`/`unifiedSectionHtml()`.
 // The pure helpers are tested on their own (test/games-panel/games-panel-unified.test.js).
 
+import { retroarchEntryKey } from '../../shared/game-key.js';
 import { currentTag, tr } from '../i18n/i18n.js';
-import { esc } from '../util.js';
-import { includeSource } from './games-panel-chips.js';
+import { safeHtml, rawHtml } from '../util.js';
+import { gamesGridHtml } from './games-panel-cells.js';
+import { sourceIncluded } from './games-panel-chips.js';
 import { favoriteKeySet } from './games-panel-favorites.js';
 import { gamesHiddenGames, gamesHiddenSources, gamesShowHidden, hiddenMark, isGameFiltered, newMark } from './games-panel-filter.js';
-import { gamesGridHtml } from './games-panel-render.js';
-import { EMULATOR_SOURCES, EMULATOR_SOURCE_BY_TYPE, GAME_SOURCE_BY_ID, gameRowKey } from './games-panel-sources.js';
+import { EMULATOR_SOURCES, EMULATOR_SOURCE_BY_TYPE, GAME_SOURCE_BY_ID, emulatorRowKey, favoriteKeyOfRow, gameRowKey } from './games-panel-sources.js';
 import { gamesPanelFocusIndex, gamesPanelGridCols, gamesPanelRetroUnified, gamesPanelRows, gamesSortModeMap, gamesSortStats } from './games-panel.js';
+import { virtAttrs, virtualSlice } from './games-panel-virtual.js';
 
 // Memo of the merged, sorted ALL list (key: the references of the source arrays + the excluded source ids + the grid/list mode).
 let gamesUnifiedCache = null;
 /** @param {typeof gamesUnifiedCache} v */
 export function setGamesUnifiedCache(v) { gamesUnifiedCache = v; }
-// The actual height of a grid row / a list row in px (measured after rendering, for the padding of the skipped rows outside the window).
-// 0 = not known yet.
-
-export let gamesVirtPitchGrid = 0;
-/** @param {typeof gamesVirtPitchGrid} v */
-export function setGamesVirtPitchGrid(v) { gamesVirtPitchGrid = v; }
-
-export let gamesVirtPitchList = 0;
-/** @param {typeof gamesVirtPitchList} v */
-export function setGamesVirtPitchList(v) { gamesVirtPitchList = v; }
-
 // --- "ALL" + RetroArch: the full ROM set (~15,700 items) in the shared list ---
 // The panel's "rerender everything on every nav step" model could not handle a list this big, so (1) the merged, sorted list is MEMOIZED
-// (only rebuilt on a data/mode/filter change), (2) above `VIRT_THRESHOLD` only the WINDOW around the focus goes into the DOM, the place of
-// the skipped rows is kept by a padding computed from `gamesVirtPitch*`.
+// (only rebuilt on a data/mode/filter change), (2) above the threshold only the WINDOW around the focus goes into the DOM
+// (games-panel-virtual.js).
 
 // One shared, filter-free collator — the exact equivalent of `localeCompare(…, 'hu', {numeric, sensitivity:'base'})`, but it does not
 // instantiate on every comparison (with 16,000 items that difference is seconds).
 
 const NAME_COLLATOR = new Intl.Collator('hu', { numeric: true, sensitivity: 'base' });
-
-const VIRT_THRESHOLD = 300;    // below this many rows the full list goes into the DOM
-
-const VIRT_HALF_WINDOW = 120;  // this many items around the focus in BOTH directions
 
 // "Nintendo - Super Nintendo Entertainment System" -> "Super Nintendo Entertainment System".
 
@@ -106,17 +93,10 @@ export function partitionBySortMode(rows, mode, stats, keyOf) {
     return { played: scored.map((x) => x.r), rest };
 }
 
-// The favorite key of a row for the sort stats: the same shape as `favKey` of `toUnifiedRow()`.
-export function sortKeyOfRow(row) {
-    if (row.type === 'unified') return row.favKey;
-    if (row.type === 'game') return gameRowKey(row);
-    const src = EMULATOR_SOURCE_BY_TYPE[row.type];
-    return src ? `${src.keyPrefix}-${row[src.idField]}` : null;
-}
 
 // The rows of one source by the chosen mode (the `name` mode returns the input unchanged).
 export function sortGameRows(rows, mode, stats) {
-    const { played, rest } = partitionBySortMode(rows, mode, stats, sortKeyOfRow);
+    const { played, rest } = partitionBySortMode(rows, mode, stats, favoriteKeyOfRow);
     return played.length ? played.concat(rest) : rows;
 }
 
@@ -131,30 +111,6 @@ export function mergeSortedByName(a, b) {
     while (i < a.length) out[k++] = a[i++];
     while (j < b.length) out[k++] = b[j++];
     return out;
-}
-
-// The [start, end) range of the windowed display from `n` items, `half` items in both directions around `center`. For a grid (`cols > 1`)
-// aligned to FULL rows (start to the row start, end to the row end), so the place of the skipped rows can be filled by a whole number of row
-// heights.
-
-export function virtualWindow(n, center, half, cols) {
-    cols = Math.max(1, cols);
-    let start = Math.max(0, center - half);
-    start -= start % cols;
-    let end = Math.min(n, center + half + 1);
-    end = Math.min(n, start + Math.ceil((end - start) / cols) * cols);
-    return { start, end };
-}
-
-// Top/bottom padding (px) filling the place of the skipped rows — `pitch` = the height of one row including the gap (measured after
-// rendering), 0 = not known yet (corrected after the measurement).
-
-export function virtualPadding(start, end, total, cols, pitch) {
-    cols = Math.max(1, cols);
-    return {
-        top: Math.floor(start / cols) * pitch,
-        bottom: Math.ceil((total - end) / cols) * pitch,
-    };
 }
 
 // Brings a Steam/GOG/Epic/Amazon/Lutris `type:'game'` row OR an EMULATOR_SOURCES emulator row (ryujinx-game/pcsx2-game/…) into a uniform
@@ -172,7 +128,7 @@ export function toUnifiedRow(row) {
     const src = EMULATOR_SOURCE_BY_TYPE[row.type];
     return {
         type: 'unified', name: row.name, sourceLabel: row.badge || src.label, cover: row.cover || null,
-        favKey: `${src.keyPrefix}-${row[src.idField]}`, launch: src.launch(row),
+        favKey: emulatorRowKey(src, row), launch: src.launch(row),
     };
 }
 
@@ -190,6 +146,9 @@ export function buildUnifiedRows(grid) {
         && c.hiddenGames === gamesHiddenGames && c.showHidden === gamesShowHidden) {
         return c.unified;
     }
+    // ALWAYS the ALL rule, whichever chip is active — the chip row's match counts build this list from another chip too (`chipMatchCounts`),
+    // and the memo key has no chip in it: under the active chip's rule ALL kept only that chip's games
+    const includeSource = (id) => sourceIncluded('all', gamesHiddenSources, id);
     const gameRows = gamesPanelRows.filter((r) => r.type === 'game' && includeSource(r.source));
     const emulatorRows = EMULATOR_SOURCES
         .filter((s) => includeSource(s.id))
@@ -211,20 +170,11 @@ export function buildUnifiedRows(grid) {
     return unified;
 }
 
-// `virt` (optional, windowed display — see `unifiedSectionHtml`) is `{start,end,total,top,bottom}`: the `data-virt` attribute is for
-// `afterGamesPanelRender()` (row height measurement + padding correction), the inline padding fills the place of the skipped rows.
-
-export function virtAttrs(virt) {
-    return virt
-        ? ` data-virt="${virt.start},${virt.end},${virt.total}" style="padding-top:${virt.top}px;padding-bottom:${virt.bottom}px"`
-        : '';
-}
-
 // The uniform, cover-less LIST branch of the ALL view (`gamesViewMode['all']` = 'list'; for 'grid' `renderGamesPanel()` calls
 // `gamesGridHtml()`): every source in alphabetical order (Steam/GOG/Epic/Amazon/Lutris + EMULATOR_SOURCES + the loaded RetroArch ROM set);
 // until the RetroArch set is loaded, the per-system summary (`retroSystemsHtml()`) stays below. The `emulatorGamesHtml()` pattern, with a
-// per-row source badge (`row.sourceLabel`). `virt` = windowed display (`unifiedSectionHtml`); `games-all-list` is the selector of
-// `applyVirtPadding()`.
+// per-row source badge (`row.sourceLabel`). `virt` = windowed display (`unifiedSectionHtml`); a windowed `games-retro-list` gets its
+// padding fixed by `afterGamesPanelRender()`.
 
 function unifiedGamesListHtml(rows, offset, virt = null) {
     const pinned = favoriteKeySet();
@@ -232,38 +182,19 @@ function unifiedGamesListHtml(rows, offset, virt = null) {
         const focused = offset + j === gamesPanelFocusIndex ? ' focused' : '';
         const star = row.favKey && pinned.has(row.favKey) ? '★ ' : '';
         const tag = row.sourceDetail ? `${row.sourceLabel} · ${row.sourceDetail}` : row.sourceLabel;
-        return `<div class="settings-item${focused}">${hiddenMark(row.favKey)}${star}${esc(newMark(row.favKey))}${esc(row.name)} ${currentTag(tag)}</div>`;
+        return safeHtml`<div class="settings-item${focused}">${rawHtml(hiddenMark(row.favKey))}${star}${newMark(row.favKey)}${row.name} ${rawHtml(currentTag(tag))}</div>`;
     });
-    return `<div class="settings-subhead">${esc(tr('games.allSubhead'))}</div>`
-        + `<div class="settings-list games-retro-list games-all-list"${virtAttrs(virt)}>${items.join('')}</div>`;
+    return safeHtml`<div class="settings-subhead">${tr('games.allSubhead')}</div>`
+        + safeHtml`<div class="settings-list games-retro-list games-all-list"${rawHtml(virtAttrs(virt))}>${rawHtml(items.join(''))}</div>`;
 }
 
-// The shared list/grid of "ALL". Below `VIRT_THRESHOLD` the full list goes into the DOM; above it only a window of radius
-// `VIRT_HALF_WINDOW` around the focus — the place of the skipped rows is kept by `virtualPadding()` (the row height from the previous render's
-// measurement, see `afterGamesPanelRender()`). `offset` = the flat index of the first unified row (`gamesPanelVisibleRows`); with the focus
-// OUTSIDE the section (recent bar / retro list) the window is set to the start / the end.
+// The shared list/grid of "ALL", windowed above the threshold (games-panel-virtual.js `virtualSlice`). `offset` = the flat index of the first
+// unified row (`gamesPanelVisibleRows`); with the focus OUTSIDE the section (recent bar / retro list) the window is set to the start / the end.
 
 export function unifiedSectionHtml(unifiedRows, offset) {
     const grid = unifiedRows[0].grid;
-    const n = unifiedRows.length;
-    if (n <= VIRT_THRESHOLD) {
-        return grid ? gamesGridHtml(unifiedRows, offset) : unifiedGamesListHtml(unifiedRows, offset);
-    }
-    const focusIn = gamesPanelFocusIndex - offset;
-    const center = Math.max(0, Math.min(n - 1, focusIn));
-    const cols = grid ? Math.max(1, gamesPanelGridCols) : 1;
-    const { start, end } = virtualWindow(n, center, VIRT_HALF_WINDOW, cols);
-    const pad = virtualPadding(start, end, n, cols, grid ? gamesVirtPitchGrid : gamesVirtPitchList);
-    const virt = { start, end, total: n, top: pad.top, bottom: pad.bottom };
-    const slice = unifiedRows.slice(start, end);
-    return grid ? gamesGridHtml(slice, offset + start, virt) : unifiedGamesListHtml(slice, offset + start, virt);
-}
-
-// Sets the padding of the skipped rows of the windowed (`data-virt="start,end,total"`) grid/list with the MEASURED row height
-// (`pitch` = row + gap).
-export function applyVirtPadding(el, cols, pitch) {
-    const [start, end, total] = el.dataset.virt.split(',').map(Number);
-    const pad = virtualPadding(start, end, total, cols, pitch);
-    el.style.paddingTop = `${pad.top}px`;
-    el.style.paddingBottom = `${pad.bottom}px`;
+    const win = virtualSlice(unifiedRows.length, gamesPanelFocusIndex - offset, grid ? gamesPanelGridCols : 1, grid);
+    if (!win) return grid ? gamesGridHtml(unifiedRows, offset) : unifiedGamesListHtml(unifiedRows, offset);
+    const slice = unifiedRows.slice(win.start, win.end);
+    return grid ? gamesGridHtml(slice, offset + win.start, win.virt) : unifiedGamesListHtml(slice, offset + win.start, win.virt);
 }

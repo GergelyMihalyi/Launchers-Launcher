@@ -101,13 +101,13 @@ body:has(#exitProgress.visible) .sb-hints {
     opacity: 1;
 }
 
-/* Volume overlay (L1/R1) */
+/* Volume overlay (L1/R1 — in every mode, so above every popup and the keyboard: the layers in styles/03-status.css) */
 .volume-overlay {
     position: fixed;
     bottom: clamp(80px, 9vh, 200px);
     left: 50%;
     transform: translateX(-50%);
-    z-index: 60;
+    z-index: 255;
     display: flex;
     align-items: center;
     gap: 0.75em;
@@ -157,7 +157,7 @@ body:has(#exitProgress.visible) .sb-hints {
 
 /* Idle screensaver (see renderer/home/idle.js) - a fully black, energy-saving background with the spinning, bouncing icons of the active
    launchers (OLED-friendly - no static content). pointer-events: none, so a future mouse/touch input is not blocked. overflow: hidden for
-   safety (the icon position is already clamped to the bounds in JS). */
+   safety (the bounce bounds are already the screen minus the item's size). */
 .idle-overlay {
     position: fixed;
     inset: 0;
@@ -173,23 +173,25 @@ body:has(#exitProgress.visible) .sb-hints {
     opacity: 1;
 }
 
-/* The position/rotation comes from attractTick() of renderer/home/idle.js (inline transform). */
-.attract-icon {
+/* A bouncing screensaver item (renderer/home/idle.js spawnMover): this X wrapper > a Y wrapper > the icon / the clock, each moved by its
+   own compositor animation (renderer/home/attract-motion.js) — no inline transform per frame. */
+.attract-mover {
     position: absolute;
     top: 0;
     left: 0;
+}
+
+/* The spin is an animation on the icon itself; the glow costs nothing extra under a compositor animation (rasterized once, 2026-12-08). */
+.attract-icon {
+    display: block;
     width: 64px;
     height: 64px;
     filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.12));
 }
 
-/* Discreet bouncing clock next to the spinning icons (renderer/home/idle.js spawnAttractClock). The overlay is always #000, hence a fixed
-   faint white (not a theme token). It does not rotate -> the transform is translate only. The `vh`-clamp size is consistent with the 4K
-   scaling. */
+/* Discreet bouncing clock next to the spinning icons. The overlay is always #000, hence a fixed faint white (not a color-scheme token). It does
+   not rotate. The `vh`-clamp size is consistent with the 4K scaling. */
 .attract-clock {
-    position: absolute;
-    top: 0;
-    left: 0;
     font-family: var(--font-display);
     font-size: clamp(2.4rem, 9vh, 8rem);
     font-weight: 700;
@@ -199,7 +201,7 @@ body:has(#exitProgress.visible) .sb-hints {
     user-select: none;
 }
 
-/* Software brightness + night mode (renderer/settings/settings-screen-filter.js): ABOVE the screensaver (300), BELOW the fatal error
+/* Software brightness + night mode (renderer/settings/interface/settings-screen-filter.js): ABOVE the screensaver (300), BELOW the fatal error
    overlay (400). `pointer-events: none` — without it nothing would be clickable. JS sets the opacity (0 = no effect). */
 .screen-filter {
     position: fixed;
@@ -221,7 +223,7 @@ body:has(#exitProgress.visible) .sb-hints {
 }
 
 /* Global error overlay (renderer/errors.js) - the layout/visibility toggle comes from the INLINE style in index.html (failsafe: readable
-   even if this file did not load). Only refinement here: the border of the error text box + the letters from the theme font. */
+   even if this file did not load). Only refinement here: the border of the error text box + the letters from the UI font. */
 .fatal-overlay {
     font-family: var(--font-body, system-ui, sans-serif);
 }

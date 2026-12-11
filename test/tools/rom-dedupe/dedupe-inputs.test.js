@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { tmpDir } = require('../../helpers/fs.js');
 const {
-    retroarchFolders, filesWithSaves, historyFiles, launcherChoices, sheetDirsOf, saveStem,
+    retroarchFolders, filesWithSaves, historyFiles, launcherChoices, sheetDirsOf, m3uListedFiles, saveStem,
 } = require('../../../tools/rom-dedupe/dedupe-inputs.js');
 
 const write = (p, text = '') => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
@@ -70,4 +70,13 @@ test('sheetDirsOf — only the folders of track-type entries that also hold a sh
     write(path.join(dir, 'md', 'x.bin'));
     const out = sheetDirsOf([{ items: [{ path: path.join(dir, 'psx', 'g (Track 1).bin') }, { path: path.join(dir, 'md', 'x.bin') }] }]);
     assert.deepEqual([...out], [path.join(dir, 'psx')]);
+});
+
+test('m3uListedFiles — the disk images the .m3u files of the ROM folders list (relative, `file|label`, comments skipped)', () => {
+    const dir = tmpDir('gl-dedupe-m3u-');
+    const amiga = path.join(dir, 'amiga');
+    write(path.join(amiga, 'Game.m3u'), '#EXTM3U\nGame (Disk 1 of 2).adf\r\n\ndisks/Game (Disk 2 of 2).adf|Disk B\n');
+    write(path.join(amiga, 'Game (Disk 1 of 2).adf'));
+    const out = m3uListedFiles([{ items: [{ path: path.join(amiga, 'Game (Disk 1 of 2).adf') }, { path: path.join(dir, 'gone', 'x.adf') }] }]);
+    assert.deepEqual([...out].sort(), [path.join(amiga, 'Game (Disk 1 of 2).adf'), path.join(amiga, 'disks', 'Game (Disk 2 of 2).adf')]);
 });

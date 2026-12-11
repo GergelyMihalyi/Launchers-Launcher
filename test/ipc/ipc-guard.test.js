@@ -33,13 +33,45 @@ test('handle — the error is logged, and the invoke is rejected (the renderer .
     assert.match(logs.join('\n'), /\[ipc\] q error/);
 });
 
+test('the synchronous part of a listener / handler over the limit is a warning naming the channel; the awaited part is not counted', async () => {
+    const raw = fakeIpcMain();
+    const warns = [];
+    let clock = 0;
+    const ipc = guardIpcMain(raw, () => {}, { warn: (m) => warns.push(m), blockWarnMs: 100, now: () => clock });
+    ipc.on('slow-send', () => { clock += 250; });
+    ipc.on('fast-send', () => { clock += 5; });
+    ipc.handle('slow-invoke', () => { clock += 120; return 'r'; });
+    ipc.handle('async-invoke', async () => { clock += 10; await new Promise((r) => setImmediate(r)); clock += 500; return 'a'; });
+    raw.send('slow-send');
+    raw.send('fast-send');
+    assert.equal(await raw.invoke('slow-invoke'), 'r');
+    assert.equal(await raw.invoke('async-invoke'), 'a');
+    assert.deepEqual(warns, [
+        '[ipc] slow-send blocked the main process for 250 ms (synchronous work in the handler; #1)',
+        '[ipc] slow-invoke blocked the main process for 120 ms (synchronous work in the handler; #1)',
+    ]);
+    assert.deepEqual(ipc.blockStats(), { 'slow-send': { count: 1, maxMs: 250 }, 'slow-invoke': { count: 1, maxMs: 120 } });
+});
+
+test('a regularly slow channel: the first three and every new maximum are logged, the rest only counted', () => {
+    const raw = fakeIpcMain();
+    const warns = [];
+    let clock = 0;
+    let cost = 0;
+    const ipc = guardIpcMain(raw, () => {}, { warn: (m) => warns.push(m), blockWarnMs: 100, now: () => clock });
+    ipc.on('s', () => { clock += cost; });
+    for (const c of [200, 150, 150, 150, 180, 300, 120]) { cost = c; raw.send('s'); }
+    assert.deepEqual(warns.map((w) => w.match(/for (\d+) ms.*#(\d+)/).slice(1).join('@')), ['200@1', '150@2', '150@3', '300@6']);
+    assert.deepEqual(ipc.blockStats(), { s: { count: 7, maxMs: 300 } });
+});
+
 // A real handler with a malformed payload: because of the validated fields, an app-error, not an exception.
-test('launch-retroarch-game — object `system`/`path`: app-error, no spawn, no throw', () => {
+test('the RetroArch game launch — object `system`/`path`: app-error, no spawn, no throw', () => {
     const { createLaunchHandlers } = require('../../lib/ipc/launch-ipc.js');
     const sent = [];
     const spawned = [];
     const h = createLaunchHandlers({
-        getLaunchers: () => [], spawnGame: (...a) => spawned.push(a), switchToRunning: () => {},
+        getLaunchers: () => [], spawnGame: (launch) => spawned.push(launch), switchToRunning: () => {},
         isLauncherRunning: async () => ({ running: false, pid: null }), corePathForSystem: () => { throw new Error('must not be called'); },
         isSteamRunning: () => false, log: () => {}, sendToRenderer: (ch, p) => sent.push(p), emulatorSources: {},
     });

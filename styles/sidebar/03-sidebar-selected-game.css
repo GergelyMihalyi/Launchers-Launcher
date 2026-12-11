@@ -1,0 +1,251 @@
+/* styles/sidebar/03-sidebar-selected-game.css — the sidebar game strips' selected-game details under the strip (renderer/sidebar/
+   sidebar-strip-html.js `sbGameInfoHtml`): title, subtitle, description, the action buttons, the stats card (playtime, last played,
+   achievements, the screenshot thumbnails) and the zoomed screenshot viewer (sidebar-shot-viewer.js). Shares the cascade position 03:
+   it loads right after 02-sidebar-games.css (the strip). */
+
+.sb-game-info {
+    margin-top: 3rem;
+    display: flex;
+    gap: 4rem;
+    align-items: flex-start;
+}
+
+.sb-game-main {
+    flex: 1;
+    min-width: 0;
+    max-width: 53.75rem;
+}
+
+.sb-game-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 4.25rem;
+    font-weight: 700;
+    line-height: 1.05;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sb-game-sub {
+    margin-top: 0.875rem;
+    font-size: 1.375rem;
+    color: var(--sb-text-2);
+}
+
+/* At most ~3 lines; the full text is in the details overlay (△). */
+.sb-game-desc {
+    margin: 1.375rem 0 0;
+    font-size: 1.375rem;
+    line-height: 1.5;
+    color: var(--sb-text-3);
+    white-space: pre-line;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.sb-game-actions {
+    margin-top: 2rem;
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+}
+
+.sb-btn {
+    height: 4.25rem;
+    padding: 0 1.75rem;
+    border-radius: 1rem;
+    border: 1px solid color-mix(in srgb, var(--ink) 20%, transparent);
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+    color: var(--text);
+    font-size: 1.375rem;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    white-space: nowrap;
+}
+
+.sb-btn svg {
+    width: 1.375rem;
+    height: 1.375rem;
+}
+
+.sb-btn-primary {
+    padding: 0 2.25rem;
+    border: 0;
+    background: var(--accent);
+    color: var(--sb-on-accent);
+    font-size: 1.5rem;
+    font-weight: 600;
+}
+
+.sb-btn-tag {
+    font-size: 1rem;
+    letter-spacing: 0.1em;
+    color: var(--sb-text-2);
+}
+
+.sb-btn.focused {
+    box-shadow: 0 0 0 0.3125rem var(--accent), 0 0 0 0.5625rem color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.sb-btn-primary.focused {
+    box-shadow: 0 0 0 0.3125rem var(--text);
+}
+
+.sb-game-stats {
+    flex: none;
+    width: 37.5rem;
+    padding: 2rem;
+    border-radius: 1.5rem;
+    background: color-mix(in srgb, var(--bg) 62%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 1.75rem;
+}
+
+.sb-stat-row {
+    display: flex;
+    gap: 1.5rem;
+}
+
+.sb-stat-split {
+    display: flex;
+    justify-content: space-between;
+}
+
+.sb-stat-count {
+    color: var(--text);
+}
+
+.sb-progress {
+    margin-top: 0.75rem;
+    height: 0.625rem;
+    border-radius: 0.3125rem;
+    background: color-mix(in srgb, var(--ink) 12%, transparent);
+    overflow: hidden;
+}
+
+.sb-progress-fill {
+    height: 100%;
+    border-radius: 0.3125rem;
+    background: var(--accent);
+}
+
+.sb-shots {
+    margin-top: 0.75rem;
+    display: flex;
+    gap: 0.75rem;
+}
+
+.sb-shot {
+    width: 7.375rem;
+    height: 4.125rem;
+    border-radius: 0.625rem;
+    object-fit: cover;
+    background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.sb-shot-more {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+/* A focused thumbnail (the shots zone — ✕ zooms it): the action buttons' ring. */
+.sb-shot.focused {
+    box-shadow: 0 0 0 0.25rem var(--accent), 0 0 0 0.5rem color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* --- The zoomed screenshot viewer (#sbShotOverlay, renderer/sidebar/sidebar-shot-viewer.js) --- */
+/* Above the docked Settings; opaque, so the home screen behind it does not show through (the home hint row steps back, see below). The
+   scheme's background: its title / hints / counter are in the scheme's text colours (a fixed near-black left them at 1.2–2:1 on light). */
+.sb-shot-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 230;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+}
+
+.sb-shot-overlay.visible {
+    display: flex;
+}
+
+.sb-shot-full {
+    max-width: 92vw;
+    max-height: calc(100vh - 10rem);
+    object-fit: contain;
+    border-radius: 0.75rem;
+    box-shadow: 0 1.5rem 4rem color-mix(in srgb, var(--shadow) 60%, transparent);
+}
+
+.sb-shot-full[hidden] {
+    display: none;
+}
+
+.sb-shot-status {
+    position: absolute;
+    font-size: 1.5rem;
+    color: var(--sb-text-2);
+}
+
+.sb-shot-bar {
+    position: absolute;
+    left: 5rem;
+    right: 5rem;
+    bottom: 2.25rem;
+    display: flex;
+    align-items: center;
+    gap: 2rem;
+    font-size: 1.25rem;
+    color: var(--sb-text-2);
+}
+
+.sb-shot-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 1.625rem;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.sb-shot-counter {
+    font-variant-numeric: tabular-nums;
+}
+
+/* The hint circles of .sb-hints, but in the bar's flow (not the home row's fixed corner). */
+.sb-hints.sb-shot-hints {
+    position: static;
+    z-index: auto;
+}
+
+.sb-stat {
+    flex: 1;
+}
+
+.sb-stat-label {
+    font-size: 1.0625rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--dim);
+}
+
+.sb-stat-value {
+    margin-top: 0.375rem;
+    font-family: var(--font-display);
+    font-size: 2.5rem;
+    font-weight: 600;
+}

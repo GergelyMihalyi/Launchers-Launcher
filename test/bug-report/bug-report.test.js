@@ -24,7 +24,8 @@ function readZip(file) {
 function setup() {
     const dir = tmpDir('gl-bugreport-');
     const logFile = path.join(dir, 'launchers-launcher.log');
-    writeFile(dir, 'launchers-launcher.log.1', '[t] older line\n');
+    writeFile(dir, 'launchers-launcher.log.1', '[t] older line\n[t] Wi-Fi connect: ssid="Alice Home" (with password)\n'
+        + '[t] Wi-Fi connect error (ssid="Alice Home"): Error: Secrets were required for \'Alice Home\'\n');
     writeFile(dir, 'launchers-launcher.log', '[t] scan /home/alice/roms\n[t] bt connect AA:BB:CC:DD:EE:FF (Bob)\n');
     writeFile(dir, 'launchers-launcher-watcher.log', '[t] watcher on alice-pc\n');
     return { dir, logFile, extraLogs: [path.join(dir, 'launchers-launcher-watcher.log'), path.join(dir, 'missing.log')] };
@@ -60,9 +61,11 @@ test('the package: README, diagnostics, filtered config, the logs — all redact
     assert.deepEqual(cfg.counts, { favoriteGames: 3, btDeviceNames: 1 });
 
     const all = Object.values(zip).join('\n');
-    for (const secret of ['/home/alice', 'alice-pc', 'AA:BB:CC:DD:EE:FF', 'Bob']) assert.ok(!all.includes(secret), `still in the package: ${secret}`);
+    for (const secret of ['/home/alice', 'alice-pc', 'AA:BB:CC:DD:EE:FF', 'Bob', 'Alice Home']) assert.ok(!all.includes(secret), `still in the package: ${secret}`);
     assert.match(zip['logs/launchers-launcher.log'], /^\[t\] scan ~\/roms\n\[t\] bt connect <mac:[0-9a-f]{4}> \(<device-name>\)\n$/);
     assert.equal(zip['logs/launchers-launcher-watcher.log'], '[t] watcher on <host>\n');
+    assert.match(zip['logs/launchers-launcher.log.1'], /ssid="(<wifi:[0-9a-f]{4}>)" .*\n.*\(ssid="\1"\): Error: Secrets were required for '\1'/s,
+        'a Wi-Fi name the log marks is hidden everywhere, the nmcli error line included');
 });
 
 test('cannot write (no such folder) → { ok: false }, never throws', async () => {

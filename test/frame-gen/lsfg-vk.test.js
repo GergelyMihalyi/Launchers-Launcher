@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {
-    detectLayer, findLosslessDll, findLosslessLogo, frameGenEnv, sameFrameGenEnv, normalizeMultiplier, normalizeFlowScale, flowScaleEnvValue, parseInstallDir, implicitLayerDirs,
+    detectLayer, findLosslessInstall, findLosslessLogo, frameGenEnv, sameFrameGenEnv, normalizeMultiplier, normalizeFlowScale, flowScaleEnvValue, parseInstallDir, implicitLayerDirs,
 } = require('../../lib/frame-gen/lsfg-vk.js');
 
 const HOME = '/home/u';
@@ -20,7 +20,7 @@ test('detectLayer — 2.x wins over 1.x, user-local folder found, nothing → nu
     assert.equal(implicitLayerDirs(HOME)[0], path.join(HOME, '.local/share/vulkan/implicit_layer.d'));
 });
 
-test('findLosslessDll — every Steam library, the manifest installdir, real path', () => {
+test('findLosslessInstall().dll — every Steam library, the manifest installdir, real path', () => {
     const files = {
         '/s/steamapps/libraryfolders.vdf': '"libraryfolders" { "0" { "path" "/s" } "1" { "path" "/mnt/games" } }',
         '/mnt/games/steamapps/appmanifest_993090.acf': '"AppState" { "appid" "993090" "installdir" "LS Beta" }',
@@ -31,26 +31,26 @@ test('findLosslessDll — every Steam library, the manifest installdir, real pat
         exists: (p) => existing.has(p),
         realpath: (p) => p.replace('/mnt/games', '/data/games'),
     };
-    assert.equal(findLosslessDll('/s', io), '/data/games/steamapps/common/LS Beta/Lossless.dll');
+    assert.equal(findLosslessInstall('/s', io).dll, '/data/games/steamapps/common/LS Beta/Lossless.dll');
 });
 
-test('findLosslessDll — the "lsfg-vk" beta branch\'s lsfg-vk.dll wins over Lossless.dll', () => {
+test('findLosslessInstall().dll — the "lsfg-vk" beta branch\'s lsfg-vk.dll wins over Lossless.dll', () => {
     const dir = '/s/steamapps/common/Lossless Scaling';
     const existing = new Set([`${dir}/Lossless.dll`, `${dir}/lsfg-vk.dll`]);
     const io = { readFile: () => { throw new Error('ENOENT'); }, exists: (p) => existing.has(p), realpath: (p) => p };
-    assert.equal(findLosslessDll('/s', io), `${dir}/lsfg-vk.dll`);
+    assert.equal(findLosslessInstall('/s', io).dll, `${dir}/lsfg-vk.dll`);
     existing.delete(`${dir}/lsfg-vk.dll`);
-    assert.equal(findLosslessDll('/s', io), `${dir}/Lossless.dll`);
+    assert.equal(findLosslessInstall('/s', io).dll, `${dir}/Lossless.dll`);
 });
 
-test('findLosslessDll — no libraryfolders.vdf / no manifest → the default folder in the root; missing → null', () => {
+test('findLosslessInstall().dll — no libraryfolders.vdf / no manifest → the default folder in the root; missing → null', () => {
     const io = {
         readFile: () => { throw new Error('ENOENT'); },
         exists: (p) => p === '/s/steamapps/common/Lossless Scaling/Lossless.dll',
         realpath: (p) => p,
     };
-    assert.equal(findLosslessDll('/s', io), '/s/steamapps/common/Lossless Scaling/Lossless.dll');
-    assert.equal(findLosslessDll('/s', { ...io, exists: () => false }), null);
+    assert.equal(findLosslessInstall('/s', io).dll, '/s/steamapps/common/Lossless Scaling/Lossless.dll');
+    assert.equal(findLosslessInstall('/s', { ...io, exists: () => false }).dll, null);
 });
 
 test('parseInstallDir', () => {

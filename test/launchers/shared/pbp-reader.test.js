@@ -47,7 +47,3 @@ test('extractPbpMeta — bad magic / too short / missing file → null; an overs
     header.writeUInt32LE(40 + 10 * 1024 * 1024, 12); // a 10 MB "PARAM.SFO"
     assert.deepEqual(extractPbpMeta(writeTemp('huge.pbp', header)), { sfo: {}, icon: null });
 });
-
-test('the launcher modules re-export the same reader', () => {
-    assert.equal(require('../../../lib/launchers/ppsspp-library.js').extractPbpMeta, extractPbpMeta);
-});

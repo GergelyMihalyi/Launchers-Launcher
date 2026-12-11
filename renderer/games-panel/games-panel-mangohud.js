@@ -4,6 +4,7 @@
 // overlay: MangoHud's own icon from the machine (`get-mangohud-games` `badge`), our own drawing without it. Background:
 // docs/dev/mangohud.md
 
+import { TRI_STATE_MODES, nextTriState } from '../../shared/tri-state.js';
 import { tr } from '../i18n/i18n.js';
 import { showStatus } from '../toast.js';
 import { ignoreError, safeHtml } from '../util.js';

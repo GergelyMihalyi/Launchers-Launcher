@@ -11,11 +11,13 @@ const path = require('path');
 const { tmpDir, withTempHome, mkdirp } = require('../helpers/fs.js');
 const {
     readGameDirs, isLikelyUpdateOrDlc,
-    ryujinxGameLabel, findInstalledGames, ryujinxCoverPath, resolveRyujinxCover,
+    ryujinxGameLabel, findInstalledGames, resolveRyujinxCover,
     nlibIconUrl, ensureRyujinxCovers,
     ryujinxGameArgs,
     parseTimespanMs, parseGameMetadata, readGameMetadata, readPlaytime, readKnownTitles, recentFromGames,
 } = require('../../lib/launchers/ryujinx-library.js');
+const { coverPath } = require('../../lib/launchers/shared/cover-cache.js');
+const ryujinxCoverPath = (id) => coverPath('ryujinx', id, 'jpg'); // the library's own cover store
 
 test('readGameDirs — deduped union of game_dirs + autoload_dirs, only existing folders', () => {
     const root = tmpDir('gl-ry-cfg-');
@@ -134,6 +136,28 @@ test('findInstalledGames — an ID-less ROM gets the ID of Ryujinx\'s own title 
     assert.equal(byPath.get('Super Mario Party Jamboree.xci').name, 'Super Mario Party Jamboree');
     assert.equal(byPath.get(totk).name, 'The Legend of Zelda: Tears of the Kingdom');
     assert.equal(byPath.get('The Legend of Zelda Tears of the Kingdom.xci').titleId, null);
+});
+
+test('findInstalledGames — a subfolder of several games (flattened releases): each ROM only takes the NFO named like it', () => {
+    const configRoot = tmpDir('gl-ry-cfg-');
+    const gamesDir = tmpDir('gl-ry-games-');
+    fs.writeFileSync(path.join(configRoot, 'Config.json'), JSON.stringify({ game_dirs: [gamesDir] }));
+    const flat = path.join(gamesDir, 'switch');
+    mkdirp(flat);
+    const rel = [['lfc-aqmxa', 'Super Mario Bros. Wonder', '010015100B514000'], ['v-metroid_dread', 'Metroid Dread', '010093801237C000']];
+    for (const [stem, title, id] of rel) {
+        fs.writeFileSync(path.join(flat, `${stem}.xci`), 'x');
+        fs.writeFileSync(path.join(flat, `${stem}.nfo`), `Title : ${title}\nTitle ID : ${id}\n`);
+    }
+    fs.writeFileSync(path.join(flat, 'Pikmin 4.xci'), 'x'); // no NFO of its own
+    const games = findInstalledGames(configRoot);
+    const byFile = new Map(games.map((g) => [path.basename(g.path), g]));
+    assert.equal(games.length, 3);
+    assert.equal(byFile.get('lfc-aqmxa.xci').titleId, '010015100B514000');
+    assert.equal(byFile.get('lfc-aqmxa.xci').name, 'Super Mario Bros. Wonder');
+    assert.equal(byFile.get('v-metroid_dread.xci').titleId, '010093801237C000');
+    assert.equal(byFile.get('Pikmin 4.xci').titleId, null, 'not another game\'s NFO');
+    assert.equal(byFile.get('Pikmin 4.xci').name, 'Pikmin 4', 'named by its file, not the shared folder');
 });
 
 test('findInstalledGames — an empty list for empty/missing game_dirs', () => {

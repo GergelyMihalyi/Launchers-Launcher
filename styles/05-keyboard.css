@@ -1,6 +1,6 @@
-/* styles/05-keyboard.css — On-screen keyboard (renderer/keyboard.js), with the docked (Games search) variant.
+/* styles/05-keyboard.css — On-screen keyboard (renderer/keyboard/), with the docked (Games search) variant.
    The styles/NN-*.css files load in NUMERIC ORDER in index.html (test/contracts/css-links.test.js). */
-/* --- On-screen keyboard (renderer/keyboard.js) --- */
+/* --- On-screen keyboard (renderer/keyboard/keyboard.js) --- */
 /* ABOVE the Settings panel (z-index 250 > settings-overlay 210), like .settings-overlay; .keyboard-key follows the focus style of
    .settings-item.focused. */
 .keyboard-overlay {
@@ -135,7 +135,7 @@
     white-space: nowrap;
 }
 
-/* Typewriter layouts (QWERTY / QWERTZ — renderer/keyboard.js `KB_LAYOUTS` with `indents`): every letter key (`keyboard-row-letters`; the
+/* Typewriter layouts (QWERTY / QWERTZ — renderer/keyboard/keyboard-grid.js `KB_LAYOUTS` with `indents`): every letter key (`keyboard-row-letters`; the
    digit / punctuation rows stay flexible — one has 12 keys) one tenth of the row, the letter rows shifted by a leading spacer of
    `--kb-indent` key widths, like a real keyboard. The % inside `--kb-kw` resolves on the element that uses
    it — a key or the spacer, both flex items of the full-width row. The special keys keep their `flex: w`. */

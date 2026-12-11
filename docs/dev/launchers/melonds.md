@@ -29,11 +29,12 @@ launcher scans a ROM folder itself and launches the ROM directly on the CLI.
   the library's own `syncFlatpakOverrides` ran `flatpak override` directly, bypassing that gate.
 - **Header, no crypto** (GBATEK, verified with a real `.nds` by hexdump and by rendering the icon): title @0x00 (12 bytes
   ASCII), gamecode @0x0C (4), icon/title block pointer @0x68 (4, LE); from the block: the English title (@+0x340, 256
-  bytes UTF-16LE, often multi-line — `cleanNdsTitle` takes the first non-empty line), the 32×32 4bpp icon bitmap (@+0x20,
+  bytes UTF-16LE, often multi-line — `cleanNdsTitle` drops the last line, the publisher, and joins the rest:
+  title / subtitle / publisher; taking only the first line made five *NARUTO* games one name, cache v2), the 32×32 4bpp icon bitmap (@+0x20,
   0x200 bytes, 4×4 tiles of 8×8, standard GBA/NDS nibble order — `decodeNdsIcon`) and a 16-colour BGR555 palette
   (@+0x220, index 0 transparent).
 - **Zip ROMs** (melonDS opens them natively with `-a`/`--archive-file`) with a **minimal custom zip reader** (now
-  `shared/zip-reader.js`). Every ROM found in an archive is its own entry (`expandToRomEntries`); melonDS is launched with
+  `lib/launchers/shared/zip-reader.js`). Every ROM found in an archive is its own entry (`expandToRomEntries`); melonDS is launched with
   the inner file via `-a`. **⚠️ This froze the launcher live (2026-09-15):** the first zip handling read the *whole* zip file
   twice (list entries, then extract the header) — on ~137 zips (~5.8 GB) on NFS the main process's synchronous loop was blocked
   for **minutes**. The fix is positioned reading: `listZipRomEntriesFromFile` reads only the file end (EOCD, ≤ ~64 KB) + the

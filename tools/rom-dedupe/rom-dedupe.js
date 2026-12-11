@@ -18,7 +18,7 @@ const { runningProcessNames } = require('../../lib/launch/running.js');
 const { CONFIG_FILE } = require('../../lib/config/config.js');
 const { collectRomFiles, planDedupe } = require('./dedupe-plan.js');
 const {
-    loadPlaylists, historyFiles, retroarchFolders, filesWithSaves, launcherChoices, sheetDirsOf, readIdentities,
+    loadPlaylists, historyFiles, retroarchFolders, filesWithSaves, launcherChoices, sheetDirsOf, m3uListedFiles, readIdentities,
 } = require('./dedupe-inputs.js');
 const { formatReport, formatBytes, sumBytes } = require('./dedupe-report.js');
 const { startRun, appendLine, quarantineFile, readManifest, restoreRun } = require('./quarantine-move.js');
@@ -107,7 +107,9 @@ async function dedupe(opts, retroarchDir, deps) {
     if (!playlists.length) { console.error(`No RetroArch playlists in ${playlistsDir} (--retroarch <dir> to point elsewhere)`); return 1; }
 
     const { saveDirs, systemDir } = retroarchFolders(retroarchDir);
-    const { files, candidates, skipped } = collectRomFiles(playlists, { sheetDirs: sheetDirsOf(playlists), firmwareDirs: [systemDir] });
+    const { files, candidates, skipped } = collectRomFiles(playlists, {
+        sheetDirs: sheetDirsOf(playlists), m3uFiles: m3uListedFiles(playlists), firmwareDirs: [systemDir],
+    });
     for (const d of [...opts.only, ...opts.prefer]) {
         if (![...files.keys()].some((f) => isInside(f, d))) console.error(`Note: no ROM of the playlists is under ${d}`);
     }
@@ -155,6 +157,8 @@ async function moveSurplus(plan, { quarantineDir, playlistsDir, playlists, repor
     const tick = progress('Moving…');
     try {
         for (const mv of plan.moves) {
+            // The moves are synchronous: without a turn of the event loop per file the SIGINT listener never runs (Ctrl+C was ignored).
+            await new Promise((resolve) => { setImmediate(resolve); });
             if (stopping) break;
             try {
                 const { copied } = quarantineFile(runDir, mv);

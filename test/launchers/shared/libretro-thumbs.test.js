@@ -35,6 +35,18 @@ test('libretroThumbLabel / the URLs — RetroArch\'s file-name rule, the server 
         `${MIRROR}/Sega_-_Master_System_-_Mark_III/master/Named_Snaps/Alex%20Kidd%20(USA%2C%20Europe).png`);
 });
 
+test('libretroThumbnailUrl — <base>/<System>/Named_Boxarts/<cleaned label>.png, URL-encoded', () => {
+    assert.equal(
+        libretroThumbnailUrl('Sony - PlayStation', 'CTR - Crash Team Racing (USA)'),
+        'https://thumbnails.libretro.com/Sony%20-%20PlayStation/Named_Boxarts/CTR%20-%20Crash%20Team%20Racing%20(USA).png',
+    );
+    // a comma is URL-encoded too
+    assert.equal(
+        libretroThumbnailUrl('Sega - Mega Drive - Genesis', 'Addams Family, The'),
+        'https://thumbnails.libretro.com/Sega%20-%20Mega%20Drive%20-%20Genesis/Named_Boxarts/Addams%20Family%2C%20The.png',
+    );
+});
+
 test('fetchLibretroThumbnail — the server first; its picture → no mirror request', async () => {
     const dest = path.join(tmpDir('gl-lt-'), 'sub', 'Tekken 3 (USA).png');
     const server = libretroThumbnailUrl('Sony - PlayStation', 'Tekken 3 (USA)');

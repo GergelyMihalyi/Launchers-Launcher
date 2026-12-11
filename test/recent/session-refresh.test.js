@@ -19,7 +19,6 @@ function setup({ wrote = true } = {}) {
         },
         emulatorSources: { ryujinx: { cover: { configKey: 'ryujinx' } }, pcsx2: { cover: {} } },
         lutrisLibrary: { findInstalledGamesCached: { invalidate: () => calls.push('lutris') } },
-        recentGamesMerge: { refreshLutrisRecentMirror: () => calls.push('mirror') },
         scheduleReturnWarmup: (appId) => calls.push(`warmup:${appId}`),
     });
     return { sr, calls };
@@ -35,11 +34,11 @@ test('recordRecentGame — network-cover emulator → cover download; other / no
     assert.deepEqual(b.calls, []);
 });
 
-test('afterSession — derived + module cache (if any) + Lutris + targeted warmup + mirror', () => {
+test('afterSession — derived + module cache (if any) + Lutris + targeted warmup', () => {
     const { sr, calls } = setup();
     sr.afterSession('pcsx2');
-    assert.deepEqual(calls, ['derived:pcsx2', 'module:pcsx2', 'lutris', 'warmup:pcsx2', 'mirror']);
+    assert.deepEqual(calls, ['derived:pcsx2', 'module:pcsx2', 'lutris', 'warmup:pcsx2']);
     calls.length = 0;
     sr.afterSession(null);
-    assert.deepEqual(calls, ['derived:null', 'lutris', 'warmup:null', 'mirror']);
+    assert.deepEqual(calls, ['derived:null', 'lutris', 'warmup:null']);
 });

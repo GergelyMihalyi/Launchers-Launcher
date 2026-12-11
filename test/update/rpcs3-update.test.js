@@ -10,7 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { tmpDir, writeFile } = require('../helpers/fs.js');
 const {
-    createRpcs3Updater, parseRpcs3LogVersion, updateApiUrl, parseUpdateResponse, isAppImageHeader, disableStartupCheck, resolveOnPath,
+    createRpcs3Updater, parseRpcs3LogVersion, updateApiUrl, parseUpdateResponse, isAppImageHeader, disableStartupCheck,
     BACKUP_SUFFIX,
 } = require('../../lib/update/rpcs3-update.js');
 
@@ -69,15 +69,6 @@ test('disableStartupCheck — adds / flips checkUpdateStart in [Meta] in QSettin
     assert.match(disableStartupCheck('[Other]\na=1\n').text, /\[Meta\]\ncheckUpdateStart=false/);
 });
 
-test('resolveOnPath — absolute as is, else the first executable on PATH', () => {
-    const dir = tmpDir('gl-rpcs3-path-');
-    const exe = writeFile(dir, 'rpcs3', 'x');
-    fs.chmodSync(exe, 0o755);
-    assert.equal(resolveOnPath('rpcs3', `/nonexistent${path.delimiter}${dir}`), exe);
-    assert.equal(resolveOnPath('/abs/rpcs3', ''), '/abs/rpcs3');
-    assert.equal(resolveOnPath('nope', dir), null);
-});
-
 function setup({ local, latest, served = latest, guiIni = '[Meta]\nuseRichPresence=true\n' }) {
     const home = tmpDir('gl-rpcs3-home-');
     const bin = path.join(home, '.local', 'bin');
@@ -87,9 +78,11 @@ function setup({ local, latest, served = latest, guiIni = '[Meta]\nuseRichPresen
     writeFile(home, '.cache/rpcs3/RPCS3.log', 'RPCS3 v0.0.42-19990-41f0ecc1 Alpha | master\n');
     if (guiIni !== null) writeFile(home, '.config/rpcs3/GuiConfigs/CurrentSettings.ini', guiIni);
     const downloads = [];
-    const download = async (url, dest) => {
+    const download = async (url, dest, opts = {}) => {
         downloads.push(url);
-        fs.writeFileSync(dest, url.startsWith('https://update.rpcs3.net/') ? apiAnswer(latest, local) : served);
+        const body = url.startsWith('https://update.rpcs3.net/') ? apiAnswer(latest, local) : served;
+        if (opts.onProgress) opts.onProgress(Math.floor(body.length / 2), 0); // a server without Content-Length: the API's size counts
+        fs.writeFileSync(dest, body);
         return { ok: true, status: 200 };
     };
     const log = Object.assign(() => {}, { warn: () => {} });
@@ -146,4 +139,17 @@ test('run — an aborted signal: cancelled, the AppImage untouched', async () =>
     ac.abort();
     assert.deepEqual(await updater.run(ctx({ signal: ac.signal })), { status: 'cancelled' });
     assert.deepEqual(fs.readFileSync(exe), local);
+});
+
+test('run — `onProgress` gets the AppImage download\'s % (by the API\'s size), never the API query\'s', async () => {
+    const local = fakeAppImage('old build');
+    const latest = fakeAppImage('new build!');
+    const { updater } = setup({ local, latest });
+    const pcts = [];
+    assert.equal((await updater.run(ctx({ onProgress: (p) => pcts.push(p) }))).status, 'updated');
+    assert.deepEqual(pcts, [(Math.floor(latest.length / 2) / latest.length) * 100]);
+    const same = fakeAppImage('same');
+    const none = [];
+    await setup({ local: same, latest: same }).updater.run(ctx({ onProgress: (p) => none.push(p) }));
+    assert.deepEqual(none, []);
 });

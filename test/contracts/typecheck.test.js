@@ -56,11 +56,10 @@ test('renderer/**/*.js @ts-check clean (tsc -p jsconfig.renderer.json)', (t) => 
 // see its names, the typecheck falls apart). The convention: `Object.assign(module.exports, { … })` +
 // `module.require('./x')`. Checked at source level, without TypeScript too.
 test('renderer: no `module.exports =` and no bare `require(` (the convention of the guards)', () => {
-    const { listJsFiles } = require('../helpers/fs.js');
-    const dir = path.join(ROOT, 'renderer');
+    const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
     const bad = [];
-    for (const rel of listJsFiles(dir)) {
-        const src = fs.readFileSync(path.join(dir, rel), 'utf8')
+    for (const rel of listFiles('renderer', '.js')) {
+        const src = readRepoFile(rel)
             .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
         if (/module\.exports\s*=/.test(src)) bad.push(`${rel}: module.exports =`);
         if (/(^|[^.\w])require\(/m.test(src)) bad.push(`${rel}: require(`);

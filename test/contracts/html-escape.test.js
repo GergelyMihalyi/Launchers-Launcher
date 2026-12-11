@@ -1,105 +1,131 @@
 'use strict';
 
-// Escaping of the "data-like" interpolations (name, label, path, MAC, SSID …) in the renderer's
-// HTML templates. The renderer uses manual `esc()` chains, where a missing `esc` would let a
-// ROM name / SSID / BT name through as raw HTML. This is a HEURISTIC: it looks at the template
-// literals that contain an HTML tag, and in them at the `${…}` expressions that reference a
-// data-like member/variable — these must be wrapped in an `esc(`/`tr(`/`fileUrl(`/… call. The
-// ALLOWLIST holds the intentionally raw cases (internal constant / already escaped), with reasons.
-// `safeHtml` tagged templates (renderer/util.js) escape by themselves — they are skipped.
+// One escaping style in the renderer's HTML: every template literal that builds markup with `${…}` is a `safeHtml` template
+// (renderer/util.js), which escapes each value by itself — a ROM name / SSID / BT name can never go through as raw HTML. Ready,
+// code-built HTML goes in as `rawHtml(...)`. Source-level checks:
+//   1. an HTML template (a tag in its literal parts) with an interpolation is tagged `safeHtml` — except static markup whose every
+//      interpolation is a CONSTANT_CASE name (the icon tables);
+//   2. inside `safeHtml` no `esc(...)` — that would escape twice (`&amp;amp;`);
+//   3. `rawHtml(...)` never wraps a data-like name (name / label / path / ssid …): text from outside must be escaped, not trusted.
+// Outside templates `esc()` stays the "plain text → HTML string" primitive (`body = esc(tr('…'))`).
 
 const { test } = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-
-const root = path.join(__dirname, '..', '..');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
 
 // Data-like identifiers: member names of text coming from an external source (ROM file name, BT device, SSID, config).
 const DATA_NAME = /(?:^|[^\w$])(?:name|label|title|description|desc|ssid|path|text|message|error|subtitle|mac|dir|cmd|appName)\b/;
-// These calls escape / encode, or return a number.
-const SAFE_CALL = /^(?:esc|tr|rawHtml|attr|escAttr|fileUrl|safeHtml|String)\(|\.length\b|^Math\./;
+const CONST_EXPR = /^[A-Z][A-Z0-9_]*(?:\.[A-Za-z0-9_]+)*$/;
+const HTML_TAG = /<[a-zA-Z/!]/;
 
-// Intentionally raw expressions. Key: `<file>|<start of expression>`.
-const ALLOWLIST = new Set([
-    // Compound (ternary / map) expressions: the inner data text is inside `esc(...)`, the outer name is only a condition.
-    'renderer/controller/controller-help.js|CONTROLS_HELP.map(',    // static table; the texts are in `esc(tr(...))`
-    'renderer/settings/settings-bt.js|CONTROLLER_ICONS[classifyController(f.name)]', // internal SVG constant for the type key
-    'renderer/settings/settings-launcher-add-views.js|launcherAddThumb(', // `launcherAddThumb()` itself writes `esc(src)`
-    'renderer/settings/settings-launchers.js|path',                  // `path` = `esc(manual.manualPath)`
-]);
+// `rawHtml(<data-like name>)` that is code-built HTML after all. Key: `<file>|<argument>`.
+const RAW_ALLOWLIST = new Set([]);
 
-function walk(d) {
-    return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-        e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []);
-}
-
-/** The source's backtick templates: { text (\0 in place of ${}), exprs, tag (the identifier before the opening `) }. */
+/** Every backtick template of the source, nested ones included: { tag, lits (the literal parts), exprs (the `${}` sources), line }. */
 function templateLiterals(src) {
     const out = [];
+    const skipQuoted = (k) => {
+        const q = src[k];
+        for (k++; k < src.length && src[k] !== q; k++) if (src[k] === '\\') k++;
+        return k + 1;
+    };
+    function scan(i) {
+        const exprs = [], lits = [];
+        let j = i + 1, litStart = j;
+        while (j < src.length && src[j] !== '`') {
+            if (src[j] === '\\') { j += 2; continue; }
+            if (src[j] !== '$' || src[j + 1] !== '{') { j++; continue; }
+            lits.push(src.slice(litStart, j));
+            let k = j + 2, depth = 1;
+            while (k < src.length && depth) {
+                const c = src[k];
+                if (c === '`') { k = scan(k) + 1; continue; }
+                if (c === '\'' || c === '"') { k = skipQuoted(k); continue; }
+                if (c === '{') depth++;
+                else if (c === '}') depth--;
+                k++;
+            }
+            exprs.push(src.slice(j + 2, k - 1).replace(/\s+/g, ' ').trim());
+            j = k;
+            litStart = j;
+        }
+        lits.push(src.slice(litStart, j));
+        const tag = /([A-Za-z_$][\w$]*)$/.exec(src.slice(Math.max(0, i - 20), i));
+        out.push({ tag: tag ? tag[1] : '', lits, exprs, line: src.slice(0, i).split('\n').length });
+        return j;
+    }
     for (let i = 0; i < src.length; i++) {
         if (src[i] === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
         if (src[i] === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2); if (i < 0) break; i++; continue; }
-        if (src[i] === '\'' || src[i] === '"') {
-            const q = src[i]; i++;
-            while (i < src.length && src[i] !== q && src[i] !== '\n') { if (src[i] === '\\') i++; i++; }
-            continue;
-        }
-        if (src[i] !== '`') continue;
-        const tag = /([A-Za-z_$][\w$]*)$/.exec(src.slice(Math.max(0, i - 20), i));
-        let j = i + 1, text = '';
-        const exprs = [];
-        while (j < src.length) {
-            if (src[j] === '\\') { j += 2; continue; }
-            if (src[j] === '`') break;
-            if (src[j] === '$' && src[j + 1] === '{') {
-                let k = j + 2, depth = 1;
-                while (k < src.length && depth) {
-                    if (src[k] === '`') { // nested template: skip it (its own ${} too)
-                        k++;
-                        while (k < src.length && src[k] !== '`') { if (src[k] === '\\') k++; k++; }
-                    } else if (src[k] === '{') depth++;
-                    else if (src[k] === '}') depth--;
-                    k++;
-                }
-                exprs.push(src.slice(j + 2, k - 1));
-                text += '\0';
-                j = k;
-                continue;
-            }
-            text += src[j++];
-        }
-        out.push({ text, exprs, tag: tag ? tag[1] : '' });
-        i = j;
+        if (src[i] === '\'' || src[i] === '"') { i = skipQuoted(i) - 1; continue; }
+        if (src[i] === '`') i = scan(i);
     }
     return out;
 }
 
-test('data-like interpolations in the renderer HTML templates are escaped', () => {
+/** The arguments of the top-level `rawHtml(...)` calls of an expression. */
+function rawHtmlArgs(expr) {
+    const out = [];
+    for (const m of expr.matchAll(/(?:^|[^\w$.])rawHtml\(/g)) {
+        let k = m.index + m[0].length, depth = 1;
+        const start = k;
+        for (; k < expr.length && depth; k++) {
+            if (expr[k] === '(') depth++;
+            else if (expr[k] === ')') depth--;
+        }
+        out.push(expr.slice(start, k - 1).trim());
+    }
+    return out;
+}
+
+/** The rule breaks of one source. @param {string} rel @param {string} src @param {Set<string>} used */
+function problemsOf(rel, src, used) {
     const problems = [];
-    const used = new Set();
-    for (const file of walk(path.join(root, 'renderer'))) {
-        const rel = path.relative(root, file).split(path.sep).join('/');
-        for (const tpl of templateLiterals(fs.readFileSync(file, 'utf8'))) {
-            if (tpl.tag === 'safeHtml' || !/<[a-zA-Z/]/.test(tpl.text)) continue;
-            for (const raw of tpl.exprs) {
-                const expr = raw.replace(/\s+/g, ' ').trim();
-                if (!DATA_NAME.test(expr) || SAFE_CALL.test(expr)) continue;
-                const key = [...ALLOWLIST].find((k) => k.startsWith(rel + '|') && expr.startsWith(k.slice(rel.length + 1)));
-                if (key) { used.add(key); continue; }
-                problems.push(`${rel}: \${${expr.slice(0, 80)}}`);
+    for (const tpl of templateLiterals(src)) {
+        const where = `${rel}:${tpl.line}`;
+        if (tpl.tag !== 'safeHtml') {
+            if (tpl.exprs.length && tpl.lits.some((l) => HTML_TAG.test(l)) && !tpl.exprs.every((e) => CONST_EXPR.test(e))) {
+                problems.push(`${where}: HTML template without safeHtml — \${${tpl.exprs[0].slice(0, 60)}}`);
+            }
+            continue;
+        }
+        for (const expr of tpl.exprs) {
+            if (/^(?:rawHtml\()?esc\(/.test(expr)) problems.push(`${where}: esc() inside safeHtml escapes twice — \${${expr.slice(0, 60)}}`);
+            for (const arg of rawHtmlArgs(expr)) {
+                if (!DATA_NAME.test(arg) || !/^[\w$.[\]'"]+$/.test(arg)) continue;
+                const key = `${rel}|${arg}`;
+                if (RAW_ALLOWLIST.has(key)) { used.add(key); continue; }
+                problems.push(`${where}: rawHtml() around data — \${rawHtml(${arg.slice(0, 60)})}`);
             }
         }
     }
-    assert.deepStrictEqual(problems, [], 'data-like interpolation without escaping (wrap it in `esc(...)`, or put it in the ALLOWLIST with a justification)');
-    const stale = [...ALLOWLIST].filter((k) => !used.has(k));
-    assert.deepStrictEqual(stale, [], 'superfluous (no longer occurring) entry in the ALLOWLIST');
+    return problems;
+}
+
+test('renderer HTML templates are safeHtml, without esc() inside and without rawHtml() around data', () => {
+    const problems = [];
+    const used = new Set();
+    for (const rel of listFiles('renderer', '.js')) {
+        if (rel === 'renderer/util.js') continue;
+        problems.push(...problemsOf(rel, readRepoFile(rel), used));
+    }
+    assert.deepStrictEqual(problems, [], 'build markup with safeHtml`…` (code-built HTML as rawHtml(...)), see renderer/util.js');
+    const stale = [...RAW_ALLOWLIST].filter((k) => !used.has(k));
+    assert.deepStrictEqual(stale, [], 'superfluous (no longer occurring) entry in the RAW_ALLOWLIST');
 });
 
-test('the guard test really catches an interpolation without escaping (self-check)', () => {
-    const tpls = templateLiterals('x.innerHTML = `<b>${row.name}</b>${esc(row.label)}`; y = `no html ${name}`;');
-    assert.strictEqual(tpls.length, 2);
-    assert.deepStrictEqual(tpls[0].exprs, ['row.name', 'esc(row.label)']);
-    assert.ok(DATA_NAME.test(tpls[0].exprs[0]) && !SAFE_CALL.test(tpls[0].exprs[0]));
-    assert.ok(SAFE_CALL.test(tpls[0].exprs[1]));
+test('the guard really catches the three mistakes (self-check)', () => {
+    const src = [
+        'a.innerHTML = `<b>${row.name}</b>`;',                    // 1. untagged HTML template
+        'b.innerHTML = safeHtml`<i>${esc(row.label)}</i>`;',      // 2. esc inside safeHtml
+        'c.innerHTML = safeHtml`<i>${rawHtml(game.title)}</i>`;', // 3. rawHtml around data
+        'd.innerHTML = safeHtml`<i>${row.name}${rawHtml(btnIcon("x"))}</i>`;', // fine
+        'e.innerHTML = `<svg ${ICON_ATTRS}></svg>`;',              // fine: static markup
+        'f = `no html ${name}`;',                                   // fine: not HTML
+    ].join('\n');
+    const problems = problemsOf('x.js', src, new Set());
+    assert.strictEqual(problems.length, 3, problems.join('\n'));
+    assert.match(problems[0], /x\.js:1: HTML template without safeHtml/);
+    assert.match(problems[1], /x\.js:2: esc\(\) inside safeHtml/);
+    assert.match(problems[2], /x\.js:3: rawHtml\(\) around data/);
 });

@@ -40,7 +40,7 @@ export function syncEdge(states, gp, keys) {
 // Edge trigger WITH REPEAT (sibling of `edge`, for DIRECTION buttons): the first press calls `onPress(false)` immediately, when held
 // `onPress(true)` after `delay` ms, then every `interval` ms. No catch-up (at most one fire per poll, time counted against `now`), so a
 // slow render does not pile up steps. The timers live in a WeakMap keyed by `states` — reassigning `states = {…}` and `syncEdge` reset
-// them. `opts`: { delay = REPEAT_DELAY_MS, interval = REPEAT_INTERVAL_MS, now = Date.now() }.
+// them. `opts`: { delay = REPEAT_DELAY_MS, interval = REPEAT_INTERVAL_MS, now = performance.now() }.
 // ACTION buttons (✕/○/△/□/Start…) need `edge` — repeating would be wrong there.
 export const REPEAT_DELAY_MS = 380;
 export const REPEAT_INTERVAL_MS = 95;
@@ -66,7 +66,7 @@ export function edgeRepeat(states, key, pressed, onPress, opts) {
         if (timers) delete timers[key];
         return;
     }
-    const now = o.now != null ? o.now : Date.now();
+    const now = o.now != null ? o.now : performance.now();
     const delay = (o.delay != null ? o.delay : REPEAT_DELAY_MS) * repeatScale;
     const interval = (o.interval != null ? o.interval : REPEAT_INTERVAL_MS) * repeatScale;
     if (!timers) { timers = {}; _repeatTimers.set(states, timers); }
@@ -87,16 +87,17 @@ export function edgeRepeat(states, key, pressed, onPress, opts) {
 
 // Short press OR hold on the same button (the home screen card menu's "long ✕" pattern, generalized — the Games panel's "hold ✕ =
 // details"): `onHold()` runs once as soon as the button has been held for `holdMs`; if there was no hold, `onTap()` runs on RELEASE of
-// the button. Only counts the RISING edge: releasing a button already held on entry (`states[key] === true`) is not a tap. If `onHold()`
+// the button (either may be left out; `now` / `holdMs` are for tests). Only counts the RISING edge: releasing a button already held on entry (`states[key] === true`) is not a tap. If `onHold()`
 // returns `false` (nothing to show on the focused item), the press falls back to a tap (runs on release). The timers — like
 // `edgeRepeat` — live in a `WeakMap<states>`: a fresh `states` resets by itself.
 export const HOLD_MS = 550;
 const _holdTimers = new WeakMap();
 
-export function edgeHold(states, key, pressed, onTap, onHold, opts) {
-    const o = opts || {};
-    const now = o.now != null ? o.now : Date.now();
-    const holdMs = o.holdMs != null ? o.holdMs : HOLD_MS;
+/**
+ * @param {Record<string, boolean>} states @param {string} key @param {boolean|undefined} pressed
+ * @param {{ onTap?: () => void, onHold?: () => (boolean|void), holdMs?: number, now?: number }} handlers
+ */
+export function edgeHold(states, key, pressed, { onTap, onHold, holdMs = HOLD_MS, now = performance.now() }) {
     let timers = _holdTimers.get(states);
     if (!timers) { timers = {}; _holdTimers.set(states, timers); }
     if (pressed) {
@@ -110,7 +111,7 @@ export function edgeHold(states, key, pressed, onTap, onHold, opts) {
         return;
     }
     const t = timers[key];
-    if (states[key] && t && !t.fired) onTap();
+    if (states[key] && t && !t.fired && onTap) onTap();
     states[key] = false;
     delete timers[key];
 }
@@ -131,7 +132,7 @@ export function navList(gp, states, { count, move, onSelect, onBack }) {
     edgeRepeat(states, 'up', gp.buttons[BTN.up]?.pressed, (rep) => { if (count) { move(-1, rep); feedback('nav', { repeated: rep }); } });
     edgeRepeat(states, 'down', gp.buttons[BTN.down]?.pressed, (rep) => { if (count) { move(1, rep); feedback('nav', { repeated: rep }); } });
     edge(states, 'cross', gp.buttons[BTN.cross]?.pressed, () => { onSelect(); feedback('nav'); });
-    edge(states, 'cancel', gp.buttons[BTN.circle]?.pressed || gp.buttons[BTN.ps]?.pressed, () => { onBack(); feedback('back'); });
+    edge(states, 'cancel', edgePressed(gp, 'cancel'), () => { onBack(); feedback('back'); });
 }
 
 /** A synthetic gamepad frame with one button pressed (or none) — the keyboard fallback's press / release "nudge" (renderer/main.js,

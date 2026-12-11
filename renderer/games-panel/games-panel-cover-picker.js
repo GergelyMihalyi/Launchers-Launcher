@@ -3,11 +3,12 @@
 // manual background" row (a background set from a screenshot — sidebar-shot-viewer.js). Background: docs/dev/games-panel.md#details-view
 
 import { navList, stepIndex } from '../controller/controller-edge.js';
+import { formatBytes } from '../format.js';
 import { tr } from '../i18n/i18n.js';
 import { homeView } from '../state.js';
 import { showStatus } from '../toast.js';
-import { $, bumpFileUrl, emptyState, esc, formatBytes, ignoreError, loadingBlock } from '../util.js';
-import { refreshGamesPanel } from './games-panel-data.js';
+import { $, bumpFileUrl, emptyState, ignoreError, loadingBlock, safeHtml } from '../util.js';
+import { refreshGamesPanelAfterArtChange } from './games-panel-data.js';
 import { gameDetailsData, gameDetailsEntry, gameDetailsRequest, gameDetailsSeq, gamesDetails, renderGameDetails, setGameDetailsData } from './games-panel-details.js';
 
 // `null` = not open; otherwise { items, focus, loading }.
@@ -31,13 +32,13 @@ function coverPickerRows() {
 }
 
 export function renderCoverPicker() {
-    const p = gameDetailsCoverPicker;
+    const picker = gameDetailsCoverPicker;
     const rows = coverPickerRows();
-    if (p.focus >= rows.length) p.focus = Math.max(0, rows.length - 1);
-    let html = `<div class="settings-subhead">${esc(tr('games.coverPickHint'))}</div>`;
-    if (p.loading) html += loadingBlock('sm');
+    if (picker.focus >= rows.length) picker.focus = Math.max(0, rows.length - 1);
+    let html = safeHtml`<div class="settings-subhead">${tr('games.coverPickHint')}</div>`;
+    if (picker.loading) html += loadingBlock('sm');
     else if (!rows.length) html += emptyState(tr('games.coverPickEmpty'), tr('games.coverPickEmptyHint'));
-    else html += rows.map((r, i) => `<div class="settings-item${i === p.focus ? ' focused' : ''}">${esc(r.label)}</div>`).join('');
+    else html += rows.map((r, i) => safeHtml`<div class="settings-item${i === picker.focus ? ' focused' : ''}">${r.label}</div>`).join('');
     $('gamesDetailsContent').innerHTML = html;
     const f = document.querySelector('#gamesDetailsContent .settings-item.focused');
     if (f) f.scrollIntoView({ block: 'nearest' });
@@ -59,9 +60,11 @@ function chooseCoverRow() {
     const e = gameDetailsEntry;
     const row = coverPickerRows()[gameDetailsCoverPicker.focus];
     if (!e || !row) return;
+    const cleared = row.id === 'clear' && gameDetailsData && gameDetailsData.cover ? gameDetailsData.cover.override : null;
     const done = (res, okKey) => {
         if (!showArtResult(res, okKey, 'toast.coverFailed')) return;
         gameDetailsCoverPicker = null;
+        if (cleared && e.cover === cleared) e.cover = null; // the deleted override file is not drawn (or sent) again
         afterArtChange(e);
     };
     if (row.id === 'clear') window.launcher.clearCoverOverride(e.key).then((r) => done(r, 'toast.coverCleared')).catch(ignoreError);
@@ -79,12 +82,17 @@ function showArtResult(res, okKey, failKey) {
 /** After a cover / background change: the details refetched, the panel's lists + the sidebar strips re-queried. */
 function afterArtChange(e) {
     if (gamesDetails.isOpen()) {
+        const seq = gameDetailsSeq; // a slow answer (a sleeping NAS) must not land on another game's card
         window.launcher.getGameDetails(gameDetailsRequest(e))
-            .then((d) => { if (gamesDetails.isOpen()) { setGameDetailsData(d && d.ok ? d : gameDetailsData); renderGameDetails(); } })
+            .then((d) => {
+                if (seq !== gameDetailsSeq || !gamesDetails.isOpen()) return;
+                setGameDetailsData(d && d.ok ? d : gameDetailsData);
+                renderGameDetails();
+            })
             .catch(ignoreError);
         renderGameDetails();
     }
-    refreshGamesPanel().catch(ignoreError); // the new cover should show in the lists too
+    refreshGamesPanelAfterArtChange().catch(ignoreError); // the new cover should show in the lists too
     homeView.refreshContinue(); // … and on the home screen's strips (the background: the selected game's backdrop)
 }
 

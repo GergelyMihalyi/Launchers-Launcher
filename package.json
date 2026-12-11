@@ -1,6 +1,6 @@
 {
     "name": "launchers-launcher",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "Full-screen, controller-driven kiosk launcher for a KDE/Wayland living-room PC (Steam / Heroic / RetroArch) with an HDMI-CEC couch mode.",
     "license": "MIT",
     "repository": "github:GergelyMihalyi/Launchers-Launcher",
@@ -16,9 +16,11 @@
         "test:e2e": "node --test test/e2e/e2e.spec.js",
         "test:electron": "ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron --test --require ./test/helpers/setup.js \"test/**/*.test.js\"",
         "typecheck": "tsc -p jsconfig.json && tsc -p jsconfig.renderer.json",
-        "new-emulator": "node tools/new-emulator.js",
+        "new-emulator": "node tools/new-emulator/new-emulator.js",
         "rom-dedupe": "node tools/rom-dedupe/rom-dedupe.js",
+        "measure-resources": "node tools/measure-resources/measure-resources.js",
         "user-guide-shots": "env -u ELECTRON_RUN_AS_NODE node_modules/electron/dist/electron tools/user-guide/user-guide-shots.js --headless --no-sandbox",
+        "user-guide-clips": "env -u ELECTRON_RUN_AS_NODE node_modules/electron/dist/electron tools/user-guide/user-guide-clips.js --headless --no-sandbox",
         "lint:shell": "npx --yes shellcheck@4.1.0 -S warning -x bin/*.sh install.sh get-launchers-launcher.sh $(ls tools/*.sh 2>/dev/null) .githooks/*",
         "setup-hooks": "npm run prepare"
     },

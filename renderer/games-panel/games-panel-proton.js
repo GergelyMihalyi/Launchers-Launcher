@@ -7,6 +7,7 @@
 // with a switch active: Proton's logo from the user's Steam cache (`get-proton-games` `badge`), our own drawing without it. Background:
 // docs/dev/proton.md
 
+import { nextTriState } from '../../shared/tri-state.js';
 import { navList, stepIndex } from '../controller/controller-edge.js';
 import { currentTag, tr } from '../i18n/i18n.js';
 import { showStatus } from '../toast.js';

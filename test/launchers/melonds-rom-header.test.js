@@ -58,8 +58,8 @@ test('decodeNdsIcon — too short bitmap/palette -> null, does not throw', () =>
     assert.equal(decodeNdsIcon(Buffer.alloc(0x200), Buffer.alloc(5)), null);
 });
 
-test('extractNdsMetaFromBuffer / extractNdsMetaFromFile — header + English title (multi-line -> first line) + icon', () => {
-    const buf = buildFakeNds({ title: 'FAKEGAME', gamecode: 'FAKE', englishTitle: 'Fake Game\nSubtitle' });
+test('extractNdsMetaFromBuffer / extractNdsMetaFromFile — header + English title (2 lines -> the publisher line dropped) + icon', () => {
+    const buf = buildFakeNds({ title: 'FAKEGAME', gamecode: 'FAKE', englishTitle: 'Fake Game\nPublisher' });
     const meta = extractNdsMetaFromBuffer(buf);
     assert.equal(meta.header.gamecode, 'FAKE');
     assert.equal(meta.title, 'Fake Game');
@@ -72,6 +72,13 @@ test('extractNdsMetaFromBuffer / extractNdsMetaFromFile — header + English tit
     const metaFromFile = extractNdsMetaFromFile(p);
     assert.equal(metaFromFile.header.gamecode, 'FAKE');
     assert.equal(metaFromFile.title, 'Fake Game');
+});
+
+test('extractNdsMetaFromBuffer — a 3-line banner keeps its subtitle (title / subtitle / publisher), 1 line stays', () => {
+    const titleOf = (englishTitle) => extractNdsMetaFromBuffer(buildFakeNds({ title: 'X', gamecode: 'XXXX', englishTitle })).title;
+    assert.equal(titleOf("Tony Hawk's\nDownhill Jam\nActivision"), "Tony Hawk's Downhill Jam");
+    assert.equal(titleOf("Assassin's Creed\nUbisoft"), "Assassin's Creed");
+    assert.equal(titleOf('Mario Kart DS'), 'Mario Kart DS');
 });
 
 test('extractNdsMetaFromFile — nonexistent file / too short content -> null, does not throw', () => {

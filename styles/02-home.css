@@ -29,9 +29,9 @@
     display: none;
 }
 
-/* Home-screen controller badge: left of the clock, every connected controller as a separate icon + battery %; a low battery is --accent2
-   (scheme-dependent). renderer/controller/controller-status.js. */
-.controller-status {
+/* The header's status row left of the clock: the download chips, then the controller badge — one flex row, so the chips stay next to the
+   badge whatever its width. */
+.top-status {
     position: fixed;
     top: 3rem;
     right: 11rem;
@@ -41,6 +41,14 @@
     align-items: center;
     gap: 1.25rem;
     pointer-events: none;
+}
+
+/* Home-screen controller badge: every connected controller as a separate icon + battery %; a low battery is --accent2
+   (scheme-dependent). renderer/controller/controller-status.js. */
+.controller-status {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
 }
 
 .ctrl-chip {
@@ -66,6 +74,108 @@
     color: var(--accent2);
 }
 
+/* Download chips (renderer/home/download-status.js): per launcher its icon with a thin bar under it — the % when known, else a sliding
+   segment; a finished chip fills, a failed one turns --accent2, then it fades. The sliding segment pauses while nobody sees it (behind a
+   game, under the screensaver); under `data-motion=off` it stands still (the global `animation: none`). */
+.download-status {
+    display: flex;
+    align-items: center;
+    gap: 0.75em;
+}
+
+.download-status[hidden] {
+    display: none;
+}
+
+.dl-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.3em;
+    transition: opacity 0.6s ease 0.4s;
+    animation: dl-in 0.3s ease-out;
+}
+
+/* Done: the bar fills, then the chip fades; failed: it stays in the warning colour a little longer. The main side drops the item after
+   DOWNLOAD_DONE_SHOW_MS / DOWNLOAD_FAILED_SHOW_MS (lib/timings.js), by when the fade has ended. */
+.dl-chip.done,
+.dl-chip.failed {
+    opacity: 0;
+}
+
+.dl-chip.failed {
+    transition-delay: 1.6s;
+}
+
+.dl-plate {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--sb-card-accent, var(--accent)) 40%, var(--sb-raised));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.dl-icon {
+    width: 1.4rem;
+    height: 1.4rem;
+    object-fit: contain;
+}
+
+.dl-bar {
+    position: relative;
+    width: 2rem;
+    height: 0.1875rem;
+    border-radius: 0.1875rem;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.dl-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 0;
+    border-radius: inherit;
+    background: var(--accent);
+    transition: width 0.25s linear;
+}
+
+.dl-bar.sliding .dl-fill {
+    width: 40%;
+    animation: dl-slide 1.2s ease-in-out infinite;
+}
+
+.dl-chip.failed .dl-fill {
+    background: var(--accent2);
+}
+
+.dl-more {
+    font-family: var(--font-body);
+    font-size: 1.125rem;
+    line-height: 1;
+    color: var(--sb-text-2);
+}
+
+@keyframes dl-in {
+    from { opacity: 0; }
+}
+
+@keyframes dl-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(250%); }
+}
+
+/* No sliding where nobody sees it: under the screensaver and the full-screen, opaque Games panel / screenshot viewer (they cover the
+   header row — a cover download runs while the panel is open). A covered infinite animation still ticks every frame. Behind a game:
+   the !important rule of styles/01-base.css (this selector would lose to `.dl-bar.sliding .dl-fill`'s shorthand). */
+body:has(#idleOverlay.visible) .dl-fill,
+body:has(#gamesOverlay.visible) .dl-fill,
+body:has(#sbShotOverlay.visible) .dl-fill {
+    animation-play-state: paused;
+}
+
 /* PS+Square "which controller is which" flash (renderer/controller/controller-status.js flashControllerChip()) - reuses the existing
    pulse-ring keyframe with a finite repeat (no standalone animation). */
 .ctrl-chip.flash {
@@ -87,10 +197,10 @@
     -webkit-box-orient: vertical;
 }
 
-/* Warmup indicator (renderer/home/warmup.js): the launcher's own (games.svg) icon, painted as a mask with the theme's accent color (the
+/* Warmup indicator (renderer/home/warmup.js): the launcher's own (games.svg) icon, painted as a mask with the color scheme's accent (the
    file has no fill, as an <img> it would show black), rotating slowly in the bottom-left corner. JS handles the `hidden` attribute. Under
    `data-motion=off` it stays static because of the global `animation: none` — that is fine (there is no opacity:0 fade-in that would get
-   stuck invisible). Hidden under the screensaver. */
+   stuck invisible). Hidden (and paused) under the overlays and the screensaver. */
 .warmup-spinner {
     position: fixed;
     left: clamp(16px, 2.2vh, 46px);
@@ -109,9 +219,12 @@
     to { transform: rotate(360deg); }
 }
 
+/* Paused too: at opacity 0 it is still in the layout, and an infinite animation there keeps ticking every frame. */
 body:has(.settings-overlay.visible) .warmup-spinner,
-body:has(.idle-overlay.visible) .warmup-spinner {
+body:has(.idle-overlay.visible) .warmup-spinner,
+body:has(#sbShotOverlay.visible) .warmup-spinner {
     opacity: 0;
+    animation-play-state: paused;
 }
 
 .btn-icon {

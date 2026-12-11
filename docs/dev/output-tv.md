@@ -16,6 +16,7 @@ touches the installed units' `ExecStart`).
 - [The window during the startup switch](#the-window-during-the-startup-switch)
 - [Monitor backends](#monitor-backends)
 - [Audio](#audio)
+  - [The startup sink follows the startup monitor](#the-startup-sink-follows-the-startup-monitor)
 - [CEC](#cec)
 - [Leaving TV mode](#leaving-tv-mode)
 - [Machine facts](#machine-facts)
@@ -27,9 +28,13 @@ touches the installed units' `ExecStart`).
    `Connected: <true>` on `gdbus monitor --system --dest org.bluez`
    ([devices.md](devices.md#bluetooth)). A one-off startup sweep (`sweep_connected`) also walks
    `bluetoothctl devices Connected`, because a controller that auto-reconnects during boot, before
-   login, produces no transition signal.
+   login, produces no transition signal. **Once per user-manager lifetime** (2026-12-09): a marker in the runtime folder holds
+   `$MANAGERPID`, so a restart of the unit (a script edit, a `Restart=` respawn, install.sh after a move) does not sweep again —
+   it used to run a full TV-mode entry over the desktop with the pad connected and the launcher closed.
 2. Guards, in order: automatic start enabled (`controllerAutostart` sidecar), 15 s per-MAC
-   debounce, launcher not already running (`launchers-launcher.lock`), the device is a gamepad
+   debounce, launcher not already running (the watcher's `$XDG_RUNTIME_DIR/launchers-launcher.lock` naming a live launcher process —
+   [install-update.md](install-update.md#bin-scripts-and-where-they-run-from) —, or the repo's own Electron process for a start without the
+   watcher), the device is a gamepad
    (`Icon: input-gaming`), and it is the main controller (sidecar MAC; empty = any).
 3. `bin/tv-mode-enter.sh` closes the configured programs (from the `tvMode` sidecar) and sends
    `launch` to the watcher socket (`printf 'launch' | ncat --send-only -U <socket>`).
@@ -49,13 +54,16 @@ September 2026 (it needed root and a `sudo` call that silently failed from a use
 ## Closing programs on entry
 
 The `tvMode` key holds three lists, mirrored into the `launchers-launcher-tvmode` sidecar (`lib/sidecars/tv-mode-enter.js`, `0600`)
-that `bin/tv-mode-enter.sh` reads at every entry, before it asks the watcher to start the launcher:
+that `bin/tv-mode-enter.sh` reads at every entry, before it asks the watcher to start the launcher. **An entry is only a controller start**
+(step 1–3 above): a start from the icon / at login / by hand runs none of it — hence the item's name (2026-12-10, user decision; it was
+"Close apps on Couch mode") and its place right under *Start on controller connect*; with that switch off the subview heads the list
+with a warning (`sv.tvAutostartOff`).
 
-| List | Sidecar line | The script runs | Set in Settings → TV mode → Close apps on TV mode |
+| List | Sidecar line | The script runs | Set in Settings → TV mode → Apps to close on controller start |
 |---|---|---|---|
 | `closeFlatpak` | `flatpak <app-id>` | `flatpak kill <id>` (only if `flatpak ps` lists it) | the running flatpak apps + the selected ones as checkboxes |
-| `closeNative` | `native <name>` | `pkill -u <uid> -TERM -x <name>` | typed on the on-screen keyboard (✕ edits, △ twice removes); the `(RUNNING)` badge is `ps -u <uid>` |
-| `preCommands` | `cmd <shell>` | `bash -lc '<cmd>'` (only from a trusted sidecar) | **shown and removable only** (△ twice) — added by hand in `config.json` |
+| `closeNative` | `native <name>` | `pkill -u <uid> -TERM -x <name>` | typed on the on-screen keyboard (✕ edits, △ twice removes); the `(RUNNING)` badge is the user's processes in /proc (`runningProcessNames`, = `ps -u <uid>`) |
+| `preCommands` | `cmd <shell>` | `bash -lc '<cmd>'` (only from a trusted sidecar; stdin `/dev/null`, at most 60 s) | **shown and removable only** (△ twice) — added by hand in `config.json` |
 
 - **A native name is the kernel's process name** (`/proc/<pid>/comm`, what `ps -e` shows): **cut to 15 characters**, because
   `pkill -x` compares only those (`pgrep` warns and matches nothing for a longer pattern — `akonadi_birthdays` → `akonadi_birthda`).
@@ -65,6 +73,15 @@ that `bin/tv-mode-enter.sh` reads at every entry, before it asks the watcher to 
   manager, D-Bus, PipeWire, the shells and tools the script itself runs on, the launcher's own chain — `launchers-launc`,
   `tv-mode-enter.s`, `electron`). A refused entry comes back in the `tv-mode-changed` payload's `rejected` (`invalid` / `protected`,
   own toast). The script repeats the plain-name check and escapes `.` / `+` before `pgrep`/`pkill` (defence in depth).
+- **A flatpak entry is an app id, on both paths:** `lib/validate.js` `flatpakAppId` (≥ 3 dot-separated parts, no leading `-`) filters
+  the `set-tv-mode` payload AND a hand-edited `closeFlatpak` at serialization, so `--all` / a pattern never becomes a `flatpak kill`
+  argument (the script's `flatpak ps` match is a second gate).
+- **A `cmd` line cannot take the other lines or the start with it** (2026-12-08): the script reads the sidecar on fd 3 and runs a
+  `cmd` with stdin `/dev/null` — before, it inherited the loop's stdin, so a command that reads it (`read`, `ssh`, `ffmpeg`, `mpv`,
+  `docker compose`) swallowed the lines after it (measured: a `cmd read -r x` ate the next `native …` line). Each `cmd` runs under
+  `timeout` (`CMD_TIMEOUT_SEC`, 60 s, then SIGKILL 5 s later; `TV_MODE_CMD_TIMEOUT` for tests): a hanging command used to hold the
+  launcher's start back for good. The flatpak check matches the app id literally (`grep -qxF`), the flatpak calls have a 10 s limit. The 1 s pause before the start
+  message (`SETTLE_SEC`) is `TV_MODE_SETTLE_SEC=0` in the tests.
 - **`preCommands` are never added from the renderer** (user decision 2026-12-05): every other payload gate refuses a shell from the renderer
   (`checkLauncherPayload` forbids `bash`/interpreters, the per-game launch options are split without a shell) — a `set-tv-mode`
   `preCommands` list is only allowed to *drop* current entries (`setTvMode` keeps the current commands the payload still names).
@@ -81,7 +98,7 @@ at `appReady`**, its page loads during the switch, and `revealAfterOutputs` show
 `STARTUP_OUTPUTS_MAX_WAIT_MS`, 7 s — a stuck `kscreen-doctor` / `pactl` must not keep it hidden; safe mode skips the outputs
 and shows it at once).
 
-- **Not `fullscreen: true` in the constructor** (`lib/launch/main-window.js`): on Linux Electron's `SetFullScreen` *shows* a hidden
+- **Not `fullscreen: true` in the constructor** (`lib/window/main-window.js`): on Linux Electron's `SetFullScreen` *shows* a hidden
   window in the fullscreen state, so `show: false` + `fullscreen: true` maps the window at once — the race would stay. The
   window is created `show: false` only, and the reveal is `setFullScreen(true)` (+ `show()` only if that left it hidden): it maps
   straight in fullscreen, no windowed frame first. Checked 2026-12-05 on a nested, virtual KWin (`kwin_wayland --virtual`,
@@ -103,12 +120,15 @@ and shows it at once).
 `lib/output/displays.js` is DE-independent (`applyStartupMonitor`, `captureDesktopSnapshot` at every start, `restoreMonitors`,
 `activeLayoutPlan`/`restoreActiveMonitors`). A switch is a `LayoutPlan` `{ order, disable }`
 (`order` enabled, first = primary; `disable` turned off; everything else untouched). The backend is
-chosen with `lib/desktop-env.js`:
+chosen with `lib/desktop-env.js`; both implement the whole `DisplayBackend` interface (`listMonitors`, `applyLayout`,
+`outputGeometry`) — KDE's `outputGeometry` is `null` (the window is moved by the KWin script there), so the caller needs no
+capability check:
 
 - **KDE** (`displays-kde.js`): `kscreen-doctor -j` → `parseMonitors`; `kscreenArgs(plan)` builds
   `output.<n>.enable` + `priority.<i>` / `output.<n>.disable`. `priority` is an **int, 1-based**
   (1 = primary), `0` for a disabled output (sorted last in snapshots).
-- **GNOME** (`displays-gnome.js`): Mutter `org.gnome.Mutter.DisplayConfig` over
+- **GNOME** (`displays-gnome.js` — the busctl calls; the pure state parser + config builder: `mutter-config.js`): Mutter
+  `org.gnome.Mutter.DisplayConfig` over
   **`busctl --user --json=short`** with **`LC_ALL=C`** (`strtod` in the Hungarian locale does not read
   `1.25`). The GVariant text is never parsed. Verified on GNOME Shell 48.7 (X11 session plus a
   headless virtual-monitor shell): the smallest x/y must be 0 ("positions are offset"), logical
@@ -124,14 +144,15 @@ chosen with `lib/desktop-env.js`:
 - Both backends return the same `Monitor` shape: `{ name, width, height, refresh, active, priority, label }`. `refresh` is the
   current mode's rate in Hz to 2 decimals (`roundHz`; kscreen `refreshRate`, Mutter mode `refresh`), `null` when unknown. Frame
   generation uses it to warn about a multiplier the display cannot show ([frame-gen.md](frame-gen.md#known-limits)).
-- Window moves between outputs: KDE via a KWin script (`lib/launch/window-to-output.js`); GNOME on
+- Window moves between outputs: KDE via a KWin script (`lib/window/window-to-output.js`); GNOME on
   X11 via Electron `setBounds` using the Mutter geometry mapped to an Electron display (the `label`
   is *not* the connector); GNOME on Wayland is skipped (accepted limit, see
   [platforms.md](platforms.md)).
 
 Monitor switching (`lib/output/monitor-switch.js`) is serialised; "Keep this display?" runs a main-side countdown
 (`MONITOR_CONFIRM_MS`, 15 s) and restores the previous layout without confirmation (with a second
-attempt after the TV's CEC wake-up). With `keepOthers` the window is moved as well.
+attempt after the TV's CEC wake-up). With `keepOthers` the window is moved as well. A final switch makes the startup sink follow the
+monitor ([below](#the-startup-sink-follows-the-startup-monitor)).
 
 ## Audio
 
@@ -147,6 +168,28 @@ unavailable` right after `TV power-on over CEC`, ~70 ms apart, and the sound sta
 sink appears. It gives up if the *default* sink changed meanwhile while the target is still absent (the user chose something
 else — never override that). It polls whether or not CEC was used (the TV may be switched on with the remote too). `changeVolume(delta)` steps with the `volumeMax` ceiling
 (`stepVolume`); the renderer supplies the step size in `delta`.
+
+### The startup sink follows the startup monitor
+
+User decision 2026-12-10 (review X5-2): an HDMI/DP sink plays on one monitor, so a startup sink of another monitor is wrong after a
+change of the startup monitor — on 2026-12-02 the startup monitor was DP-3 while the saved sink was still HDMI-A-1's `…extra3`, and
+every start logged `Startup audio device … did not appear`. Now, once a switch is **final** (no "Keep?" question → right after it;
+with the question → on ✕; never on a revert), and also when the current startup monitor is picked again (that mends an old mismatch),
+`lib/output/startup-sink-follow.js` re-checks the saved sink in the background (`STARTUP_SINK_POLL_MS` × `STARTUP_SINK_POLL_TRIES`: a
+disabled monitor's sink lingers a moment, a woken TV's appears seconds later):
+
+- **The tie:** PipeWire sets an HDMI/DP sink's `alsa.name` to the monitor name of the ELD (`parseSinks` → `monitorName`, only for an
+  `hdmi-…` profile; the kernel's own PCM name stays `HDMI 3`), and the connector's EDID carries the same name in its 0xFC descriptor
+  (`lib/output/monitor-edid.js`, from `/sys/class/drm/card*-<connector>/edid` — KMS keeps it for a connected, disabled output; Mutter's
+  `HDMI-1` is the kernel's `HDMI-A-1`). Measured here: HDMI-A-1 = `SAMSUNG` = `…extra3`, DP-3 = `LG TV SSCR2`. A sink with no ELD (no
+  monitor) or two sinks of the same name match nothing — no guessing.
+- **Switch:** the saved sink is HDMI/DP (`.hdmi-` in its node name — it is judged also once it is gone), it is not the new monitor's
+  own, and either `keepOtherMonitors` is off or the saved sink is gone → the own sink becomes the default sink and `display.sink`,
+  and `audio-sink-changed` carries `startupFollowed` (a warning toast, the startup view's marker moves).
+- **No own sink in time** and the saved one is gone → only `audio-sink-changed` with `startupOrphan` (a warning; the config stays).
+- **Never touched:** a USB / analog / Bluetooth startup sink, no saved sink, a sink still present beside kept monitors. A newer
+  monitor switch (`cancel`) or a startup sink picked by hand meanwhile ends a running check silently.
+- Not done at launcher start: `applyStartupOutputs` keeps waiting only for the saved sink (re-picking the startup monitor mends it).
 
 ## CEC
 
@@ -165,6 +208,9 @@ the `video` group, so no sudo.
   `to-on` / `to-standby`, `null` = no answer) `CEC_POWER_ON_VERIFY_MS` (2.5 s) later, and sends the power-on again until the TV
   reports `on` / `to-on`, `CEC_POWER_ON_TRIES` (3) attempts in all. Each answer is logged (`TV power-on over CEC: the TV reports
   "to-on" (attempt 1/3)` / `reports nothing`) — the log tells a TV that did not hear it from a launcher that did not try.
+- **A failed power-on does not stop the output switch** (user decision 2026-12-08): after `CEC_POWER_ON_TRIES` unanswered attempts
+  the startup profile is still applied and the desktop monitor goes off. There is no fallback to the desktop monitor; the way back
+  is the TV-mode exit (○ held), which restores the `desktop` profile.
 - **The DP CEC-tunnel adapter comes and goes** (amdgpu over a DP→HDMI adapter, `Adapter Name : DP-3`, caps include `Needs HPD`):
   the kernel registers it anew (`Registered IR keymap rc-cec` in the journal) whenever the TV's link comes back, and a new
   adapter is **unconfigured** (`Logical Address Mask : 0x0000`) — hence `--playback -o PC` (the same OSD name as `cec-toolbox`)
@@ -196,9 +242,10 @@ the `video` group, so no sudo.
 `exit-tv-mode` (`lib/ipc/tv-mode-ipc.js`; the orchestration is `lib/output/tv-mode.js` — not to be confused with the *entry*
 sidecar `lib/sidecars/tv-mode-enter.js`; there is no hard-wired sink/connector fallback) restores the desktop **directly from the main process**
 (no sudo, no script — an earlier `sudo tv-mode-exit.sh` silently failed because a user process
-cannot answer the password prompt). Three independent best-effort steps run with
-`Promise.allSettled` + `withTimeout`; failures go to the log; finally `app.quit()` (injected as a
-`quit()` callback, so the lib stays Electron-free):
+cannot answer the password prompt). Two independent best-effort steps run with
+`Promise.allSettled` + `withTimeout`; failures go to the log; finally the injected `quit()` callback (so the lib stays
+Electron-free) — the shared user quit, which disconnects the BT controllers first while `disconnectOnExit` is on
+([devices.md](devices.md#controllers-off-when-the-launcher-quits); until 2026-12-10 a third, unconditional step here):
 
 - **Monitors** (`restoreMonitors`): from `display.desktop.monitors` only — connected outputs listed
   there get `enable` + `priority.<i+1>`; if none of the saved monitors is connected → no-op (the
@@ -208,13 +255,17 @@ cannot answer the password prompt). Three independent best-effort steps run with
   the first TV-mode exit landed in the ~1 s gap → `none of the saved monitors is connected`, desktop left on the TV. A switch that
   fails because the output dropped between query and apply is retried too. The final no-op line names what *was* connected; `disableOthers` (default true) disables connected outputs not in the list
   (typically the TV). **No hard-coded connector fallback**: no `desktop` profile → logged no-op.
-- **Audio** (`restoreDesktopAudio`): from `desktop.sink` only; missing → logged no-op.
-  `resolveDesktopSink` matches the exact sink name, or — when device numbering shifted because the
-  TV connected meanwhile (`…extra2` → `…extra3`) — the saved name minus its trailing digits
-  (≥ 12 chars, escaped regex; derived from the saved name, never machine-specific). The switch itself
-  is `setAudioSink` (default sink + moving `sink-input`s).
-- **Controllers** (`disconnectGamepads`): `bluetoothctl disconnect` for every connected `input-gaming`
-  device; it cannot power a pad off over BT; USB pads are untouched.
+- **Audio** (`restoreDesktopAudio`): from `desktop.sink` only; missing → logged no-op. The desktop sink
+  is often the desktop monitor's **own HDMI/DP audio**, which only reappears once the monitor step (running
+  in parallel) has enabled that monitor again — so the exact saved name is **re-checked for up to ~4 s**
+  (`TV_EXIT_SINK_POLL_MS` × `…_TRIES`, but at most `…_BUDGET_MS` = 4 s from the step's start, monotonic — slow `pactl` calls
+  must leave the switch room inside the step's 6 s limit). Only then `resolveDesktopSink` falls back to a sink starting with
+  the saved name minus its trailing digits (≥ 12 chars; derived from the saved name, never
+  machine-specific), and **never to the default sink at exit** (the TV-mode sink being left). The
+  `extraN` suffix names a *connector*, so the TV's HDMI sink on the same GPU shares the desktop
+  monitor's prefix: before the wait, every logged exit (2026-11-09, -14, -20) "restored" to the TV
+  (`the saved sink (…extra3) is gone → …extra2`). The switch itself is `setAudioSink` (default sink +
+  moving `sink-input`s).
 
 **Desktop snapshot:** at *every* start `captureDesktopSnapshot()` (first thing in
 `applyStartupOutputs`, before switching to the TV) overwrites `desktop` with the currently active
@@ -222,10 +273,17 @@ monitors (sorted by priority) and `pactl get-default-sink`, so exit always resto
 before *this* session (TV-mode entry is always a fresh process start). `sink` defaults to the
 previously saved value (a transient `pactl` failure must not null it); `disableOthers` is inherited.
 Two guards prevent a wrong overwrite: `desktop.pinned === true`, and "the only active monitor is
-the saved TV monitor" (the launcher restarted while in TV mode — crash-restart / `second-instance`).
+the saved startup monitor" (`refreshDesktopModeSink`). That is either a restart while in TV mode
+(crash-restart / `second-instance`; the profile names other monitors → kept as it is) or **desktop
+mode**, where the startup monitor *is* the desktop's only monitor (`desktop.monitors` = `[monitor]`):
+there only the sink is refreshed, unless the default is the startup sink `display.sink` (already
+applied by an earlier start of the session). Before 2026-12-09 desktop mode skipped the snapshot
+altogether, so a TV-mode exit restored the sink of an older session.
 **Known, unfixed edge case:** with `keepOtherMonitors: true`, a crash-restart during TV mode with 2+
 active monitors defeats the second guard (it only checks `active.length === 1`) and would record
-the TV layout as the desktop one; `keepOtherMonitors` is not on on the author's machine.
+the TV layout as the desktop one; `keepOtherMonitors` is not on on the author's machine. A crash
+**during a game** no longer gets here: the next run takes the game's session over and skips the
+startup outputs altogether ([launching.md](launching.md#a-crash-during-a-game)).
 
 ## Machine facts
 

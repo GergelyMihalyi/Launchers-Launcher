@@ -102,9 +102,14 @@ test('checkLauncherPayload — flatpak/native/custom classification + normalizat
 
     assert.equal(chk({ cmd: 'firefox', args: ['--kiosk'] }).kind, 'custom');
     assert.equal(chk({ cmd: '/opt/My Game/start' }).kind, 'custom');
-    for (const bad of ['bash', '/usr/bin/zsh', 'python3.12', 'perl5', 'env', 'sudo', 'systemd-run', 'x;y', '$(id)', '../x', '-rf']) {
+    for (const bad of ['bash', '/usr/bin/zsh', 'python3.12', 'perl5', 'env', 'sudo', 'systemd-run', 'x;y', '$(id)', '../x', '-rf',
+        'find', 'tar', 'git', '/usr/bin/gdb', 'konsole', 'xterm', 'gnome-terminal', 'kitty',
+        // wrappers that exec their arguments, the ELF loader, flatpak by path (the `flatpak run <appid>` form check skipped)
+        'mangohud', 'gamemoderun', 'gamescope', 'systemd-cat', 'systemd-inhibit', 'prlimit', 'time', 'setpriv', 'sg', 'ssh-agent', 'sed',
+        'busctl', 'gdbus', 'dbus-send', '/lib64/ld-linux-x86-64.so.2', '/usr/lib64/ld-linux-x86-64.so.2', 'ld.so', '/usr/bin/flatpak']) {
         assert.equal(chk({ cmd: bad }).ok, false, bad);
     }
+    assert.equal(chk({ cmd: '/usr/bin/flatpak', args: ['run', '--command=sh', 'org.foo.Bar', '-c', 'x'] }).ok, false);
 
     assert.equal(chk({ id: '../evil', cmd: 'firefox' }).ok, false);
     assert.equal(chk({ id: `custom-${'a'.repeat(60)}-2`, cmd: 'firefox' }).ok, true); // long name → long id
@@ -226,29 +231,29 @@ test('readLauncherOrder/writeLauncherOrder — round trip on the config key', ()
     assert.deepEqual(launchersLib.readLauncherOrder(), ['steam', 'heroic']);
 });
 
-test('isLauncherInstalled — non-flatpak: which <cmd>, an existing command gives true', async () => {
-    assert.equal(await launchersLib.isLauncherInstalled({ cmd: 'ls', args: [] }), true);
+test('detectLauncherInstall().installed — non-flatpak: <cmd> on PATH, an existing command gives true', async () => {
+    assert.equal((await launchersLib.detectLauncherInstall({ cmd: 'ls', args: [] })).installed, true);
 });
 
-test('isLauncherInstalled — a nonexistent command gives false (does not throw)', async () => {
-    assert.equal(await launchersLib.isLauncherInstalled({ cmd: 'gl-nonexistent-command-xyz', args: [] }), false);
+test('detectLauncherInstall().installed — a nonexistent command gives false (does not throw)', async () => {
+    assert.equal((await launchersLib.detectLauncherInstall({ cmd: 'gl-nonexistent-command-xyz', args: [] })).installed, false);
 });
 
 // nativeCmd — dual-path entry: flatpak `cmd` + native `nativeCmd`. The flatpak appid is surely
 // not installed on the test machine/CI, but the native `ls`/`which` is always available — so the
 // "native-only" branch is testable deterministically without mocking. The "both" branch is
 // covered by the pure `combineInstallState`.
-test('isLauncherInstalled — nativeCmd: native found, flatpak (fictitious appid) not -> "native"', async () => {
-    const result = await launchersLib.isLauncherInstalled({
+test('detectLauncherInstall().installed — nativeCmd: native found, flatpak (fictitious appid) not -> "native"', async () => {
+    const result = (await launchersLib.detectLauncherInstall({
         cmd: 'flatpak', args: ['run', 'gl.test.nonexistent.appid'], nativeCmd: 'ls',
-    });
+    })).installed;
     assert.equal(result, 'native');
 });
 
-test('isLauncherInstalled — nativeCmd: neither native nor flatpak -> false', async () => {
-    const result = await launchersLib.isLauncherInstalled({
+test('detectLauncherInstall().installed — nativeCmd: neither native nor flatpak -> false', async () => {
+    const result = (await launchersLib.detectLauncherInstall({
         cmd: 'flatpak', args: ['run', 'gl.test.nonexistent.appid'], nativeCmd: 'gl-nonexistent-command-xyz',
-    });
+    })).installed;
     assert.equal(result, false);
 });
 
@@ -288,11 +293,29 @@ test('appVariantsFromLaunchers — the flatpak-appid → variant map of the adde
     });
 });
 
-test('detectLauncherInstall — candidate list: gives the first one on PATH (live `which`)', async () => {
+test('detectLauncherInstall — candidate list: gives the first one on PATH (the live PATH)', async () => {
     const res = await launchersLib.detectLauncherInstall({
         cmd: 'flatpak', args: ['run', 'gl.test.nonexistent.appid'], nativeCmd: ['gl-nonexistent-command-xyz', 'ls'],
     });
     assert.deepEqual(res, { installed: 'native', nativeCmd: 'ls' });
+});
+
+test('detectLauncherInstalls — one `flatpak list` answers every flatpak entry; an unknown list falls back to asking per app', async (t) => {
+    const flatpak = require('../../lib/flatpak/flatpak-cli.js');
+    const list = t.mock.method(flatpak, 'installedFlatpakAppIds', async () => new Set(['gl.test.a']));
+    const info = t.mock.method(flatpak, 'flatpakAppInstalled', async (id) => id === 'gl.test.b');
+    const entries = [
+        { id: 'a', cmd: 'flatpak', args: ['run', 'gl.test.a'] },
+        { id: 'b', cmd: 'flatpak', args: ['run', 'gl.test.b'], nativeCmd: 'ls' },
+        { id: 'c', cmd: 'gl-nonexistent-command-xyz', args: [] },
+    ];
+    assert.deepEqual((await launchersLib.detectLauncherInstalls(entries)).map((d) => d && d.installed), [true, 'native', false]);
+    assert.equal(list.mock.callCount(), 1);
+    assert.equal(info.mock.callCount(), 0, 'no `flatpak info` while the list is known');
+
+    list.mock.mockImplementation(async () => null);
+    assert.deepEqual((await launchersLib.detectLauncherInstalls(entries)).map((d) => d && d.installed), [false, 'both', false]);
+    assert.equal(info.mock.callCount(), 2);
 });
 
 // --- Manually specified native launcher ---
@@ -329,6 +352,10 @@ test('checkLauncherExecutable — existing, executable, plain file; not an inter
     assert.equal(launchersLib.checkLauncherExecutable('relativ').ok, false);
     assert.equal(launchersLib.checkLauncherExecutable(writeExe(dir, 'bash')).ok, false);
     assert.equal(launchersLib.checkLauncherExecutable(writeExe(dir, 'python3')).ok, false);
+    assert.equal(launchersLib.checkLauncherExecutable(writeExe(dir, 'flatpak')).ok, false);
+    const alias = path.join(dir, 'MyGame');
+    fs.symlinkSync(writeExe(dir, 'zsh'), alias); // a game-like name pointing at a shell
+    assert.equal(launchersLib.checkLauncherExecutable(alias).ok, false);
 });
 
 test('findLauncherExecutables — match by name (case), AppImage with the id, 1 level deep, newer version first', () => {

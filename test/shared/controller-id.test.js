@@ -84,7 +84,7 @@ test('controllerSymbols — every type has the 7 action keys', () => {
     }
 });
 
-test('controllerSymbols — view/start (Share/View + Options/Menu button, see quick-buttons.md)', () => {
+test('controllerSymbols — view/start (Share/View + Options/Menu button)', () => {
     assert.equal(controllerSymbols('dualsense').view, '⧉');
     assert.equal(controllerSymbols('xbox').view, '⧉');
     assert.equal(controllerSymbols('generic').start, '☰');

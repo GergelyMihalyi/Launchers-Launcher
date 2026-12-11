@@ -34,11 +34,16 @@ merged in** (`nativeRecent`, [below](#own-playtime-bookkeeping)), network covers
 
 ## Title ID
 
-`lib/launchers/ryujinx-title-id.js` `findRomTitleId(file, roots)`, the first source that has it (verified on the machine 2026-12-06:
+`lib/launchers/ryujinx-title-id.js` `findRomTitleId(file, roots, sharedDir)`, the first source that has it (verified on the machine 2026-12-06:
 before, 7 of the 18 games had none — so no cover —, after, all 18):
 
 1. **The name:** a 16-hex `[XXXXXXXXXXXXXXXX]` in the file or folder name (the nxdumptool convention).
-2. **A scene NFO** (`findSidecarInfo`) in the ROM's folder: a `(title|titel|game)[ ._-]*id` label, then — up to 60 characters
+2. **A scene NFO** (`findSidecarInfo`) in the ROM's folder — for a ROM right in a scanned root only the NFO named like it (the root's
+   other NFOs belong to other games: the first one found used to give every ROM there its ID, and the dedupe dropped them). **A
+   subfolder holding several ROMs** (after the update / DLC filter — a flattened collection, `switch/lfc-aqmxa.xci` +
+   `switch/v-metroid_dread.xci` + their NFOs) is read the same way (`sharedDir`, 2026-12-09): only the ROM's own name and NFO, the
+   label from the file, not the folder (it used to give every ROM the first NFO's ID — one row left, launching another game). The
+   machine's 18 games: unchanged. The NFO: a `(title|titel|game)[ ._-]*id` label, then — up to 60 characters
    later, past dot padding and box characters — a 16-hex value **starting with `01`** (every Switch application ID does; a hash
    column of the same line does not). The machine's layouts: `Title ID : …`, `Title ID..............: …`, `Title.ID......: …`
    (VENOM), German `Titel ID.......: …` (LiGHTFORCE), boxed `Game ID ……… ¦ …… ¦ …` (BigBlueBox; latin-1 box characters). An
@@ -71,7 +76,7 @@ PS + Select force close keeps the start but loses that session's time (the machi
 own 2 h 29 min for TotK — Ryujinx also counts sessions started outside the launcher). `readGameMetadata(root, titleId)` →
 the details' `nativePlay`; `readPlaytime(root)` (every folder) + `recentFromGames(rows, playtime)` → the read-time recent
 list, joined with the worker-scan rows (the launch needs the ROM path) and **merged with** the launch-time
-`recentGames.ryujinx` (`nativeRecent` in the registry, `READ_TIME_RECENT_IDS` in `lib/recent/usage.js`): a **`p:` row**
+`recentGames.ryujinx` (`nativeRecent` in the registry, `READ_TIME_RECENT_IDS` in `lib/recent/derived-recent-cache.js`): a **`p:` row**
 (no title id in the file name / NFO) has no bookkeeping of its own, so it is only in the launch-time list — that is why
 Ryujinx is not a pure `derivedRecent` source. The file is read fresh on every refresh (the scan rows carry no play time),
 so there is no module cache to invalidate; the cover of a game played only outside the launcher is downloaded from the

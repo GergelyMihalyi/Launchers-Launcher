@@ -1,7 +1,7 @@
 // The spinning launcher icon in the bottom-left corner (`#warmupSpinner`) showing the startup warmup of the Games panel (main:
-// `lib/games/games-warmup.js`). Flicker guard: only appears if the warmup takes longer than `WARMUP_SHOW_DELAY_MS`. `renderer/ipc.js` wires
-// it to the `games-warmup-state` push + queries the current state at startup. The top level does not touch `window`/`document`
-// (test/home/warmup.test.js).
+// `lib/games/games-warmup.js`). Flicker guard: only appears if the warmup takes longer than `WARMUP_SHOW_DELAY_MS`.
+// `renderer/ipc/home-pushes.js` wires it to the `games-warmup-state` push + queries the current state at startup. The top level does
+// not touch `window`/`document` (test/home/warmup.test.js).
 
 import { $ } from '../util.js';
 

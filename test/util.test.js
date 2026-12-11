@@ -1,44 +1,19 @@
 'use strict';
 
 // Tests of the pure (DOM-free) helpers of renderer/util.js — `node --test`. The button primitives are tested in
-// test/controller/controller-edge.test.js, the toast queue in test/toast.test.js.
+// test/controller/controller-edge.test.js, the formatting in test/format.test.js, `createOverlay` in
+// test/controller/overlay-lifecycle.test.js, the toast queue in test/toast.test.js.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { requireRenderer } = require('./helpers/renderer-env.js');
-const { launcherLoaderHtml, LOADER_MAX_ICONS, esc, formatClock, formatDate, formatDuration, emptyState, fileUrl, bumpFileUrl } = requireRenderer('util.js');
-const { BTN } = requireRenderer('controller/controller-edge.js');
+const { launcherLoaderHtml, LOADER_MAX_ICONS, esc, emptyState, fileUrl, bumpFileUrl } = requireRenderer('util.js');
 
 test('esc — escaping HTML metacharacters', () => {
     assert.equal(esc('<b>&"\'</b>'), '&lt;b&gt;&amp;&quot;&#39;&lt;/b&gt;');
     assert.equal(esc(null), '');
     assert.equal(esc(undefined), '');
     assert.equal(esc(42), '42');
-});
-
-test('formatClock — HH:MM, zero-padded', () => {
-    assert.equal(formatClock(new Date(2026, 8, 7, 9, 5)), '09:05');
-    assert.equal(formatClock(new Date(2026, 0, 1, 0, 0)), '00:00');
-    assert.equal(formatClock(new Date(2026, 11, 31, 23, 59)), '23:59');
-    assert.equal(formatClock(new Date(2026, 5, 15, 14, 32)), '14:32');
-});
-
-test('formatDate — "YYYY. MM. DD.", zero-padded month/day', () => {
-    assert.equal(formatDate(new Date(2026, 8, 7)), '2026. 09. 07.');
-    assert.equal(formatDate(new Date(2026, 0, 1)), '2026. 01. 01.');
-    assert.equal(formatDate(new Date(2026, 11, 31)), '2026. 12. 31.');
-});
-
-test('formatDuration — "Xh Ym" / "Ym" / "0m", negative+NaN -> "0m"', () => {
-    assert.equal(formatDuration(0), '0m');
-    assert.equal(formatDuration(60000), '1m');
-    assert.equal(formatDuration(45 * 60000), '45m');
-    assert.equal(formatDuration(3600000), '1h 0m');
-    assert.equal(formatDuration(3660000), '1h 1m');
-    assert.equal(formatDuration(2 * 3600000 + 15 * 60000), '2h 15m');
-    assert.equal(formatDuration(-5000), '0m');
-    assert.equal(formatDuration(NaN), '0m');
-    assert.equal(formatDuration('not a number'), '0m');
 });
 
 test('emptyState — title + optional hint, HTML-escape, .empty-state class', () => {
@@ -124,67 +99,6 @@ test('launcherLoaderHtml — the icon path is HTML-escaped (customLaunchers is h
     const html = launcherLoaderHtml([{ icon: 'a"><script>x</script>.svg' }]);
     assert.ok(!html.includes('<script>'));
     assert.match(html, /&quot;&gt;&lt;script&gt;/);
-});
-
-// --- createOverlay ---
-
-test('createOverlay — open: flag + fresh entry state + onOpen with arguments; a second open is a no-op', () => {
-    const { createOverlay } = requireRenderer('util.js');
-    const opened = [];
-    const ov = createOverlay({ elementId: 'missing', enterStates: { cross: true }, onOpen: (...a) => opened.push(a) });
-    assert.equal(ov.isOpen(), false);
-    ov.states.cross = false; // leftover of an earlier session
-    assert.equal(ov.open('x', 2), true);
-    assert.equal(ov.isOpen(), true);
-    assert.deepEqual(ov.states, { cross: true });
-    assert.deepEqual(opened, [['x', 2]]);
-    assert.equal(ov.open('y'), false);
-    assert.equal(opened.length, 1);
-});
-
-test('createOverlay — enterStates as a function of the arguments of open()', () => {
-    const { createOverlay } = requireRenderer('util.js');
-    const ov = createOverlay({ elementId: 'missing', enterStates: (rerun) => (rerun ? { cross: true } : {}) });
-    ov.open(true);
-    assert.deepEqual(ov.states, { cross: true });
-    ov.reset();
-    ov.open(false);
-    assert.deepEqual(ov.states, {});
-});
-
-test('createOverlay — close(gp): syncEdge of the PARENT state to the given buttons, onClose; without gp no sync', () => {
-    const { createOverlay } = requireRenderer('util.js');
-    const parent = { cross: false, ps: false };
-    const closed = [];
-    const ov = createOverlay({
-        elementId: 'missing',
-        syncOnClose: () => ({ states: parent, keys: ['cross', 'ps'] }),
-        onClose: () => closed.push(true),
-    });
-    ov.open();
-    const buttons = [];
-    buttons[BTN.cross] = { pressed: true };
-    assert.equal(ov.close({ buttons, axes: [] }), true);
-    assert.deepEqual(parent, { cross: true, ps: false }, 'the ✕ still held is "pressed" in the parent');
-    assert.equal(closed.length, 1);
-    assert.equal(ov.close(), false, 'already closed → no-op');
-
-    parent.cross = false;
-    ov.open();
-    ov.close();
-    assert.deepEqual(parent, { cross: false, ps: false }, 'without gp no sync');
-});
-
-test('createOverlay — syncOnClose states:null → skipped; reset() closes without callbacks', () => {
-    const { createOverlay } = requireRenderer('util.js');
-    let onCloseCalls = 0;
-    const ov = createOverlay({ elementId: 'missing', syncOnClose: () => ({ states: null, keys: ['cross'] }), onClose: () => { onCloseCalls += 1; } });
-    ov.open();
-    assert.equal(ov.close({ buttons: [], axes: [] }), true);
-    ov.open();
-    ov.reset();
-    assert.equal(ov.isOpen(), false);
-    assert.equal(onCloseCalls, 1);
 });
 
 // --- safeHtml / rawHtml ---

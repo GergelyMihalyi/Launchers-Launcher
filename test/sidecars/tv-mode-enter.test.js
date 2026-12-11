@@ -41,6 +41,13 @@ test('serialize — both a string and an object flatpak entry are fine; empty/ba
     assert.equal(body, 'flatpak com.foo.Bar\nflatpak com.baz.Qux\n');
 });
 
+test('serialize — a hand-edited flatpak entry passes the UI rule: only an app id, never an option or a pattern', () => {
+    const body = tv.serialize({
+        closeFlatpak: ['--all', '-v', 'com.foo', 'com.foo.Bar baz', 'com.*.Bar', '../a.b.c', ' org.x.Y ', { id: '--help' }, 'a'.repeat(256) + '.b.c'],
+    });
+    assert.equal(body, 'flatpak org.x.Y\n');
+});
+
 test('serialize — the `pkill` field (if someone writes it in) is ignored', () => {
     const body = tv.serialize({ closeFlatpak: [{ id: 'com.visualstudio.code', pkill: 'vscode|VSCode' }] });
     assert.equal(body, 'flatpak com.visualstudio.code\n');
@@ -77,18 +84,13 @@ test('nativeProcessName — plain names (cut to the kernel\'s 15-char comm); inv
     }
 });
 
-test('writeSidecar / readSidecar — round trip in the temp HOME', () => {
+test('writeSidecar — the file in the temp HOME, 0600', () => {
     const written = tv.writeSidecar({ closeNative: ['firefox'], preCommands: ['x'] });
     assert.equal(written, 'native firefox\ncmd x\n');
-    assert.equal(tv.readSidecar(), 'native firefox\ncmd x\n');
-    assert.equal(require('fs').statSync(tv.sidecarPath()).mode & 0o777, 0o600, 'the sidecar is 0600 (the script runs the cmd lines)');
+    assert.equal(fs.readFileSync(tv.sidecarPath(), 'utf8'), 'native firefox\ncmd x\n');
+    assert.equal(fs.statSync(tv.sidecarPath()).mode & 0o777, 0o600, 'the sidecar is 0600 (the script runs the cmd lines)');
     assert.equal(tv.sidecarPath(), path.join(TMP_HOME, '.local', 'share', 'launchers-launcher-tvmode'));
     // empty tvMode -> empty file
     assert.equal(tv.writeSidecar({}), '');
-    assert.equal(tv.readSidecar(), '');
-});
-
-test('readSidecar — missing file -> empty string (does not throw)', () => {
-    fs.rmSync(tv.sidecarPath(), { force: true });
-    assert.equal(tv.readSidecar(), '');
+    assert.equal(fs.readFileSync(tv.sidecarPath(), 'utf8'), '');
 });

@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { requireRenderer } = require('../helpers/renderer-env.js');
-const { settingsSearchNormalize, settingsSearchMatches } = requireRenderer('settings/settings-search.js');
+const { settingsSearchMatches } = requireRenderer('settings/settings-search.js');
 
 const ITEMS = [
     { id: 'games-cache', label: 'Clear cache', desc: 'View and clear the size of the cover and scan caches.', group: 'Games' },
@@ -13,12 +13,6 @@ const ITEMS = [
     { id: 'theme', label: 'Theme', desc: 'The look of the launcher (colours, style).', group: 'Appearance' },
 ];
 const fields = (m) => m;
-
-test('settingsSearchNormalize — lowercase, accent-free, punctuation to space', () => {
-    assert.equal(settingsSearchNormalize('Crème BRÛLÉE!'), 'creme brulee');
-    assert.equal(settingsSearchNormalize('Wi-Fi'), 'wi fi');
-    assert.equal(settingsSearchNormalize(null), '');
-});
 
 test('settingsSearchMatches — an empty search gives an empty list; accent-insensitive, every word must match', () => {
     assert.deepEqual(settingsSearchMatches(ITEMS, '  ', fields), []);

@@ -8,6 +8,7 @@ const path = require('node:path');
 const { withTempHome, writeFile } = require('../helpers/fs.js');
 const { fakeIpcMain } = require('../helpers/ipc.js');
 const { registerRecentIpc } = require('../../lib/ipc/recent-ipc.js');
+const { MAX_RECENT } = require('../../lib/recent/recent-games.js');
 
 function registered({ recent = [], usageMap = {} } = {}) {
     const ipcMain = fakeIpcMain();
@@ -66,10 +67,11 @@ test('set-favorite-order — the keys go through, the answer\'s list gets the co
 test('get-continue-games — the combined list, with manual cover override', async () => {
     await withTempHome(async (home) => {
         const pcsx2 = writeFile(path.join(home, 'Pictures', 'launchers-launcher', 'covers'), 'pcsx2/SCUS-97472.png', 'x');
-        const recent = Array.from({ length: 12 }, (_, i) => ({ key: i ? `x-${i}` : 'pcsx2-game-SCUS-97472', cover: null }));
+        const recent = Array.from({ length: MAX_RECENT + 4 }, (_, i) => ({ key: i ? `x-${i}` : 'pcsx2-game-SCUS-97472', cover: null }));
         const { h } = registered({ recent });
         const list = await h.getContinueGames();
-        assert.equal(list.length, 8);
+        assert.equal(MAX_RECENT, 12); // the strip's length (user decision 2026-12-08)
+        assert.equal(list.length, MAX_RECENT);
         assert.equal(list[0].cover, pcsx2);
     });
 });

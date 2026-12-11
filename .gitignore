@@ -16,10 +16,9 @@
 *.swp
 .DS_Store
 
-# Old machine-specific root JSONs: lib/config.js migrateFromLegacy() copies their content ONCE
-# into ~/.config/launchers-launcher/config.json, after that they are no longer read (the old files
-# are NOT deleted). They do not exist in a fresh clone; this only covers leftovers on a dev machine.
-launcher-order.json
+# Old machine-specific root JSONs, merged into ~/.config/launchers-launcher/config.json long ago and
+# read by nothing since (the one-off merge was removed 2026-12-06). They never exist in a fresh clone;
+# these lines only hide the leftovers on the development machine — drop them once those are deleted.
 launchers-custom.json
 display-config.json
 theme-config.json

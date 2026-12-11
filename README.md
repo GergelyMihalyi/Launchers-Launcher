@@ -18,7 +18,9 @@ Launchers Launcher brings Steam, Heroic, Lutris, RetroArch and multiple emulator
 
 **No mouse required. No need to remember which launcher has which game. Just pick up your controller and play.**
 
-![Launchers Launcher home screen](docs/user-guide/img/01-home.jpg)
+![The home screen driven by a controller: the recent games strip with each game's details, the Launchers and Multimedia sections, the side menu](docs/user-guide/clips/home.webp)
+
+*The clips show the real interface with made-up sample games; the button in the bottom-right corner is the one being pressed.*
 
 ## Why Launchers Launcher?
 
@@ -55,8 +57,14 @@ Bring your games together in one controller-friendly interface.
 - **Custom apps and launchers:** add your own applications to the home screen, in your own menu sections.
 - **Game details:** cover art, description, genre and year, screenshots, Steam achievements and playtime.
 - **Quick access:** recently played games, favourites in your own order, your own game collections and a dedicated Games panel with
-  search and filters (platform, genre, players on one machine, not played yet).
+  search and filters (platform, genre, players on one machine, not played yet); optionally the game strip at the bottom, with a page
+  for each game.
 - **Custom covers:** replace missing or incorrect artwork.
+
+<p align="center">
+  <img src="docs/user-guide/clips/games-panel.webp" alt="The Games panel: every game in one list, the Steam games as a cover grid, a favourite set by holding the button, the genre filter" width="49%">
+  <img src="docs/user-guide/clips/search.webp" alt="Searching the Games panel with the on-screen keyboard: the list narrows to the matching games" width="49%">
+</p>
 
 ### Per-game tuning
 
@@ -65,6 +73,8 @@ Bring your games together in one controller-friendly interface.
 - **Proton switches** for Heroic and Steam games: Wayland, HDR, FSR4 and more.
 
 Each can be set globally and per game; your own MangoHud and lsfg-vk configuration files are left untouched.
+
+![The game strip at the bottom: the selected game's art fills the screen, the game's own page opens with its buttons and stats, below it every per-game setting](docs/user-guide/clips/game-page.webp)
 
 ### Couch mode automation
 
@@ -81,10 +91,12 @@ Turn your desktop gaming PC into a living-room console.
 The interface is built around gamepad navigation.
 
 - Navigate menus and launch games without a mouse.
-- Pair Bluetooth controllers and headsets, PIN devices included (on-screen keyboard).
+- Pair Bluetooth controllers and headsets, PIN devices included (on-screen keyboard); rename or forget them.
 - Choose a main controller to trigger Couch mode.
 - Customize the interface size, colour scheme (five palettes, OLED black and light among them), the on-screen keyboard layout (alphabetical, QWERTY or QWERTZ), navigation sounds and rumble.
 - Use reduced motion and high-contrast options.
+
+![Settings with a controller: the categories, the Controllers items, the button layout help, a switch turned on in place](docs/user-guide/clips/settings.webp)
 
 ### More useful features
 
@@ -92,10 +104,14 @@ The interface is built around gamepad navigation.
 - Emulator save backups and restore.
 - Optional automatic save backups.
 - Background updates of the added launchers, so no updater pops up when a game starts.
+- Download indicator in the top bar: the icon of the launcher being installed or updated, or whose covers and game details are
+  downloading, with a small progress bar under it.
 - Wi-Fi network picker.
 - Passive usage statistics.
 - Idle screensaver with bouncing icons and a clock.
 - Built-in diagnostics, log viewer and a one-press bug report package.
+- A launcher whose program was uninstalled is marked *Not installed* on its tile, with *Install from Flathub* in its menu; a missing
+  system command (pactl, flatpak, git …) is reported at startup.
 - A duplicate-ROM clean-up tool for RetroArch collections (`npm run rom-dedupe`): finds identical copies across folders and moves the
   surplus ones into a quarantine folder, reversibly.
 - First-run setup wizard.
@@ -109,7 +125,7 @@ The installer can install missing system packages and download a compatible Node
 | Requirement | Fedora | Arch | Debian / Ubuntu |
 | --- | --- | --- | --- |
 | Node.js 24+ / npm | Installed by `install.sh` if missing or too old | Same | Same |
-| Desktop session | KDE Plasma (Wayland) or GNOME (X11 / Wayland) | Same | Same |
+| Desktop session | KDE Plasma 6 (Wayland) or GNOME (X11 / Wayland) | Same | Same (Kubuntu 24.04 ships Plasma 5: not supported) |
 | `git` | `git` | `git` | `git` |
 | `kscreen-doctor` (KDE only) | `libkscreen` | `libkscreen` | `libkscreen-bin` |
 | `pactl` | `pulseaudio-utils` | `libpulse` | `pulseaudio-utils` |
@@ -199,6 +215,10 @@ elsewhere (e.g. a downloaded AppImage) you can give its path on the Launchers st
 `~/AppImages` and `~/.local/bin` are found automatically.
 
 Every step can be skipped. You can run the wizard again at any time from **Settings → System → Setup wizard**.
+
+<p align="center">
+  <img src="docs/user-guide/clips/setup-wizard.webp" alt="The setup wizard step by step: language, keyboard layout, launchers, game folder, monitor, audio output, main controller, button layout, done" width="360">
+</p>
 
 Settings and the wizard are controller-driven. Keyboard fallback is available for the home screen (the arrows move, Enter launches, Esc opens / closes the menu) and basic wizard navigation (Up / Down, Enter and Esc).
 

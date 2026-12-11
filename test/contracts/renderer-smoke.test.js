@@ -339,7 +339,7 @@ const DRIVER_TEMPLATE = `
         customSections = [];
     });
     run('renderQuickPowerMenu (armed + plain sor)', function () {
-        // createArmedActionList (renderer/util.js) keeps the state in the qpList closure —
+        // createArmedActionList (renderer/controller/armed-action-list.js) keeps the state in the qpList closure —
         // we reach the render branch of the armed AND the plain (armed:false, "Quit app")
         // row through its own methods (reset/moveFocus/select), not through the no longer existing
         // qpFocus/qpArmedIndex globals.
@@ -659,12 +659,9 @@ const HOME_DRIVER = `
 
 for (const page of ENTRY_PAGES) {
     test(`${page.file}: the renderer bundle runs in a DOM stub, the render functions do not throw on fake data`, () => {
-        // The page's shared/*.js (separate <script src>s in the browser, e.g. `classifyController`, `EMULATOR_REGISTRY`, `gameKey`) BEFORE
-        // renderer/*.js. ipc.js + main.js are LEFT OUT (top-level IPC / DOM binding).
-        const files = [
-            ...page.shared,
-            ...page.scripts.filter((s) => s !== 'renderer/ipc.js' && s !== 'renderer/main.js'),
-        ];
+        // The page's modules in evaluation order (the shared/*.js ones come in through the imports). ipc.js + main.js are LEFT OUT
+        // (top-level IPC / DOM binding).
+        const files = page.scripts.filter((s) => s !== 'renderer/ipc.js' && s !== 'renderer/main.js');
         const driver = DRIVER_TEMPLATE.replace('    HOME_DRIVER\n', HOME_DRIVER);
         const bundle = files
             .map((rel) => `// ==== ${rel} ====\n` + bundleSource(page, rel))
@@ -692,11 +689,11 @@ for (const page of ENTRY_PAGES) {
 // entering edge state + the closing `syncEdge` are mandatory. A manual `.visible` is only allowed on
 // NON-interactive overlays (loader/TV exit/volume — overlays.js; screensaver — home/idle.js).
 test('an interactive overlay only gets .visible through createOverlay', () => {
-    const allowed = new Set(['renderer/util.js', 'renderer/overlays.js', 'renderer/home/idle.js']);
+    const allowed = new Set(['renderer/controller/overlay-lifecycle.js', 'renderer/overlays.js', 'renderer/home/idle.js']);
     const offenders = [];
     for (const rel of [...new Set(ENTRY_PAGES.flatMap((p) => p.scripts))]) {
         const src = fs.readFileSync(path.join(root, rel), 'utf8');
         if (/classList\.(add|remove|toggle)\('visible'/.test(src) && !allowed.has(rel)) offenders.push(rel);
     }
-    assert.deepEqual(offenders, [], `use createOverlay (renderer/util.js): ${offenders.join(', ')}`);
+    assert.deepEqual(offenders, [], `use createOverlay (renderer/controller/overlay-lifecycle.js): ${offenders.join(', ')}`);
 });

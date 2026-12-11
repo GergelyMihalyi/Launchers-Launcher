@@ -4,12 +4,13 @@
 // `createListSubview({ … })` call; its file keeps only what differs (its rows, a row's HTML, what ✕ does). Background:
 // docs/dev/renderer/settings.md#list-subviews
 
-import { BTN, edge, edgeRepeat, navList, stepIndex } from '../controller/controller-edge.js';
+import { createArmedActionList } from '../controller/armed-action-list.js';
+import { BTN, edge, edgeRepeat, navList, stepIndex, edgePressed } from '../controller/controller-edge.js';
 import { forwardClientError, summarizeError } from '../errors.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
-import { $, createArmedActionList, emptyState, esc, ignoreError, loadingBlock } from '../util.js';
-import { renderFlatSections, renderSubviewError, scrollSettingsFocusIntoView, setSubviewFrame } from './settings-subview-kit.js';
+import { $, emptyState, esc, ignoreError, loadingBlock, safeHtml, rawHtml } from '../util.js';
+import { moveFocusedRow, renderFlatSections, renderSubviewError, scrollSettingsFocusIntoView, setSubviewFrame } from './settings-subview-kit.js';
 import { backToSettingsMenu, settingsView } from './settings.js';
 
 /**
@@ -103,7 +104,7 @@ export function createListSubview(cfg) {
             const cls = ['settings-item'];
             if (cfg.rowClass) cls.push(cfg.rowClass(row));
             if (i === focus) cls.push('focused');
-            return `<div class="${cls.filter(Boolean).join(' ')}">${rowInner(row, i, list, data)}</div>`;
+            return safeHtml`<div class="${cls.filter(Boolean).join(' ')}">${rawHtml(rowInner(row, i, list, data))}</div>`;
         }).join('');
     }
 
@@ -116,6 +117,17 @@ export function createListSubview(cfg) {
         const body = list.length || (cfg.busy && cfg.busy()) ? rowsHtml(list) : emptyHtml();
         $('settingsContent').innerHTML = head + body + foot;
         scrollSettingsFocusIntoView();
+    }
+
+    // ▲▼ only moves the highlight: no part of the view depends on the focus but the `.focused` class (`rowHtml` / `head` / `foot` get
+    // no focus), so the list is not rebuilt per step — a long list (the log, the app updates) redrew every row on every repeat tick.
+    // Shown rows that do not match the data rows one to one (busy, armed, a head / foot with its own `.settings-item`) → a full render.
+    /** @param {number} next */
+    function moveFocus(next) {
+        const prev = focus;
+        focus = next;
+        if (prev === focus || !isOpen()) return;
+        if (armedList || (cfg.busy && cfg.busy()) || !moveFocusedRow(prev, focus, rows().length)) render();
     }
 
     const focusedKey = () => { const row = rows()[focus]; return keyOf && row ? keyOf(row) : null; };
@@ -172,10 +184,10 @@ export function createListSubview(cfg) {
         return undefined;
     }
 
-    /** @param {number} i clamped to the rows */
+    /** A full redraw: its caller changed the rows too (the log's filter — the head shows it even when the focus stays put). @param {number} i clamped */
     function setFocus(i) {
         focus = listFocusAfter(rows(), i, null, undefined);
-        render();
+        if (isOpen()) render();
     }
 
     const safeReload = () => reload(false).catch(ignoreError);
@@ -189,7 +201,7 @@ export function createListSubview(cfg) {
             edgeRepeat(states, 'up', gp.buttons[BTN.up]?.pressed, (rep) => { if (n > 1) armedList.moveFocus(-1, rep); });
             edgeRepeat(states, 'down', gp.buttons[BTN.down]?.pressed, (rep) => { if (n > 1) armedList.moveFocus(1, rep); });
             edge(states, 'cross', gp.buttons[BTN.cross]?.pressed, () => { if (n && !busy) armedList.select(); });
-            edge(states, 'cancel', gp.buttons[BTN.circle]?.pressed || gp.buttons[BTN.ps]?.pressed, () => {
+            edge(states, 'cancel', edgePressed(gp, 'cancel'), () => {
                 feedback('back');
                 armedList.clearArm();
                 backToSettingsMenu(gp);
@@ -198,7 +210,7 @@ export function createListSubview(cfg) {
             const list = rows();
             navList(gp, states, {
                 count: list.length,
-                move: (d, repeated) => { focus = stepIndex(focus, d, list.length, repeated); render(); },
+                move: (d, repeated) => moveFocus(stepIndex(focus, d, list.length, repeated)),
                 onSelect: () => { if (loaded && !busy && cfg.onSelect) cfg.onSelect(list[focus] || null, ctx); },
                 onBack: () => backToSettingsMenu(gp),
             });

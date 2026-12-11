@@ -1,0 +1,104 @@
+/* styles/16-cover-badges.css — the marks on a game cover (Games panel cells, the sidebar strip tiles): the feature badges (Proton,
+   the overlay, frame generation) + their logos' crops, the title's room for them, ★ pinned, NEW, hidden.
+   The styles/NN-*.css files load in NUMERIC ORDER in index.html (test/contracts/css-links.test.js); this one after 06-games-panel —
+   `.cover-badges img` must win over the cover rule `.game-cell img`. */
+
+/* The cover badges (renderer/games-panel/games-panel-badges.js `gameCoverBadges`): one row at the bottom right, above the title
+   gradient — Proton, the overlay, the frame-generation duck (rightmost); the title leaves room for them. Also used by the sidebar strip
+   tiles (styles/sidebar/02-sidebar-games.css). `.cover-badges img` — the cover rule `.game-cell img` (full size) must not win over it. */
+.cover-badges {
+    position: absolute;
+    right: 5px;
+    bottom: 5px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 0.2rem;
+    pointer-events: none;
+}
+
+.cover-badges img {
+    display: block;
+    width: 1.15rem;
+    height: 1.15rem;
+    object-fit: contain;
+}
+
+/* Lossless Scaling's logo (Steam cache, 640×360): only its left part is the duck (x 0–300, y 30–330 → a square); transparent, so a
+   dark outline keeps it readable on a bright cover. MangoHud's icon is our transparent copy (lib/mangohud/mangohud-icon.js). */
+.cover-badges img.fg-logo {
+    object-view-box: inset(8.333% 53.125% 8.333% 0);
+}
+
+.cover-badges img.fg-logo,
+.cover-badges img.mh-badge {
+    filter: drop-shadow(0 0 0.08rem rgba(0, 0, 0, 0.95)) drop-shadow(0 0.05rem 0.15rem rgba(0, 0, 0, 0.7));
+}
+
+/* Proton's logo (the Steam cache's Proton header.jpg, 460×215, a white logo on opaque dark grey): the logo square x 15–134, y 48–167,
+   its grey keyed out by the index.html `#protonLogoKey` filter → a transparent white logo, outlined like the duck. */
+.cover-badges img.proton-logo {
+    object-view-box: inset(22.326% 70.87% 22.326% 3.261%);
+    object-fit: cover;
+    filter: url(#protonLogoKey) drop-shadow(0 0 0.08rem rgba(0, 0, 0, 0.95)) drop-shadow(0 0.05rem 0.15rem rgba(0, 0, 0, 0.7));
+}
+
+/* MangoHud's original icon when its background could not be removed: a rounded tile. */
+.cover-badges img.mh-tile {
+    border-radius: 22%;
+    filter: none;
+    box-shadow: 0 0.05rem 0.2rem rgba(0, 0, 0, 0.7);
+}
+
+/* The hidden <svg> that only holds filter definitions (index.html). */
+.svg-defs {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+}
+
+.game-cell:has(.cover-badges) .game-cell-title {
+    padding-right: 1.75rem;
+}
+
+.game-cell:has(.cover-badges img:nth-child(2)) .game-cell-title {
+    padding-right: 3.1rem;
+}
+
+.game-cell:has(.cover-badges img:nth-child(3)) .game-cell-title {
+    padding-right: 4.45rem;
+}
+
+/* "★ Pinned" badge on the games-grid cell. Top-right corner. */
+.game-cell-pin {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    font-size: 0.7rem;
+    line-height: 1;
+    padding: 2px 4px;
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.72);
+    color: var(--accent);
+}
+
+/* Individually hidden game — only visible (dimmed) with "show hidden games". */
+.game-cell-hidden {
+    opacity: 0.45;
+}
+
+/* "NEW" badge on fresh, not yet launched games. */
+.game-cell-new {
+    position: absolute;
+    top: 0.3em;
+    left: 0.3em;
+    z-index: 2;
+    padding: 0.05em 0.4em;
+    font-size: 0.6rem;
+    letter-spacing: 0.08em;
+    font-weight: 700;
+    color: var(--bg, #000);
+    background: var(--accent);
+    border-radius: 3px;
+}

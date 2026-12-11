@@ -2,145 +2,15 @@
 
 // lib/ipc/launch-ipc.js — body of the `launch-*` IPC handlers (launcher + game launch). The `deps` are
 // fully injectable (no Electron / path / os), so the payload validation + the
-// switchToRunning branch + the cmd/args building are unit-testable.
+// switchToRunning branch are unit-testable (the pure cmd/args builders: test/launch/launch-specs.test.js).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {
-    createLaunchHandlers, steamGameArgs, steamExecSpec, steamLaunchSpec, findSteamLauncher, steamAppId,
-    heroicGameArgs, heroicMeta, retroarchGameArgs,
-    lutrisGameArgs, lutrisLaunchSpec, lutrisGameId, rpcs3GameArgs, rpcs3LaunchSpec, variantExecSpec,
-    emulatorRecentMeta,
-} = require('../../lib/ipc/launch-ipc.js');
-const { EMULATOR_REGISTRY } = require('../../shared/launcher-registry.js');
+const { createLaunchHandlers } = require('../../lib/ipc/launch-ipc.js');
 const { createEmulatorSources } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
 
 // The real descriptor (with the real library modules) — the `launch` fields do not touch ctx.
 const emulatorSources = createEmulatorSources({ config: { get: (k, d) => d }, workerScans: {}, activeRpcs3ConfigRoot: () => '/x' });
-const registryEntry = (id) => EMULATOR_REGISTRY.find((e) => e.id === id);
-
-// --- Pure argument builders ---
-
-test('steamGameArgs — -gamepadui -tenfoot + rungameid URI', async () => {
-    assert.deepEqual(steamGameArgs('440'), ['-gamepadui', '-tenfoot', 'steam://rungameid/440']);
-});
-
-test('steamLaunchSpec — native vs flatpak Steam (launcher-model-v2 D)', async () => {
-    assert.deepEqual(steamLaunchSpec({ id: 'steam', cmd: 'steam', args: ['-gamepadui', '-tenfoot'] }, '440'),
-        { cmd: 'steam', args: ['-gamepadui', '-tenfoot', 'steam://rungameid/440'] });
-    assert.deepEqual(
-        steamLaunchSpec({ id: 'steam', cmd: 'flatpak', args: ['run', 'com.valvesoftware.Steam', '-tenfoot'] }, '440'),
-        { cmd: 'flatpak', args: ['run', 'com.valvesoftware.Steam', '-gamepadui', '-tenfoot', 'steam://rungameid/440'] });
-    // no steam launcher → native fallback
-    assert.deepEqual(steamLaunchSpec(null, '440'),
-        { cmd: 'steam', args: ['-gamepadui', '-tenfoot', 'steam://rungameid/440'] });
-});
-
-test('steamExecSpec — native vs flatpak Steam, with an arbitrary trailing argument list', async () => {
-    assert.deepEqual(steamExecSpec({ id: 'steam', cmd: 'steam', args: [] }, ['steam://open/bigpicture']),
-        { cmd: 'steam', args: ['steam://open/bigpicture'] });
-    assert.deepEqual(
-        steamExecSpec({ id: 'steam', cmd: 'flatpak', args: ['run', 'com.valvesoftware.Steam'] }, ['steam://open/bigpicture']),
-        { cmd: 'flatpak', args: ['run', 'com.valvesoftware.Steam', 'steam://open/bigpicture'] });
-    // no steam launcher → native fallback
-    assert.deepEqual(steamExecSpec(null, ['steam://open/bigpicture']), { cmd: 'steam', args: ['steam://open/bigpicture'] });
-});
-
-test('findSteamLauncher — identifies by id/native cmd/flatpak appid, no match -> undefined', async () => {
-    assert.equal(findSteamLauncher([{ id: 'heroic' }, { id: 'steam', cmd: 'steam', args: [] }]).id, 'steam');
-    assert.equal(findSteamLauncher([{ id: 'x', cmd: 'steam', args: [] }]).cmd, 'steam');
-    assert.equal(
-        findSteamLauncher([{ id: 'y', cmd: 'flatpak', args: ['run', 'com.valvesoftware.Steam'] }]).id, 'y');
-    assert.equal(findSteamLauncher([{ id: 'heroic' }]), undefined);
-    assert.equal(findSteamLauncher([]), undefined);
-    assert.equal(findSteamLauncher(null), undefined);
-});
-
-test('steamAppId — bare appid OR { appid }', async () => {
-    assert.equal(steamAppId('440'), '440');
-    assert.equal(steamAppId({ appid: '620', name: 'Portal 2' }), '620');
-    assert.equal(steamAppId(null), null);
-});
-
-test('heroicGameArgs — flatpak run + --no-gui + deep-link', async () => {
-    assert.deepEqual(heroicGameArgs('1234', 'gog'), [
-        'run', 'com.heroicgameslauncher.hgl', '--no-gui', 'heroic://launch?appName=1234&runner=gog',
-    ]);
-});
-
-test('heroicMeta — the 4th argument of spawnGame (launcherId heroic, key, params)', async () => {
-    assert.deepEqual(heroicMeta('AbC', 'legendary', 'Hades', '/c.png'), {
-        launcherId: 'heroic', key: 'heroic-game-AbC', name: 'Hades', cover: '/c.png', kind: 'heroic',
-        params: { appName: 'AbC', runner: 'legendary' },
-    });
-});
-
-test('retroarchGameArgs — flatpak run RetroArch -L <core> <rom>', async () => {
-    assert.deepEqual(retroarchGameArgs('/x/snes9x.so', '/roms/a.sfc'), [
-        'run', 'org.libretro.RetroArch', '-L', '/x/snes9x.so', '/roms/a.sfc',
-    ]);
-});
-
-test('lutrisGameArgs — lutris:rungameid/<id> URI', async () => {
-    assert.deepEqual(lutrisGameArgs(7), ['lutris:rungameid/7']);
-});
-
-test('lutrisLaunchSpec — native vs flatpak Lutris (variant selector)', async () => {
-    assert.deepEqual(lutrisLaunchSpec({ id: 'lutris', cmd: 'lutris', args: [] }, 7),
-        { cmd: 'lutris', args: ['lutris:rungameid/7'] });
-    assert.deepEqual(lutrisLaunchSpec({ id: 'lutris', cmd: 'flatpak', args: ['run', 'net.lutris.Lutris'] }, 7),
-        { cmd: 'flatpak', args: ['run', 'net.lutris.Lutris', 'lutris:rungameid/7'] });
-    // no lutris launcher → native fallback
-    assert.deepEqual(lutrisLaunchSpec(null, 7), { cmd: 'lutris', args: ['lutris:rungameid/7'] });
-});
-
-test('lutrisGameId — bare id OR { id }', async () => {
-    assert.equal(lutrisGameId(7), 7);
-    assert.equal(lutrisGameId({ id: 7, name: 'Hearthstone' }), 7);
-    assert.equal(lutrisGameId(null), null);
-});
-
-// The params come from the registry's `launchParams`.
-test('emulatorRecentMeta — source booked at launch time: launcherId/key/params from the registry, missing identifier → null', async () => {
-    assert.deepEqual(emulatorRecentMeta(registryEntry('ryujinx'), '010093801237C000',
-        { path: '/roms/x.xci', titleId: '010093801237C000', name: 'Metroid Dread', cover: '/c.jpg' }), {
-        launcherId: 'ryujinx', key: 'ryujinx-game-010093801237C000', name: 'Metroid Dread', cover: '/c.jpg', kind: 'ryujinx',
-        params: { path: '/roms/x.xci', titleId: '010093801237C000' },
-    });
-    assert.deepEqual(emulatorRecentMeta(registryEntry('cemu'), 'p:abc', { path: '/mnt/Wiiu/X', name: 'X', cover: null }), {
-        launcherId: 'cemu', key: 'cemu-game-p:abc', name: 'X', cover: null, kind: 'cemu',
-        params: { path: '/mnt/Wiiu/X', titleId: null },
-    });
-    assert.deepEqual(emulatorRecentMeta(registryEntry('dolphin'), 'p:abc', { path: '/roms/wii/x.rvz', name: 'X', cover: null }), {
-        launcherId: 'dolphin', key: 'dolphin-game-p:abc', name: 'X', cover: null, kind: 'dolphin',
-        params: { path: '/roms/wii/x.rvz', gameId: null },
-    });
-});
-
-test('emulatorRecentMeta — melonDS: the plain recent meta (no kill-watch fields); source with derived recent: no meta', async () => {
-    const p = { path: '/roms/nds/x.zip', archiveEntry: 'inner.nds', name: 'X', cover: null };
-    assert.deepEqual(emulatorRecentMeta(registryEntry('melonds'), 'p:abc', p), {
-        launcherId: 'melonds', key: 'melonds-game-p:abc', name: 'X', cover: null, kind: 'melonds',
-        params: { path: '/roms/nds/x.zip', archiveEntry: 'inner.nds', gamecode: null },
-    });
-    for (const id of ['pcsx2', 'ppsspp', 'duckstation']) {
-        assert.equal(emulatorRecentMeta(registryEntry(id), 'x', { path: '/r' }), undefined, id);
-    }
-});
-
-test('rpcs3GameArgs — %RPCS3_GAMEID%:<titleId> (INTENTIONALLY no --no-gui)', async () => {
-    assert.deepEqual(rpcs3GameArgs('BCES00510'), ['%RPCS3_GAMEID%:BCES00510']);
-});
-
-test('rpcs3LaunchSpec — native (AppImage) vs flatpak RPCS3', async () => {
-    assert.deepEqual(rpcs3LaunchSpec({ id: 'rpcs3', cmd: 'rpcs3', args: [] }, 'BCES00510'),
-        { cmd: 'rpcs3', args: ['%RPCS3_GAMEID%:BCES00510'] });
-    assert.deepEqual(rpcs3LaunchSpec({ id: 'rpcs3', cmd: 'flatpak', args: ['run', 'net.rpcs3.RPCS3'] }, 'BCES00510'),
-        { cmd: 'flatpak', args: ['run', 'net.rpcs3.RPCS3', '%RPCS3_GAMEID%:BCES00510'] });
-    // no rpcs3 launcher → native fallback
-    assert.deepEqual(rpcs3LaunchSpec(null, 'BCES00510'),
-        { cmd: 'rpcs3', args: ['%RPCS3_GAMEID%:BCES00510'] });
-});
 
 // --- Factory: handler branches ---
 
@@ -151,7 +21,7 @@ function makeHandlers(over = {}) {
             { id: 'steam', name: 'Steam', cmd: 'steam', args: ['-gamepadui'] },
             { id: 'heroic', name: 'Heroic', cmd: 'flatpak', args: ['run', 'com.heroicgameslauncher.hgl'] },
         ]),
-        spawnGame: (appId, cmd, args, meta, extra) => calls.spawn.push({ appId, cmd, args, meta, ...(extra ? { extra } : {}) }),
+        spawnGame: ({ appId, cmd, args, meta, extra }) => calls.spawn.push({ appId, cmd, args, meta, ...(extra ? { extra } : {}) }),
         switchToRunning: (launcher, pid) => calls.switch.push({ id: launcher.id, pid }),
         isLauncherRunning: over.isLauncherRunning || (async () => ({ running: false, pid: null })),
         corePathForSystem: over.corePathForSystem || ((sys) => (sys === 'SNES' ? '/cores/snes9x.so' : null)),
@@ -218,12 +88,12 @@ test('launchRetroarchGame — no installed core: app-error (retroNoCore)', async
     assert.equal(calls.sent[0].payload.errorKey, 'err.retroNoCore');
 });
 
-test('launchRetroarchGame — OK: spawnGame flatpak + the resolved core path', async () => {
+test('launchRetroarchGame — OK: spawnGame flatpak + the resolved core path; the ROM goes with the shared usage entry', async () => {
     const { h, calls } = makeHandlers();
     await h.launchRetroarchGame({ system: 'SNES', path: '/roms/a.sfc' });
     assert.deepEqual(calls.spawn, [{
         appId: 'retroarch-game', cmd: 'flatpak',
-        args: ['run', 'org.libretro.RetroArch', '-L', '/cores/snes9x.so', '/roms/a.sfc'], meta: undefined,
+        args: ['run', 'org.libretro.RetroArch', '-L', '/cores/snes9x.so', '/roms/a.sfc'], meta: undefined, extra: { romPath: '/roms/a.sfc' },
     }]);
 });
 
@@ -620,13 +490,6 @@ for (const c of EMULATOR_CASES) {
     });
 }
 
-test('variantExecSpec — a native launcher drops the `run <appid>` prefix; flatpak/no launcher → unchanged', async () => {
-    const fa = ['run', 'org.libretro.RetroArch', '-L', '/c.so', '/r.sfc'];
-    assert.deepEqual(variantExecSpec({ cmd: 'retroarch', args: [] }, fa), { cmd: 'retroarch', args: ['-L', '/c.so', '/r.sfc'] });
-    assert.deepEqual(variantExecSpec({ cmd: 'flatpak', args: ['run', 'org.libretro.RetroArch'] }, fa), { cmd: 'flatpak', args: fa });
-    assert.deepEqual(variantExecSpec(undefined, fa), { cmd: 'flatpak', args: fa });
-});
-
 test('launchRetroarchGame / launchHeroicGame — with a native launcher it calls the native binary', async () => {
     const { h, calls } = makeHandlers({
         getLaunchers: () => [
@@ -636,7 +499,10 @@ test('launchRetroarchGame / launchHeroicGame — with a native launcher it calls
     });
     await h.launchRetroarchGame({ system: 'SNES', path: '/roms/snes/x.sfc' });
     await h.launchHeroicGame({ appName: 'abc', runner: 'legendary' });
-    assert.deepEqual(calls.spawn[0], { appId: 'retroarch-game', cmd: 'retroarch', args: ['-L', '/cores/snes9x.so', '/roms/snes/x.sfc'], meta: undefined });
+    assert.deepEqual(calls.spawn[0], {
+        appId: 'retroarch-game', cmd: 'retroarch', args: ['-L', '/cores/snes9x.so', '/roms/snes/x.sfc'], meta: undefined,
+        extra: { romPath: '/roms/snes/x.sfc' },
+    });
     assert.equal(calls.spawn[1].cmd, 'heroic');
     assert.deepEqual(calls.spawn[1].args, ['--no-gui', 'heroic://launch?appName=abc&runner=legendary']);
 });
@@ -730,7 +596,23 @@ test('launch handlers — the payload name rides in extra.name (Lutris, Steam), 
     ]);
 });
 
-// The shared `launch-emulator-game` IPC: `source` whitelisted.
+// The one `launch-game` { kind, … } IPC: the table kinds to their handler, every other kind to the registry emulator launch.
+test('launchGame — routes by kind: a store kind to its handler, a registry id to the emulator launch, anything else rejected', async () => {
+    const steam = makeHandlers();
+    await steam.h.launchGame({ kind: 'steam', appid: '620', name: 'Portal 2' });
+    assert.equal(steam.calls.spawn[0].appId, 'steam-game-620');
+    const rpcs3 = makeHandlers();
+    await rpcs3.h.launchGame({ kind: 'rpcs3', titleId: 'BCES00510' });
+    assert.equal(rpcs3.calls.spawn[0].appId, 'rpcs3-game-BCES00510');
+    for (const payload of [{ kind: 'nope' }, { kind: '__proto__' }, { kind: 'constructor' }, {}, null, 'steam', ['steam']]) {
+        const { h, calls } = makeHandlers();
+        await h.launchGame(payload);
+        assert.equal(calls.spawn.length, 0, `${JSON.stringify(payload)}: must not launch`);
+        assert.equal(calls.sent[0].payload.errorKey, 'err.unknownGameSource', JSON.stringify(payload));
+    }
+});
+
+// The registry emulators' launch: `source` whitelisted.
 test('launchEmulatorGame — unknown / missing source: app-error (err.unknownGameSource), no spawn', async () => {
     for (const source of ['nope', undefined, '__proto__', 'steam']) {
         const { h, calls } = makeHandlers();
@@ -811,14 +693,28 @@ test('launchCustomGame — the cmd/args of the launcher + the template, recent m
     assert.deepEqual(calls.sent.map((x) => x.payload.errorKey), ['err.customOutsideSource', 'err.customNoSource', 'err.customMissingPath']);
 });
 
+test('launchCustomGame — the source gate before the out-of-process existence check, which asks for a regular file', async () => {
+    const asked = [];
+    const fileStatus = async (p, o) => { asked.push({ p, o }); return 'missing'; };
+    const source = { launcherId: 'custom-citron', dirs: ['/roms'], exts: ['.nsp'], argsTemplate: '{rom}' };
+    const { h, calls } = makeHandlers({ fileStatus, getCustomGameSources: () => [source],
+        getLaunchers: () => [{ id: 'custom-citron', name: 'Citron', cmd: '/opt/citron' }] });
+    await h.launchCustomGame({ launcherId: 'custom-citron', path: '/elsewhere/x.nsp' });
+    assert.deepEqual(asked, [], 'a path outside the source never reaches the file system');
+    await h.launchCustomGame({ launcherId: 'custom-citron', path: '/roms/x.nsp' });
+    assert.deepEqual(asked, [{ p: '/roms/x.nsp', o: { regularFile: true } }]);
+    assert.equal(calls.spawn.length, 0);
+    assert.equal(calls.sent.at(-1).payload.errorKey, 'err.fileMissing');
+});
+
 // --- Per-game launch options (lib/launch/launch-options.js) ---
 
-test('launchEmulatorGame — the saved launch options go before the ROM, the env is the 5th parameter of spawn (native)', async () => {
+test('launchEmulatorGame — the saved launch options go before the ROM, the env goes in `extra` (native)', async () => {
     const { h, spawned } = (() => {
         const spawned = [];
         const h = createLaunchHandlers({
             getLaunchers: () => [{ id: 'pcsx2', cmd: '/usr/bin/pcsx2-qt', args: [] }],
-            spawnGame: (...a) => spawned.push(a),
+            spawnGame: (launch) => spawned.push(launch),
             switchToRunning: () => {}, isLauncherRunning: async () => ({ running: false }),
             corePathForSystem: () => null, isSteamRunning: () => false, log: () => {}, sendToRenderer: () => {},
             fileStatus: async () => 'ok',
@@ -829,7 +725,7 @@ test('launchEmulatorGame — the saved launch options go before the ROM, the env
     })();
     await h.launchEmulatorGame({ source: 'pcsx2', path: '/r.iso' });
     assert.equal(spawned.length, 1);
-    const [appId, cmd, args, , extra] = spawned[0];
+    const { appId, cmd, args, extra } = spawned[0];
     assert.equal(appId, 'pcsx2-game-g1');
     assert.equal(cmd, '/usr/bin/pcsx2-qt');
     assert.deepEqual(args, ['-batch', '-nogui', '--', '/r.iso']);
@@ -841,7 +737,7 @@ test('launchEmulatorGame — an uninterpretable saved option is skipped, the lau
     const logs = [];
     const h = createLaunchHandlers({
         getLaunchers: () => [{ id: 'pcsx2', cmd: '/usr/bin/pcsx2-qt', args: [] }],
-        spawnGame: (...a) => spawned.push(a),
+        spawnGame: (launch) => spawned.push(launch),
         switchToRunning: () => {}, isLauncherRunning: async () => ({ running: false }),
         corePathForSystem: () => null, isSteamRunning: () => false, log: (m) => logs.push(m), sendToRenderer: () => {},
         fileStatus: async () => 'ok',
@@ -849,8 +745,8 @@ test('launchEmulatorGame — an uninterpretable saved option is skipped, the lau
         getLaunchOption: () => 'LD_PRELOAD=/evil.so',
     });
     await h.launchEmulatorGame({ source: 'pcsx2', path: '/r.iso' });
-    assert.deepEqual(spawned[0][2], ['/r.iso']);
-    assert.equal(spawned[0][4], undefined);
+    assert.deepEqual(spawned[0].args, ['/r.iso']);
+    assert.equal(spawned[0].extra, undefined);
     assert.ok(logs.some((l) => l.includes('Launch options skipped')));
 });
 
@@ -859,7 +755,7 @@ function prepareHandlers(prepareEmulator) {
     const spawned = [];
     const h = createLaunchHandlers({
         getLaunchers: () => [{ id: 'pcsx2', cmd: 'flatpak', args: ['run', 'net.pcsx2.PCSX2'] }],
-        spawnGame: (...a) => spawned.push(a),
+        spawnGame: (launch) => spawned.push(launch),
         switchToRunning: () => {}, isLauncherRunning: async () => ({ running: false }),
         corePathForSystem: () => null, isSteamRunning: () => false, log: () => {}, sendToRenderer: () => {},
         fileStatus: async () => 'ok',
@@ -888,5 +784,113 @@ test('launchEmulatorGame / launchApp — a starting config being written: the sp
     assert.equal(spawned.length, 1);
     const app = prepareHandlers(() => Promise.resolve());
     await app.h.launchApp('pcsx2');
-    assert.deepEqual(app.spawned.map((s) => s[0]), ['pcsx2']);
+    assert.deepEqual(app.spawned.map((s) => s.appId), ['pcsx2']);
+});
+
+// --- resume-active-session: the renderer's strict flag reaches the controller only as a literal `true` ---
+
+test('registerLaunchIpc — resume-active-session passes { strict } only for { strict: true }', async () => {
+    const { registerLaunchIpc } = require('../../lib/ipc/launch-ipc.js');
+    const { fakeIpcMain } = require('../helpers/ipc.js');
+    const ipcMain = fakeIpcMain();
+    const got = [];
+    registerLaunchIpc({
+        ipcMain, getLaunchers: () => [], spawnGame: () => {}, switchToRunning: () => {}, isLauncherRunning: async () => ({ running: false }),
+        corePathForSystem: () => null, isSteamRunning: () => false, log: () => {}, sendToRenderer: () => {}, emulatorSources: {},
+        cancelLaunch: async () => ({ killed: false }), getActiveSession: () => null,
+        resumeActiveSession: async (opts) => { got.push(opts); return { ok: false, activated: false, hidden: false }; },
+    });
+    await ipcMain.invoke('resume-active-session', undefined);
+    await ipcMain.invoke('resume-active-session', { strict: true });
+    await ipcMain.invoke('resume-active-session', { strict: 'yes' });
+    await ipcMain.invoke('resume-active-session', ['strict']);
+    assert.deepEqual(got, [{ strict: false }, { strict: true }, { strict: false }, { strict: false }]);
+});
+
+// --- A cancel reaches a launch still being prepared (lib/launch/launch-requests.js) ---
+
+test('registerLaunchIpc — a cancel while launch-app waits on its running check: no spawn afterwards; the next launch spawns', async () => {
+    const { registerLaunchIpc } = require('../../lib/ipc/launch-ipc.js');
+    const { fakeIpcMain } = require('../helpers/ipc.js');
+    const ipcMain = fakeIpcMain();
+    const spawned = [];
+    let answer = () => {};
+    registerLaunchIpc({
+        ipcMain, getLaunchers: () => [{ id: 'heroic', name: 'Heroic', cmd: 'heroic', args: [] }],
+        spawnGame: (l) => spawned.push(l.appId), switchToRunning: () => spawned.push('switch'),
+        isLauncherRunning: () => new Promise((resolve) => { answer = () => resolve({ running: false, pid: null }); }),
+        corePathForSystem: () => null, isSteamRunning: () => false, log: () => {}, sendToRenderer: () => {}, emulatorSources: {},
+        cancelLaunch: async () => ({ killed: false }), getActiveSession: () => null,
+        resumeActiveSession: async () => ({ ok: false, activated: false, hidden: false }),
+    });
+    const first = ipcMain.send('launch-app', 'heroic');
+    await ipcMain.invoke('cancel-launch');
+    answer();
+    await first;
+    assert.deepEqual(spawned, [], 'the cancelled launch did not spawn');
+    const second = ipcMain.send('launch-app', 'heroic');
+    answer();
+    await second;
+    assert.deepEqual(spawned, ['heroic']);
+});
+
+// --- A cancel on the loading screen of a launch still before its spawn (X1-1) + a stale request's replies (L5-1) ---
+
+function cancelSetup() {
+    const { registerLaunchIpc } = require('../../lib/ipc/launch-ipc.js');
+    const { fakeIpcMain } = require('../helpers/ipc.js');
+    const ipcMain = fakeIpcMain();
+    const events = [];
+    const pending = [];
+    registerLaunchIpc({
+        ipcMain, getLaunchers: () => [{ id: 'heroic', name: 'Heroic', cmd: 'heroic', args: [] }],
+        spawnGame: (l) => events.push(`spawn ${l.appId}`), switchToRunning: () => events.push('switch'),
+        isLauncherRunning: () => new Promise((resolve) => { pending.push(() => resolve({ running: false, pid: null })); }),
+        corePathForSystem: () => null, isSteamRunning: () => false, log: () => {}, emulatorSources: {},
+        sendToRenderer: (ch, p) => events.push(`${ch}${p && p.errorKey ? ` ${p.errorKey}` : ''}`),
+        cancelLaunch: async (opts) => { events.push(`cancel ${JSON.stringify(opts)}`); return { killed: false }; },
+        getActiveSession: () => null, resumeActiveSession: async () => ({ ok: false, activated: false, hidden: false }),
+    });
+    return { ipcMain, events, answerNext: () => pending.shift()() };
+}
+
+test('cancel-launch — the newest launch still preparing: the controller is told beforeSpawn (the tracked child is the previous game)', async () => {
+    const { ipcMain, events, answerNext } = cancelSetup();
+    const first = ipcMain.send('launch-app', 'heroic');
+    answerNext();
+    await first; // spawned: a cancel now stops it
+    await ipcMain.invoke('cancel-launch');
+    const second = ipcMain.send('launch-app', 'heroic');
+    await ipcMain.invoke('cancel-launch'); // still waiting on its running check
+    answerNext();
+    await second;
+    assert.deepEqual(events, ['spawn heroic', 'cancel {"beforeSpawn":false}', 'cancel {"beforeSpawn":true}']);
+});
+
+test('a stale request\'s late app-error is dropped — it must not tear down the newer launch\'s loading screen', async () => {
+    const { ipcMain, events } = cancelSetup();
+    const stale = ipcMain.send('launch-app', 'no-such-launcher-yet');
+    await stale; // a non-stale reject still reaches the renderer
+    assert.deepEqual(events, ['app-error err.unknownLauncher']);
+    events.length = 0;
+    const { registerLaunchIpc } = require('../../lib/ipc/launch-ipc.js');
+    const { fakeIpcMain } = require('../helpers/ipc.js');
+    const ipc2 = fakeIpcMain();
+    let releaseCheck = () => {};
+    const sent = [];
+    registerLaunchIpc({
+        ipcMain: ipc2, getLaunchers: () => [{ id: 'heroic', name: 'Heroic', cmd: 'heroic', args: [] }],
+        spawnGame: (l) => sent.push(`spawn ${l.appId}`), switchToRunning: () => {}, isLauncherRunning: async () => ({ running: false }),
+        corePathForSystem: () => null, isSteamRunning: () => false, log: () => {}, emulatorSources: {},
+        fileStatus: () => new Promise((resolve) => { releaseCheck = () => resolve({ status: 'unreachable', dir: '/mnt/nas' }); }),
+        sendToRenderer: (ch, p) => sent.push(`${ch}${p && p.errorKey ? ` ${p.errorKey}` : ''}`),
+        cancelLaunch: async () => ({ killed: false }), getActiveSession: () => null,
+        resumeActiveSession: async () => ({ ok: false, activated: false, hidden: false }),
+    });
+    const retro = ipc2.send('launch-game', { kind: 'retroarch', system: 'SNES', path: '/mnt/nas/snes/Mario.sfc' });
+    await ipc2.invoke('cancel-launch');
+    await ipc2.send('launch-app', 'heroic');
+    releaseCheck();
+    await retro;
+    assert.deepEqual(sent, ['spawn heroic'], 'the stale ROM check\'s err.fileUnreachable is dropped');
 });

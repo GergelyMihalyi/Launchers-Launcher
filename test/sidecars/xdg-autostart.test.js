@@ -56,3 +56,15 @@ test('writeAutostartEntry — enable -> disable -> enable round trip', () => {
     xdgAutostart.writeAutostartEntry(REPO_ROOT);
     assert.equal(xdgAutostart.isAutostartEntryPresent(), true);
 });
+
+test('isAutostartEntryCurrent — the entry of another folder (a moved install) is not current; a DE\'s extra key keeps it current', () => {
+    reset();
+    assert.equal(xdgAutostart.isAutostartEntryCurrent(REPO_ROOT), false);
+    xdgAutostart.writeAutostartEntry('/old/place/launchers-launcher');
+    assert.equal(xdgAutostart.isAutostartEntryPresent(), true);
+    assert.equal(xdgAutostart.isAutostartEntryCurrent(REPO_ROOT), false);
+    xdgAutostart.writeAutostartEntry(REPO_ROOT);
+    fs.appendFileSync(xdgAutostart.autostartDesktopPath(), 'Hidden=true\n');
+    assert.equal(xdgAutostart.isAutostartEntryCurrent(REPO_ROOT), true);
+    xdgAutostart.removeAutostartEntry();
+});

@@ -11,32 +11,35 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { ROOT: root, listFiles, readRepoFile } = require('../helpers/source-tree.js');
 
-const root = path.join(__dirname, '..', '..');
-
-// Folders / files that are not scanned (private working files, dependencies, captured real command output).
-const SKIP = new Set(['node_modules', '.git', '.claude', 'dev' + 'docs', 'CLAUDE.md', 'package-lock.json']);
-const SKIP_PREFIX = ['test/fixtures/'];
+// Folders / files that are not scanned (private working files, the lock file, captured real command output; the dependencies never are).
+const SKIP = ['dev' + 'docs', 'CLAUDE.md', 'package-lock.json'];
+const SKIP_PREFIX = 'test/fixtures/';
 // Private files that exist only in the development repository (see .public-exclude) — Hungarian is fine there, and they may be absent.
-const PRIVATE_ONLY = new Set(['test/contracts/claude-md.test.js', 'tools/publish-public.sh', '.public-exclude']);
+const PRIVATE_ONLY = new Set([
+    'test/contracts/claude-md.test.js', 'test/contracts/review-log.test.js', 'tools/publish-public.sh', '.public-exclude',
+]);
 const TEXT_EXT = /\.(js|json|md|html|css|sh|service|desktop|svg|yml|yaml|d\.ts)$/;
 
 // Deliberately Hungarian files → why.
 const ALLOWED = {
     'renderer/i18n/i18n-hu.js': 'the program\'s Hungarian UI table',
     'lib/log/log-lines.js': 'older log lines are still classified by their Hungarian keywords',
-    'lib/flatpak.js': 'recognises the error line of a Hungarian-locale flatpak',
+    'lib/flatpak/flatpak-parse.js': 'recognises the error line of a Hungarian-locale flatpak',
+    'lib/network/wifi-parse.js': 'reads the Hungarian Wi-Fi connect line of older logs (the bug report hides its network name)',
+    'test/network/wifi-parse.test.js': 'a Hungarian Wi-Fi connect line of an older log as a sample',
     'lib/exec.js': 'a comment quoting the Hungarian field names of pactl',
-    'renderer/games-panel/games-panel-search.js': 'a comment about ő/ű matching',
+    'renderer/format.js': 'a comment about ő/ű matching in the search normalizer',
     'test/log/log-lines.test.js': 'legacy Hungarian log lines must keep their levels',
-    'test/flatpak.test.js': 'Hungarian-locale flatpak output sample',
-    'test/launch/window-to-output.test.js': 'Hungarian-locale kscreen output sample',
+    'test/flatpak/flatpak-parse.test.js': 'Hungarian-locale flatpak output sample',
+    'test/window/window-to-output.test.js': 'Hungarian-locale kscreen output sample',
     'test/host-deps/format-drift.test.js': 'Hungarian-locale pactl output sample',
     'test/i18n/i18n.test.js': 'tests the Hungarian UI table itself',
     'test/e2e/harness.js': 'the e2e runs the UI in Hungarian and asserts the Hungarian labels',
-    'test/games-panel/games-panel-search.test.js': 'accent folding of the Hungarian letters ő/ű',
+    'test/format.test.js': 'accent folding of the Hungarian letters ő/ű',
     'test/apps/desktop-entries.test.js': 'a Name[hu] localized .desktop entry',
-    'tools/new-emulator.js': 'generates an entry for the Hungarian UI table (i18n-hu.js)',
+    'tools/new-emulator/new-emulator.js': 'generates an entry for the Hungarian UI table (i18n-hu.js)',
     'test/contracts/english-only.test.js': 'holds the word list',
 };
 
@@ -45,28 +48,18 @@ const WORDS = [
     'szöveg', 'kérés', 'ablak', 'gomb', 'kártya', 'játék', 'telepít', 'indítás', 'beállítás', 'csak', 'vagy', 'mert', 'hogy', 'után',
     'előtt', 'között', 'szerint', 'nélkül', 'helyett', 'újra', 'próba', 'törölve', 'mentve', 'felvéve', 'visszaállít',
     'tiltott', 'parancs', 'elindult', 'feloldva', 'unitok', 'kontroller',
+    // accent-free ones that slipped through (2026-12-08: log lines of do-not-disturb, Wi-Fi, apply-update)
+    'zavarj', 'csatlakozva', 'siker', 'sikeres', 'folyamatcsoport', 'bezárva', 'kilépés', 'leállítva', 'frissítés',
+    'sosem', 'dob', // 2026-12-09: a code comment in lib/games/
 ];
 const WORD_RE = new RegExp(`(?<![\\p{L}])(${WORDS.join('|')})(?![\\p{L}])`, 'iu');
 const LETTER_RE = /[őűŐŰ]/;
 
-function walk(dir, out) {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-        if (SKIP.has(e.name)) continue;
-        const p = path.join(dir, e.name);
-        const rel = path.relative(root, p).split(path.sep).join('/');
-        if (SKIP_PREFIX.some((pre) => (rel + '/').startsWith(pre))) continue;
-        if (e.isDirectory()) { walk(p, out); continue; }
-        if (!TEXT_EXT.test(e.name) || fs.statSync(p).size > 2 * 1024 * 1024) continue;
-        out.push(rel);
-    }
-    return out;
-}
-
 test('no Hungarian text outside the allowed files', () => {
     const hits = [];
-    for (const rel of walk(root, [])) {
-        if (ALLOWED[rel] || PRIVATE_ONLY.has(rel)) continue;
-        fs.readFileSync(path.join(root, rel), 'utf8').split('\n').forEach((line, i) => {
+    for (const rel of listFiles('', TEXT_EXT, { skip: SKIP, skipBlobs: true })) {
+        if (rel.startsWith(SKIP_PREFIX) || ALLOWED[rel] || PRIVATE_ONLY.has(rel)) continue;
+        readRepoFile(rel).split('\n').forEach((line, i) => {
             if (LETTER_RE.test(line) || WORD_RE.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim().slice(0, 110)}`);
         });
     }

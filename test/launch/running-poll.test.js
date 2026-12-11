@@ -94,3 +94,49 @@ test('start() called twice does not start two timers — the second does not run
     poll.stop();
     assert.equal(calls, 1);
 });
+
+test('setPaused — the screensaver stops the polling; un-pausing refreshes at once and polls again; a hidden window stays stopped', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    let calls = 0;
+    const deps = fakeDeps();
+    deps.running.detectRunningLaunchers = async () => { calls += 1; return new Map(); };
+    const poll = createRunningPoll({ ...deps, pollMs: 1000 });
+    poll.start();
+    assert.equal(calls, 1, 'start: an immediate refresh');
+    t.mock.timers.tick(2000);
+    assert.equal(calls, 3);
+    poll.setPaused(true);
+    t.mock.timers.tick(10000);
+    assert.equal(calls, 3, 'paused: no round');
+    poll.setPaused(false);
+    assert.equal(calls, 4, 'un-paused: an immediate refresh');
+    t.mock.timers.tick(1000);
+    assert.equal(calls, 5, 'and the timer runs again');
+    // Paused while the window is hidden: a later start() polls only once un-paused.
+    poll.stop();
+    poll.setPaused(true);
+    poll.start();
+    t.mock.timers.tick(5000);
+    assert.equal(calls, 5);
+    poll.setPaused(false);
+    assert.equal(calls, 6);
+    poll.stop();
+    poll.setPaused(false); // un-pausing a stopped poller does not start it
+    t.mock.timers.tick(5000);
+    assert.equal(calls, 6);
+});
+
+test('the default interval is RUNNING_POLL_MS', (t) => {
+    const { RUNNING_POLL_MS } = require('../../lib/timings.js');
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    let calls = 0;
+    const deps = fakeDeps();
+    deps.running.detectRunningLaunchers = async () => { calls += 1; return new Map(); };
+    const poll = createRunningPoll(deps);
+    poll.start();
+    t.mock.timers.tick(RUNNING_POLL_MS - 1);
+    assert.equal(calls, 1);
+    t.mock.timers.tick(1);
+    assert.equal(calls, 2);
+    poll.stop();
+});

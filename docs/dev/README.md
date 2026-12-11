@@ -30,6 +30,7 @@ testing) are in [architecture.md](architecture.md) and [testing.md](testing.md).
 | gamepad mapping, PS combos, edge-trigger gotchas, on-screen keyboard | [renderer/input.md](renderer/input.md) |
 | Settings panel, setup wizard, directory browser | [renderer/settings.md](renderer/settings.md) |
 | run tests, e2e, offscreen layout debugging | [testing.md](testing.md) |
+| try the install and the desktop behaviour on another distro / desktop in a VM (setup + checklist) | [vm-testing.md](vm-testing.md) |
 | find out why something was removed or rejected | [history.md](history.md) |
 | see what is still open or waiting for a machine test | [open-items.md](open-items.md) |
 
@@ -45,7 +46,7 @@ testing) are in [architecture.md](architecture.md) and [testing.md](testing.md).
 - [output-tv.md](output-tv.md) · [devices.md](devices.md) · [platforms.md](platforms.md) · [install-update.md](install-update.md)
 - renderer: [overview](renderer/overview.md) · [sidebar](renderer/sidebar.md) · [home](renderer/home.md) · [input](renderer/input.md) ·
   [settings](renderer/settings.md)
-- [testing.md](testing.md) · [history.md](history.md) · [open-items.md](open-items.md)
+- [testing.md](testing.md) · [vm-testing.md](vm-testing.md) · [history.md](history.md) · [open-items.md](open-items.md)
 
 ## Conventions for these pages
 

@@ -78,7 +78,7 @@ export const sbState = {
     menuFocus: 0,     // focused row while open
 };
 
-// The neighbouring section (L2/R2), wrapping around. Pure (test/sidebar/sidebar-menu.test.js).
+// The neighbouring section (L2/R2), wrapping around. Pure (test/sidebar/sidebar-views.test.js).
 export function sidebarSectionStep(current, d, ids) {
     const i = ids.indexOf(current);
     if (i === -1) return ids[0];

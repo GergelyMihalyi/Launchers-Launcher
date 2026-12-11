@@ -17,3 +17,13 @@ test('kscreenArgs — the order of the order is the priority, the disable is dis
 test('kscreenArgs — empty disable: does not touch the others', () => {
     assert.deepEqual(kscreenArgs({ order: ['DP-3'], disable: [] }), ['output.DP-3.enable', 'output.DP-3.priority.1']);
 });
+
+// The two desktop backends replace each other (lib/output/displays.js `DisplayBackend`): the same methods, no capability check.
+test('the KDE and GNOME backends have the same interface; KDE gives no output geometry (the KWin script moves the window)', async () => {
+    const kde = require('../../lib/output/displays-kde.js');
+    const gnome = require('../../lib/output/displays-gnome.js');
+    for (const b of [kde, gnome]) {
+        for (const fn of ['listMonitors', 'applyLayout', 'outputGeometry']) assert.equal(typeof b[fn], 'function', fn);
+    }
+    assert.equal(await kde.outputGeometry('DP-1'), null);
+});

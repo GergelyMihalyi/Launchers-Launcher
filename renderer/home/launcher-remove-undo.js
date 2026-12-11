@@ -13,14 +13,17 @@ const CARD_REMOVE_UNDO_MS = 8000;
 let pendingLauncherUndo = null;
 
 // The home screen's △ asks this (renderer/sidebar/sidebar-views.js, + the Launchers settings): is there still a valid undo.
-export function launcherUndoPending(now = Date.now()) {
+export function launcherUndoPending(now = performance.now()) {
     return !!pendingLauncherUndo && now < pendingLauncherUndo.until;
 }
 
 // The final step of a confirmed removal: removes the launcher and shows the toast whose △ undoes it.
+// One undo at a time (main's trash holds one launcher — a newer removal finalizes the previous): the previous removal's toast is
+// withdrawn, else it kept promising an undo that △ then spent on the NEW removal.
 export function removeLauncherWithUndo(id, name) {
     const toast = tr('toast.cardRemovedUndo', { name: name.toUpperCase(), undo: btnGlyph('menu') });
-    pendingLauncherUndo = { id, name, until: Date.now() + CARD_REMOVE_UNDO_MS, toast };
+    if (pendingLauncherUndo) dismissStatus(pendingLauncherUndo.toast);
+    pendingLauncherUndo = { id, name, until: performance.now() + CARD_REMOVE_UNDO_MS, toast };
     setSuppressLaunchersToast(true);
     window.launcher.removeLauncher(id);
     showStatus(toast, false, { ms: CARD_REMOVE_UNDO_MS });

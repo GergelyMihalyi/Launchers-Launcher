@@ -97,12 +97,6 @@ test('dataHome — ~/.local/share (intentionally does NOT follow XDG_DATA_HOME)'
     }
 });
 
-test('translateFlatpakDocPath — the ppsspp/dolphin/melonds discoverers re-export the same function', () => {
-    for (const mod of ['ppsspp-library.js', 'dolphin-library.js', 'melonds-library.js']) {
-        assert.equal(require(`../lib/launchers/${mod}`).translateFlatpakDocPath, translateFlatpakDocPath, mod);
-    }
-});
-
 // --- Root by native / flatpak variant ---
 test('appConfigRoot/DataRoot/CacheRoot — the added variant decides; for an unknown one the existing one, flatpak first', () => {
     withTempHome((home) => {

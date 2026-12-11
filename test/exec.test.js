@@ -1,10 +1,12 @@
 'use strict';
 
-// lib/exec.js — `withTimeout` (timing), `sessionEnv`, `logError` / `toLogger`.
+// lib/exec.js — `withTimeout` (timing), `sessionEnv`, `logError` / `toLogger`, the counted `execFileAsync` (`getExecStats`).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { withTimeout, sessionEnv, logError, toLogger } = require('../lib/exec.js');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+const { withTimeout, sessionEnv, logError, toLogger, execFileAsync, getExecStats, execCommandKey } = require('../lib/exec.js');
 
 test('withTimeout — the promise fulfills before the timeout', async () => {
     const result = await withTimeout(Promise.resolve('done'), 100, 'test');
@@ -129,4 +131,85 @@ test('withTimeout — the losing timer is cleared (no live timer left after the 
     const before = count();
     await withTimeout(Promise.resolve('ok'), 60000, 'x');
     assert.equal(count(), before);
+});
+
+// --- execFileAsync: the counting wrapper behaves exactly like `promisify(execFile)` ---
+
+const rawExecFileAsync = promisify(execFile);
+const countOf = (cmd) => (getExecStats().commands.find((c) => c.cmd === cmd) || { count: 0 }).count;
+// A rejection's observable fields (the message names the command line, the same for both).
+const errShape = (err) => ({
+    message: err.message, code: err.code, killed: err.killed, signal: err.signal, stdout: err.stdout, stderr: err.stderr,
+    cmd: err.cmd, ctor: err.constructor.name,
+});
+
+test('execFileAsync — the same resolved value as promisify(execFile)', async () => {
+    const args = ['-e', 'process.stdout.write("out"); process.stderr.write("err")'];
+    assert.deepEqual(await execFileAsync(process.execPath, args), await rawExecFileAsync(process.execPath, args));
+    assert.deepEqual(await execFileAsync(process.execPath, args), { stdout: 'out', stderr: 'err' });
+    // options pass through (encoding: 'buffer')
+    const buf = await execFileAsync(process.execPath, ['-e', 'process.stdout.write("x")'], { encoding: 'buffer' });
+    assert.ok(Buffer.isBuffer(buf.stdout));
+});
+
+test('execFileAsync — the promise carries the `.child` of the promisified execFile', async () => {
+    const p = execFileAsync(process.execPath, ['-e', '']);
+    assert.ok(p instanceof Promise);
+    assert.equal(typeof p.child.pid, 'number');
+    assert.equal(typeof p.child.kill, 'function');
+    await p;
+    assert.equal(p.child.exitCode, 0);
+});
+
+test('execFileAsync — a non-zero exit rejects with the same fields (code, stdout, stderr)', async () => {
+    const args = ['-e', 'process.stdout.write("o"); process.stderr.write("e"); process.exit(3)'];
+    const mine = await execFileAsync(process.execPath, args).then(() => null, (e) => e);
+    const raw = await rawExecFileAsync(process.execPath, args).then(() => null, (e) => e);
+    assert.ok(mine && raw);
+    assert.deepEqual(errShape(mine), errShape(raw));
+    assert.equal(mine.code, 3);
+    assert.equal(mine.stdout, 'o');
+    assert.equal(mine.stderr, 'e');
+});
+
+test('execFileAsync — a timeout rejects with killed + SIGTERM, like promisify(execFile)', async () => {
+    const args = ['-e', 'setTimeout(() => {}, 10000)'];
+    const mine = await execFileAsync(process.execPath, args, { timeout: 50 }).then(() => null, (e) => e);
+    const raw = await rawExecFileAsync(process.execPath, args, { timeout: 50 }).then(() => null, (e) => e);
+    assert.deepEqual(errShape(mine), errShape(raw));
+    assert.equal(mine.killed, true);
+    assert.equal(mine.signal, 'SIGTERM');
+});
+
+test('execFileAsync — a missing command rejects with ENOENT (and is still counted)', async () => {
+    const before = countOf('no-such-command-xyz');
+    const err = await execFileAsync('no-such-command-xyz', []).then(() => null, (e) => e);
+    assert.equal(err.code, 'ENOENT');
+    assert.equal(countOf('no-such-command-xyz'), before + 1);
+});
+
+test('getExecStats — every call is counted per command, the total too; sorted by count', async () => {
+    const before = getExecStats();
+    const node = execCommandKey(process.execPath, ['-e', '']);
+    const nodeBefore = countOf(node);
+    await execFileAsync(process.execPath, ['-e', '']);
+    await execFileAsync(process.execPath, ['-e', '']);
+    const after = getExecStats();
+    assert.equal(after.total, before.total + 2);
+    assert.equal(countOf(node), nodeBefore + 2);
+    assert.equal(after.since, before.since);
+    const counts = after.commands.map((c) => c.count);
+    assert.deepEqual(counts, [...counts].sort((a, b) => b - a));
+});
+
+test('execCommandKey — the basename; a multi-tool command with its subcommand word', () => {
+    assert.equal(execCommandKey('/usr/bin/ps', ['-eo', 'pid,comm']), 'ps');
+    assert.equal(execCommandKey('flatpak', ['ps', '--columns=application']), 'flatpak ps');
+    assert.equal(execCommandKey('flatpak', ['info', '--show-runtime', 'org.x.Y']), 'flatpak info');
+    assert.equal(execCommandKey('bluetoothctl', ['info', 'AA:BB']), 'bluetoothctl info');
+    // an option or a non-word first argument is not a subcommand; other commands never take one
+    assert.equal(execCommandKey('git', ['-C', '/repo', 'fetch']), 'git');
+    assert.equal(execCommandKey('flatpak', ['--user', 'list']), 'flatpak');
+    assert.equal(execCommandKey('which', ['steam']), 'which');
+    assert.equal(execCommandKey('pactl', undefined), 'pactl');
 });

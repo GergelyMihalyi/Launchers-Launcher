@@ -12,7 +12,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
 
 const root = path.join(__dirname, '..', '..');
 const catalog = require(path.join(root, 'data', 'launcher-catalog.json'));
@@ -21,8 +21,7 @@ const libDir = path.join(root, 'lib');
 const stripComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n')
     .filter((line) => !/^\s*\/\//.test(line)).join('\n');
 const sources = [
-    ...listJsFiles(libDir).map((rel) => ({ rel: path.join('lib', rel).split(path.sep).join('/'), src: stripComments(fs.readFileSync(path.join(libDir, rel), 'utf8')) })),
-    { rel: 'main.js', src: stripComments(fs.readFileSync(path.join(root, 'main.js'), 'utf8')) },
+    ...[...listFiles('lib', '.js'), 'main.js'].map((rel) => ({ rel, src: stripComments(readRepoFile(rel)) })),
 ];
 
 test('the flatpak app ID appears as a string literal only in its own library module constant', () => {

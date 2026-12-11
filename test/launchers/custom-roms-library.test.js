@@ -50,7 +50,7 @@ test('scanCustomSource — recursive, by extension, hidden skipped, name from th
     assert.deepEqual(await roms.scanCustomSource({ ...src, dirs: [path.join(root, 'missing')] }), []);
 });
 
-test('isRomInSource — only an existing file under the source folder with a matching extension', () => {
+test('isRomInSource — only a path under the source folder with a matching extension; pure (the launch checks the existence)', () => {
     const root = tmpDir();
     const rom = writeFile(root, 'a.iso', 'x');
     const other = writeFile(tmpDir(), 'b.iso', 'x');
@@ -59,7 +59,8 @@ test('isRomInSource — only an existing file under the source folder with a mat
     assert.equal(roms.isRomInSource(src, rom), true);
     assert.equal(roms.isRomInSource(src, other), false, 'another folder');
     assert.equal(roms.isRomInSource(src, txt), false, 'extension');
-    assert.equal(roms.isRomInSource(src, path.join(root, 'missing.iso')), false, 'does not exist');
+    assert.equal(roms.isRomInSource(src, path.join(root, 'missing.iso')), true, 'no file-system access: a missing file under the folder passes');
+    assert.equal(roms.isRomInSource(src, 'relative/a.iso'), false, 'relative path');
     assert.equal(roms.isRomInSource(src, path.join(root, '..', path.basename(path.dirname(other)), 'b.iso')), false, '.. escape');
     assert.equal(roms.isRomInSource(null, rom), false);
 });

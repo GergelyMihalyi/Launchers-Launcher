@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createGamesFirstSeen, NEW_DAYS, BASELINE_MS } = require('../../lib/recent/games-first-seen.js');
+const { createGamesFirstSeen, NEW_DAYS, BASELINE_MS, MAX_ENTRIES } = require('../../lib/recent/games-first-seen.js');
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -39,7 +39,7 @@ test('a launched game is no longer new (usage.count > 0)', () => {
     assert.deepEqual(fs.noteSeen(['x'], { x: { count: 1 } }).newKeys, []);
 });
 
-test('invalid keys are dropped; the registry is size-limited (the oldest ts > 0 drops out)', () => {
+test('invalid keys are dropped; the registry is size-limited (the oldest ts > 0 not in the list drops out)', () => {
     const { fs, store, advance } = setup();
     fs.noteSeen(['base']);
     advance(BASELINE_MS + 1000);
@@ -49,4 +49,35 @@ test('invalid keys are dropped; the registry is size-limited (the oldest ts > 0 
     for (let i = 0; i < many.length; i += 500) { advance(1000); fs.noteSeen(many.slice(i, i + 500)); }
     assert.ok(Object.keys(store.gamesFirstSeen).length <= 5000);
     assert.equal(store.gamesFirstSeen.base, 0); // the baseline (0) entry stays
+});
+
+test('more baseline games than the cap: a new game still gets the badge, and an unchanged list writes nothing', () => {
+    let writes = 0;
+    const store = {};
+    let t = 1_000_000_000_000;
+    const fs = createGamesFirstSeen({
+        get: (k, d) => (k in store ? structuredClone(store[k]) : d),
+        set: (k, v) => { writes += 1; store[k] = structuredClone(v); },
+    }, () => t);
+    const library = Array.from({ length: MAX_ENTRIES + 200 }, (_, i) => `g${i}`);
+    fs.noteSeen(library);
+    t += BASELINE_MS + 1000;
+    assert.deepEqual(fs.noteSeen([...library, 'fresh']).newKeys, ['fresh'], 'not dropped in the call that added it');
+    assert.equal(Object.keys(store.gamesFirstSeen).length, MAX_ENTRIES + 201);
+    writes = 0;
+    assert.deepEqual(fs.noteSeen([...library, 'fresh']).newKeys, ['fresh']);
+    assert.equal(writes, 0, 'nothing new, nothing dropped: no config write');
+});
+
+test('over the cap: the keys not in the list go, oldest first, the baseline 0s last', () => {
+    const { fs, store, advance } = setup();
+    fs.noteSeen(['base']);
+    advance(BASELINE_MS + 1000);
+    const old = Array.from({ length: MAX_ENTRIES - 1 }, (_, i) => `old${i}`);
+    fs.noteSeen(old);
+    advance(1000);
+    fs.noteSeen(['n1', 'n2', 'n3']);
+    const kept = store.gamesFirstSeen;
+    assert.equal(Object.keys(kept).length, MAX_ENTRIES);
+    for (const k of ['n1', 'n2', 'n3', 'base']) assert.ok(k in kept, k);
 });

@@ -3,14 +3,16 @@
 // standalone overlay (`#quickPowerOverlay`), NOT a Settings subview (the card-menu.js pattern). Background:
 // docs/dev/renderer/home.md#quick-power-menu
 
-import { BTN, edge, edgeRepeat } from '../controller/controller-edge.js';
+import { createArmedActionList } from '../controller/armed-action-list.js';
+import { BTN, edge, edgeRepeat, edgePressed } from '../controller/controller-edge.js';
+import { createOverlay } from '../controller/overlay-lifecycle.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
-import { setSleepTimerMinutes, sleepTimerMinutes } from '../settings/settings-sleep-timer.js';
+import { setSleepTimerMinutes, sleepTimerMinutes } from '../settings/system/settings-sleep-timer.js';
 import { subviewHint } from '../settings/settings-subview-kit.js';
 import { HOME_EDGE_KEYS, buttonStates } from '../state.js';
 import { showStatus } from '../toast.js';
-import { $, createArmedActionList, createOverlay, ignoreError } from '../util.js';
+import { $, ignoreError } from '../util.js';
 
 // `armed: true` = needs a 2-step confirmation (irreversibly changes the machine state); `armed: false` = immediate ("Close program" is no
 // more dangerous than the existing PS-button quit).
@@ -98,7 +100,7 @@ export const qpList = createArmedActionList({
     isStillOpen: () => quickPower.isOpen(), // do not write into a stale/closed overlay from the reset timer
 });
 
-// Lifecycle on the shared `createOverlay` (renderer/util.js).
+// Lifecycle on the shared `createOverlay` (renderer/controller/overlay-lifecycle.js).
 export const quickPower = createOverlay({
     elementId: 'quickPowerOverlay',
     // The opening Start button may still be held — the menu must not take it as an immediate selection.
@@ -124,7 +126,7 @@ export function handleQuickPowerInput(gp) {
     edgeRepeat(bs, 'up', gp.buttons[BTN.up]?.pressed, (rep) => qpList.moveFocus(-1, rep));
     edgeRepeat(bs, 'down', gp.buttons[BTN.down]?.pressed, (rep) => qpList.moveFocus(1, rep));
     edge(bs, 'cross', gp.buttons[BTN.cross]?.pressed, () => qpList.select());
-    edge(bs, 'cancel', gp.buttons[BTN.circle]?.pressed || gp.buttons[BTN.ps]?.pressed, () => {
+    edge(bs, 'cancel', edgePressed(gp, 'cancel'), () => {
         feedback('back');
         closeQuickPowerMenu(gp);
     });

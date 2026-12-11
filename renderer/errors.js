@@ -3,6 +3,7 @@
 // a button watcher INDEPENDENT of the main `pollGamepad`. Does NOT use `tr()` (i18n may be the broken link). The pure helpers are exported
 // (test/errors.test.js). Background: docs/dev/renderer/overview.md#errors-and-fire-and-forget-promises
 
+import { gameHoldsScreen } from './state.js';
 import { $ } from './util.js';
 
 // --- Pure helpers ---
@@ -61,6 +62,9 @@ const FATAL_MAX_FORWARD = 30;        // this many errors per instance are forwar
 const FATAL_SAME_MSG_MS = 2000;      // the same message is forwarded at most this often (against an error loop)
 
 let _fatalVisible = false;
+// Is the fatal overlay up — the main input loop (renderer/gamepad.js) gives it the controller alone (its ✕ must not launch the
+// focused tile under it).
+export function fatalOverlayVisible() { return _fatalVisible; }
 let _fatalExtra = 0;                 // number of further errors thrown after the overlay appeared
 let _fwdCount = 0;
 const _fwdSeen = new Map();          // message -> timestamp of the last forward
@@ -88,7 +92,7 @@ export function reportClientError(context, errLike) {
 }
 
 export function forwardClientError(context, summary) {
-    const now = Date.now();
+    const now = performance.now();
     const last = _fwdSeen.get(summary.message);
     if (last && now - last < FATAL_SAME_MSG_MS) return;
     if (_fwdCount >= FATAL_MAX_FORWARD) return;
@@ -146,6 +150,14 @@ function startFatalInput() {
     if (_fatalRaf !== null) return;
     const tick = () => {
         if (!_fatalVisible) { _fatalRaf = null; return; }
+        // A game holds the screen (`gameHoldsScreen`: a launch / session AND the window unfocused or hidden) with the launcher waiting
+        // behind it: its Gamepad API still sees the game's presses (an in-game ○ quit the launcher). Read nothing, and count every button
+        // as held, so a press needs a fresh release after the game. NOT focus alone: an unfocused kiosk with no game must still answer.
+        if (gameHoldsScreen()) {
+            _fatalEdge = { cross: true, cancel: true };
+            _fatalRaf = requestAnimationFrame(tick);
+            return;
+        }
         const now = readFatalButtons();
         if (now.cross && !_fatalEdge.cross) { doFatalReload(); return; }
         if (now.cancel && !_fatalEdge.cancel) { doFatalQuit(); return; }

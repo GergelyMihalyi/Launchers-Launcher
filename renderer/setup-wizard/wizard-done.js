@@ -6,11 +6,13 @@
 import { btnGlyph } from '../controller/controller-labels.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
-import { hostInstallRunning, runHostPackageInstall } from '../settings/settings-diagnostics.js';
+import { hostInstallRunning, runHostPackageInstall } from '../settings/system/settings-diagnostics.js';
 import { showStatus } from '../toast.js';
-import { esc, ignoreError } from '../util.js';
-import { renderWizStep, setupWizard, wizChoices, wizData, wizStep, wizStepInfo } from './setup-wizard.js';
+import { esc, ignoreError, safeHtml, rawHtml } from '../util.js';
+import { setupWizard, wizChoices, wizData, wizStep } from './setup-wizard.js';
 import { wizGamesRelevant } from './wizard-games-folder.js';
+import { renderWizStep } from './wizard-render.js';
+import { wizStepInfo } from './wizard-steps.js';
 
 // What the missing system commands are needed for (`REQUIRED_COMMANDS` of `lib/host-deps/selftest.js`) — literal i18n keys (checked by
 // test/contracts/i18n-keys.test.js).
@@ -93,30 +95,30 @@ export function renderWizDone(el) {
     const fi = wizFlatpakInstall;
     const checkLines = [];
     if (fi && fi.state === 'running') {
-        checkLines.push(`… ${esc(tr('wizard.installingLaunchers', { names: fi.names, pct: fi.pct }))}`);
+        checkLines.push(safeHtml`… ${tr('wizard.installingLaunchers', { names: fi.names, pct: fi.pct })}`);
     } else if (check.notInstalled.length) {
-        checkLines.push(`⚠ ${esc(tr('wizard.checkNotInstalled', { names: check.notInstalled.join(', ') }))}`);
-        if (fi && fi.outcome) for (const line of wizFailedLines(fi.outcome)) checkLines.push(`⚠ ${esc(line)}`);
+        checkLines.push(safeHtml`⚠ ${tr('wizard.checkNotInstalled', { names: check.notInstalled.join(', ') })}`);
+        if (fi && fi.outcome) for (const line of wizFailedLines(fi.outcome)) checkLines.push(safeHtml`⚠ ${line}`);
         // the other way: a program already on the machine (AppImage, own build) gets its path on the launcher step
         checkLines.push(esc(tr('wizard.checkHavePath', { back: btnGlyph('back'), alt: btnGlyph('alt') })));
     }
     if (fi && fi.outcome && fi.outcome.installed.length) {
-        checkLines.push(`✓ ${esc(tr('wizard.installedLaunchers', { names: fi.outcome.installed.join(', ') }))}`);
+        checkLines.push(safeHtml`✓ ${tr('wizard.installedLaunchers', { names: fi.outcome.installed.join(', ') })}`);
     }
     if (check.missingCommands.length) {
         const list = check.missingCommands.map((c) => `${c} (${tr(WIZ_CMD_PURPOSE[c] || 'wizard.cmdOther')})`).join(', ');
-        checkLines.push(`⚠ ${esc(tr('wizard.checkMissingCommands', { list }))}`);
+        checkLines.push(safeHtml`⚠ ${tr('wizard.checkMissingCommands', { list })}`);
     }
     // □ = install the missing ones (the system packages with the password prompt of `runHostPackageInstall` of settings-diagnostics.js)
-    if (hostInstallRunning) checkLines.push(`… ${esc(tr('wizard.installRunning'))}`);
+    if (hostInstallRunning) checkLines.push(safeHtml`… ${tr('wizard.installRunning')}`);
     else if (!wizFlatpakRunning() && (check.missingCommands.length || check.installable.length)) {
-        checkLines.push(`${esc(btnGlyph('alt'))} ${esc(tr(check.missingCommands.length ? 'wizard.installMissing' : 'wizard.installLaunchers'))}`);
+        checkLines.push(safeHtml`${btnGlyph('alt')} ${tr(check.missingCommands.length ? 'wizard.installMissing' : 'wizard.installLaunchers')}`);
     }
-    if (!checkLines.length && check.checked) checkLines.push(`✓ ${esc(tr('wizard.checkAllOk'))}`);
-    el.innerHTML = `<div class="settings-empty">${esc(tr('wizard.doneSummary', { parts: parts.join(' · ') }))}<br><br>`
-        + (checkLines.length ? `<span class="wiz-check">${checkLines.join('<br>')}</span><br><br>` : '')
+    if (!checkLines.length && check.checked) checkLines.push(safeHtml`✓ ${tr('wizard.checkAllOk')}`);
+    el.innerHTML = safeHtml`<div class="settings-empty">${tr('wizard.doneSummary', { parts: parts.join(' · ') })}<br><br>`
+        + (checkLines.length ? safeHtml`<span class="wiz-check">${rawHtml(checkLines.join('<br>'))}</span><br><br>` : '')
         + `${tr('wizard.doneToLauncher', { confirm: btnGlyph('confirm') })}`
-        + `${wizData.monitor ? `<br><br>${esc(tr('wizard.doneMonitorNote'))}` : ''}</div>`;
+        + safeHtml`${rawHtml(wizData.monitor ? safeHtml`<br><br>${tr('wizard.doneMonitorNote')}` : '')}</div>`;
 }
 
 // □ on the "Done" step: the missing system commands first (flatpak may be one of them), then the chosen launchers from Flathub.
@@ -146,7 +148,7 @@ function wizInstallLaunchers() {
     window.launcher.installFlatpaks(ids);
 }
 
-// Called by renderer/ipc.js on the flatpak-install-progress / -done pushes; only a batch's (`ids`) — the single install has `id`.
+// Called by renderer/ipc/home-pushes.js on the flatpak-install-progress / -done pushes; only a batch's (`ids`) — the single install has `id`.
 export function wizInstallProgress(data) {
     if (!data || !Array.isArray(data.ids) || !wizFlatpakRunning()) return;
     wizFlatpakInstall.pct = Math.max(wizFlatpakInstall.pct, Math.min(100, data.pct | 0));
@@ -173,8 +175,9 @@ export function wizInstallDone(data) {
 
 // The catalog's fresh install state (the "not installed" line goes away).
 async function wizRefreshInstalled() {
-    const catalog = await window.launcher.listLauncherCatalog().catch(() => null);
-    if (!setupWizard.isOpen() || !Array.isArray(catalog)) return;
+    const res = await window.launcher.listLauncherCatalog().catch(() => null);
+    const catalog = res && res.ok ? res.items : null;
+    if (!setupWizard.isOpen() || !catalog) return;
     const byId = new Map(catalog.map((c) => [c.id, c]));
     wizChoices.catalog = wizChoices.catalog.map((c) => byId.get(c.id) || c);
     renderWizStep();

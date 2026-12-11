@@ -8,14 +8,14 @@
 // preload IPC methods) — a missing row would only show at runtime (the cache does not warm up,
 // the panel does not open, no cover arrives). This test fails if the tables disagree.
 //
-// The factory-internal tables (games-ipc.js) are read at source level (the factory cannot be
+// The factory-internal tables (lib/games/game-loaders.js) are read at source level (the factory cannot be
 // constructed without its deps); the registry + the renderer/prefs/usage tables are exported.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
+const { listFiles } = require('../helpers/source-tree.js');
 
 const root = path.join(__dirname, '..', '..');
 const read = (...p) => fs.readFileSync(path.join(root, ...p), 'utf8')
@@ -26,8 +26,8 @@ const { GAME_PLATFORMS } = require('../../shared/facet-vocabulary.js');
 const {
     GAME_SOURCES, EMULATOR_SOURCES, LAUNCHER_ID_TO_GAMES_SOURCE, LAUNCHER_GAMES_COUNT_CHECK,
 } = require('../../renderer/games-panel/games-panel-sources.js');
-const { GAMES_SOURCE_IDS } = require('../../lib/prefs.js');
-const { DERIVED_RECENT_LAUNCHER_IDS, READ_TIME_RECENT_IDS } = require('../../lib/recent/usage.js');
+const { GAMES_SOURCE_IDS } = require('../../shared/launcher-registry.js');
+const { DERIVED_RECENT_LAUNCHER_IDS, READ_TIME_RECENT_IDS } = require('../../lib/recent/derived-recent-cache.js');
 
 // Top-level keys of a `const NAME = { ... };` object literal (at the given indent).
 function objectKeys(src, name, indent) {
@@ -36,16 +36,20 @@ function objectKeys(src, name, indent) {
     return [...m[1].matchAll(new RegExp(`^ {${indent}}(\\w+):`, 'gm'))].map((x) => x[1]);
 }
 
+const gameLoadersSrc = read('lib', 'games', 'game-loaders.js');
 const gamesIpc = read('lib', 'ipc', 'games-ipc.js');
-const launchIpc = read('lib', 'ipc', 'launch-ipc.js');
+// The registry emulators' list + lazy cover bodies games-ipc.js builds from `GAME_LOADERS`.
+const emulatorListsSrc = read('lib', 'games', 'emulator-lists.js');
+// The launch handlers: lib/ipc/launch-ipc.js + the registry emulators' shared launch it builds (lib/launch/emulator-game-launch.js).
+const launchIpc = [read('lib', 'ipc', 'launch-ipc.js'), read('lib', 'launch', 'emulator-game-launch.js')].join('\n');
 const sourcesSrc = read('renderer', 'games-panel', 'games-panel-sources.js');
-const panelSrc = read('renderer', 'games-panel', 'games-panel.js');
+const launchSrc = read('renderer', 'games-panel', 'games-panel-launch.js');
 const recentCovers = read('lib', 'recent', 'recent-covers.js');
-const usageSrc = read('lib', 'recent', 'usage.js');
+const derivedRecentSrc = read('lib', 'recent', 'derived-recent-cache.js');
 // Main-side IPC registration: main.js + every `lib/**` module that registers by itself
 // (`register*Ipc({ ipcMain, … })`).
-const ipcRegSrc = [read('main.js'), ...listJsFiles(path.join(root, 'lib'))
-    .map((rel) => read('lib', rel)).filter((src) => src.includes('ipcMain.'))].join('\n');
+const ipcRegSrc = [read('main.js'), ...listFiles('lib', '.js')
+    .map((rel) => read(rel)).filter((src) => src.includes('ipcMain.'))].join('\n');
 const preloadSrc = read('preload.js');
 
 // The emulator descriptor (lib/launchers/emulator-sources/) — with the real library modules and a
@@ -54,19 +58,20 @@ const { createEmulatorSources } = require('../../lib/launchers/emulator-sources/
 const emuSources = createEmulatorSources({ config: { get: (k, d) => d }, workerScans: {}, activeRpcs3ConfigRoot: () => '/x' });
 const sourceIdsWith = (field) => Object.keys(emuSources).filter((id) => emuSources[id][field]);
 // `GAME_LOADERS` = the literal keys (store/retro/custom) + every emulator of the descriptor.
-const gameLoaders = [...objectKeys(gamesIpc, 'GAME_LOADERS', 8), ...sourceIdsWith('loader')];
-const warmupOrder = [...gamesIpc.match(/const GAME_WARMUP_ORDER = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)]
+const gameLoaders = [...objectKeys(gameLoadersSrc, 'GAME_LOADERS', 8), ...sourceIdsWith('loader')];
+const warmupOrder = [...gameLoadersSrc.match(/const GAME_WARMUP_ORDER = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)]
     .map((m) => m[1]);
 const networkCoverEnsure = sourceIdsWith('ensureCovers');
 const emulatorLaunches = sourceIdsWith('launch');
-// The store-kind map of startGameLaunch (steam/heroic/retroarch/lutris) — the emulators come from
-// the registry, over the shared `launch-emulator-game` IPC.
-const storeLaunchKinds = objectKeys(panelSrc.replace(/const send = \{/, 'const SEND = {').replace(/\n {4}\}\[kind\] \|\|/, '\n    };'), 'SEND', 8);
+// The non-emulator kinds of startGameLaunch (steam/heroic/retroarch/lutris/custom) — the emulators come from the registry; all of them
+// over the one `launch-game` { kind, … } IPC, routed main-side by `GAME_LAUNCHES` (lib/ipc/launch-ipc.js).
+const storeLaunchKinds = objectKeys(launchSrc.replace(/const fields = \{/, 'const FIELDS = {').replace(/\n {4}\}\[kind\] \|\|/, '\n    };'), 'FIELDS', 8);
+const mainLaunchKinds = [...(launchIpc.match(/const GAME_LAUNCHES = \{([\s\S]*?)\};/) || ['', ''])[1].matchAll(/(\w+): launch\w+/g)].map((m) => m[1]);
 const launchKinds = [...storeLaunchKinds, ...EMULATOR_REGISTRY.map((e) => e.id)];
 const countCheck = Object.keys(LAUNCHER_GAMES_COUNT_CHECK);
 const coverKinds = [...[...recentCovers.matchAll(/^\s+kind: '([^']+)'/gm)].map((m) => m[1]), ...sourceIdsWith('cover')];
-// steam/retroarch in usage.js, the derived / `nativeRecent` emulators' via the descriptor's `recent`
-assert.match(usageSrc, /const FETCHERS = \{ steam: fetchSteamRecent, retroarch: fetchRetroarchRecent \}/);
+// steam/retroarch in derived-recent-cache.js, the derived / `nativeRecent` emulators' via the descriptor's `recent`
+assert.match(derivedRecentSrc, /const FETCHERS = \{ steam: fetchSteamRecent, retroarch: fetchRetroarchRecent \}/);
 const derivedFetchers = ['steam', 'retroarch', ...sourceIdsWith('recent')];
 
 // The registry emulators (the custom ROM source's `custom: true` row is separate).
@@ -76,12 +81,12 @@ const sorted = (a) => [...a].sort();
 
 test('the source-level parse is not empty (the regexes still match the source)', () => {
     for (const [name, list] of Object.entries({
-        gameLoaders, warmupOrder, networkCoverEnsure, emulatorLaunches, storeLaunchKinds, countCheck, coverKinds,
+        gameLoaders, warmupOrder, networkCoverEnsure, emulatorLaunches, storeLaunchKinds, mainLaunchKinds, countCheck, coverKinds,
         derivedFetchers,
     })) assert.ok(list.length >= 3, `${name}: only ${list.length} items`);
 });
 
-test('GAMES_SOURCE_IDS (prefs) = GAME_SOURCES + EMULATOR_SOURCES + retro', () => {
+test('GAMES_SOURCE_IDS (launcher-registry) = GAME_SOURCES + EMULATOR_SOURCES + retro', () => {
     const expected = [...GAME_SOURCES.map((s) => s.id), ...emuIds, ...customSources.map((s) => s.id), 'retro'];
     assert.deepEqual(sorted(GAMES_SOURCE_IDS), sorted(expected));
 });
@@ -94,11 +99,11 @@ test('the store list of the registry = the renderer GAME_SOURCES, EMULATOR_SOURC
 // The emulators go over a SHARED, `source`-parameterized IPC — there is no
 // per-emulator channel; if someone added one back, a second, unchecked path would open
 // next to the whitelisted one.
-test('the emulator IPC is shared: list/ensure/launch-emulator-*, no per-emulator channel', () => {
+test('the emulator IPC is shared: list/ensure-emulator-* + the one launch-game, no per-emulator channel', () => {
     for (const [ch, method, kind] of [
         ['list-emulator-games', 'listEmulatorGames', 'invoke'],
         ['ensure-emulator-covers', 'ensureEmulatorCovers', 'invoke'],
-        ['launch-emulator-game', 'launchEmulatorGame', 'send'],
+        ['launch-game', 'launchGame', 'send'],
     ]) {
         assert.ok(preloadSrc.includes(`${method}: (payload) => ipcRenderer.${kind}('${ch}', payload)`),
             `preload api method is missing: ${method} → ${ch}`);
@@ -109,9 +114,16 @@ test('the emulator IPC is shared: list/ensure/launch-emulator-*, no per-emulator
             assert.ok(!ipcRegSrc.includes(`'${ch}'`) && !preloadSrc.includes(`'${ch}'`), `per-emulator channel: ${ch}`);
         }
     }
-    assert.match(gamesIpc, /function listEmulatorGames\b/);
-    assert.match(gamesIpc, /function ensureEmulatorCovers\b/);
+    assert.match(emulatorListsSrc, /function listEmulatorGames\b/);
+    assert.match(emulatorListsSrc, /function ensureEmulatorCovers\b/);
+    assert.match(gamesIpc, /const \{ loaders \} = gameLoaders;[\s\S]*createEmulatorLists\(\{\s*loaders,/, 'the emulator lists read the single source table');
     assert.match(launchIpc, /function launchEmulatorGame\b/);
+    assert.match(launchIpc, /function launchGame\b[\s\S]*?return launchEmulatorGame\(\{ \.\.\.req, source: kind \}\)/, 'launch-game: a non-table kind → the emulator launch');
+});
+
+test('launch-game: every non-emulator kind startGameLaunch sends has its main-side handler, and no more', () => {
+    assert.deepEqual(sorted(mainLaunchKinds), sorted(storeLaunchKinds));
+    for (const e of EMULATOR_REGISTRY) assert.ok(!mainLaunchKinds.includes(e.id), `${e.id}: an emulator goes through the registry launch`);
 });
 
 test('every emulator source has a GAME_LOADERS step, and every loader is warmed', () => {
@@ -131,7 +143,7 @@ test('every emulator source is launchable: startGameLaunch kind + main-side hand
         assert.ok(storeLaunchKinds.includes(kind), `startGameLaunch does not know: ${kind}`);
     }
     // Every registry source launches by the descriptor's `launch` field — the path form, or the id form for the `idLaunch` ones
-    // (no per-source handler in launch-ipc.js).
+    // (no per-source handler in launch-ipc.js / emulator-game-launch.js).
     assert.deepEqual(sorted(emulatorLaunches), sorted(emuIds));
     for (const e of EMULATOR_REGISTRY) {
         const launch = emuSources[e.id].launch;
@@ -143,7 +155,7 @@ test('every emulator source is launchable: startGameLaunch kind + main-side hand
             assert.equal(typeof launch.args, 'function', `${e.id}: path launch without args`);
         }
     }
-    assert.doesNotMatch(launchIpc, /(?<!typeof )source === '/, 'a per-source branch in launch-ipc.js — use the descriptor');
+    assert.doesNotMatch(launchIpc, /(?<!typeof )source === '/, 'a per-source branch in the launch handlers — use the descriptor');
 });
 
 test('network-cover emulators: registry ↔ NETWORK_COVER_ENSURE ↔ IPC ↔ recent-covers', () => {
@@ -188,7 +200,8 @@ test('custom ROM source: source row ↔ GAME_LOADERS ↔ IPC ↔ startGameLaunch
     assert.equal(customSources[0].launch({ launcherId: 'x', path: '/r.iso' }).kind, 'custom');
     assert.ok(storeLaunchKinds.includes('custom'), 'startGameLaunch does not know: custom');
     assert.ok(countCheck.includes('custom'));
-    for (const ch of ['list-custom-games', 'get-custom-game-sources', 'set-custom-game-source', 'launch-custom-game']) {
+    assert.ok(mainLaunchKinds.includes('custom'), 'launch-game does not route: custom');
+    for (const ch of ['list-custom-games', 'get-custom-game-sources', 'set-custom-game-source']) {
         assert.ok(new RegExp(`ipcMain\\.(handle|on)\\('${ch}'`).test(ipcRegSrc), `main-side IPC handler is missing: ${ch}`);
         assert.ok(preloadSrc.includes(`'${ch}'`), `preload CH is missing: ${ch}`);
     }

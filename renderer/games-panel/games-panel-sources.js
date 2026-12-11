@@ -1,11 +1,14 @@
 // Games panel — source tables: which launchers/emulators show up as sources (`GAME_SOURCES`: Steam/GOG/Epic/Amazon/Lutris;
 // `EMULATOR_SOURCES`: the root-list emulators), how a row launches (`launch(row)`), and whether there is something to show from a card
-// quick menu. RetroArch is NOT here (per-system summary, see `retroSystemsHtml` in games-panel-render.js). The tables +
-// `gameRowKey`/`gameListRowFromApi`/`pickHeroicSource` are exported (test/games-panel/games-panel.test.js); under Node
-// `launcher-registry.js` is required from here (the `globalThis.X = require(...)` pattern of controller-status.js). Background:
+// quick menu. RetroArch is NOT here (per-system summary, see `retroSystemsHtml` in games-panel-cells.js). The tables +
+// `gameRowKey`/`gameListRowFromApi`/`pickHeroicSource` are exported (test/games-panel/games-panel-sources.test.js). Background:
 // docs/dev/games-panel.md#data-flow-and-the-single-source-table
 
+import { gameKey } from '../../shared/game-key.js';
+import { CUSTOM_GAMES_SOURCE_ID, EMULATOR_REGISTRY, launchParamsFor } from '../../shared/launcher-registry.js';
 import { openGamesPanel } from './games-panel.js';
+import { OVERLAY_STACK } from '../overlay-stack.js';
+import { isLaunching } from '../state.js';
 
 // The SINGLE table of game sources (the Steam/Heroic rows of the root view). Adding a new store = 1 standalone row here: `id` = the `source`
 // field of `list-games` (Steam or the Heroic "runner"); `label` = the cell badge + the source-filter chip label; `launch` = the
@@ -21,13 +24,13 @@ export const GAME_SOURCE_BY_ID = Object.fromEntries(GAME_SOURCES.map((s) => [s.i
 
 // Table of the emulator launchers that show up as root-list rows WITHOUT a drill-down — DERIVED from `EMULATOR_REGISTRY` of
 // `launcher-registry.js` (a new emulator = 1 row in the registry, not here). Fields: `type` (`<id>-game`), `label` (chip/badge),
-// `keyPrefix`/`idField` for the favorite key (`${keyPrefix}-${row[idField]}`; `titleId` for RPCS3), `subheadKey` for the header of
+// `idField` for the favorite key (`emulatorRowKey`: `<id>-game-<row[idField]>`; `titleId` for RPCS3), `subheadKey` for the header of
 // `emulatorGamesHtml()`, `launch(row)` the `{kind,params}` of `startGameLaunch()` (from the registry's `launchParams`). Grid vs. list:
 // `gamesViewMode` decides (`row.grid` at render time), not a table field. `networkCover: true` — the covers come FROM THE NETWORK
 // (Ryujinx/PCSX2/Dolphin/DuckStation), in windowed batches through `ensureEmulatorCovers({ source, ids })` (games-panel-covers.js);
 // Cemu/RPCS3/PPSSPP/melonDS decode locally. `background: true` — the list loads in the background AFTER the panel opens.
 /**
- * @typedef {{ id: string, type: string, label: string, keyPrefix: string, idField: string, subheadKey: string,
+ * @typedef {{ id: string, type: string, label: string, idField: string, subheadKey: string,
  *   networkCover?: boolean, background?: boolean, custom?: boolean, freshEnv?: boolean,
  *   launch: (row: any) => { kind: string, params: Record<string, any> } }} EmulatorSource
  */
@@ -36,7 +39,6 @@ export const EMULATOR_SOURCES = EMULATOR_REGISTRY.map((e) => ({
     id: e.id,
     type: `${e.id}-game`,
     label: e.chip,
-    keyPrefix: `${e.id}-game`,
     idField: e.idField,
     subheadKey: e.subheadKey,
     ...(e.networkCover ? { networkCover: true } : {}),
@@ -46,12 +48,11 @@ export const EMULATOR_SOURCES = EMULATOR_REGISTRY.map((e) => ({
 }));
 // The custom ROM-folder sources — a row at the end of the table with the SAME shape as the registry emulators (so the chip, the ALL list,
 // favorites, the grid/list mode and the section drawing handle it unchanged), with `custom: true`: the list comes from `listCustomGames()`
-// (not `list-emulator-games`), the launch goes through `launch-custom-game`, the cell badge is the row's `badge` (the launcher name).
+// (not `list-emulator-games`), the launch is the `custom` kind of `launch-game`, the cell badge is the row's `badge` (the launcher name).
 EMULATOR_SOURCES.push({
     id: CUSTOM_GAMES_SOURCE_ID,
     type: 'custom-game',
     label: 'OTHER',
-    keyPrefix: 'custom-game',
     idField: 'id',
     subheadKey: 'games.customSubhead',
     custom: true,
@@ -62,7 +63,7 @@ export const EMULATOR_SOURCE_BY_TYPE = Object.fromEntries(EMULATOR_SOURCES.map((
 
 // Labels of the source-filter chips: the stores + the emulators (the registry's `chip` field).
 export const SOURCE_FILTER_LABELS = Object.assign(
-    { all: 'MIND', retro: 'RETRO' },
+    { retro: 'RETRO' },
     Object.fromEntries([...GAME_SOURCES, ...EMULATOR_SOURCES].map((s) => [s.id, s.label])),
 );
 
@@ -140,15 +141,23 @@ export async function openGamesPanelForLauncher(launcherId) {
     if (launcherId === 'heroic') {
         const source = await pickHeroicGamesSourceAsync();
         if (!source) return false;
-        openGamesPanel(source);
+        openIfStillHome(source);
         return true;
     }
     const source = LAUNCHER_ID_TO_GAMES_SOURCE[launcherId]
         || (customGameLauncherIds.has(launcherId) ? CUSTOM_GAMES_SOURCE_ID : null);
     const check = source && LAUNCHER_GAMES_COUNT_CHECK[source];
     if (!check || !(await check())) return false;
-    openGamesPanel(source);
+    openIfStillHome(source);
     return true;
+}
+
+// The count check may take seconds (a cold scan, a sleeping NAS): if the user opened something else or started a launch meanwhile, the
+// panel does not open under / over it.
+/** @param {string} source */
+function openIfStillHome(source) {
+    if (isLaunching || OVERLAY_STACK.some((o) => o.isOpen())) return;
+    openGamesPanel(source);
 }
 
 // --- Pinning favorite games ---
@@ -158,6 +167,21 @@ export function gameRowKey(row) {
     if (row.source === 'lutris') return gameKey('lutris', row.lutrisId);
     if (GAME_SOURCE_BY_ID[row.source]) return gameKey('heroic', row.appName); // gog / legendary / nile
     return null;
+}
+
+/** The favorite / recent key of an `EMULATOR_SOURCES` row: `<id>-game-<row[idField]>`. @param {EmulatorSource} src @param {any} row */
+export function emulatorRowKey(src, row) {
+    return gameKey(src.id, row[src.idField]);
+}
+
+// THE favorite / recent key of a Games panel row (the ★ marker, the sort stats, the hidden games, the details): an ALL row's `favKey`, a
+// pinned row's `key`, a store game's `gameRowKey`, an emulator row's `emulatorRowKey`; null for anything else (the RetroArch summary).
+export function favoriteKeyOfRow(row) {
+    if (row.type === 'unified') return row.favKey || null;
+    if (row.type === 'favorite') return row.key || null;
+    if (row.type === 'game') return gameRowKey(row);
+    const src = EMULATOR_SOURCE_BY_TYPE[row.type];
+    return src ? emulatorRowKey(src, row) : null;
 }
 
 // Turns a raw `list-games` entry into the `gamesPanelRows` schema — a separate helper so the field filtering is testable (the id field

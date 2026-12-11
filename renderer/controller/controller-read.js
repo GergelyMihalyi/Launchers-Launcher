@@ -3,28 +3,52 @@
 // every view, the future ones included. Pure helpers exported (test/controller/controller-read.test.js); the poll loop that calls them
 // is renderer/gamepad.js. Background: docs/dev/renderer/input.md#left-stick
 
+import { classifyController } from '../../shared/controller-id.js';
 import { BTN } from './controller-edge.js';
+import { standardizePad } from './pad-mapping.js';
 
 export const AXIS_THRESHOLD = 0.5; // a stick direction becomes "pressed" past this deflection…
 export const STICK_RELEASE = 0.35; // …and is released only below this one (hysteresis: no double step around the threshold)
 const STICK_SWITCH_MARGIN = 0.2; // a held direction gives way to the other axis only once that leads by this much
-export const DEADZONE = 0.2; // below this a stick counts as resting (idle activity, active-pad detection)
+export const DEADZONE = 0.2; // below this a stick counts as resting (idle activity)
 
-// All connected, "connected" pads (getGamepads() may return null holes).
+// All connected, "connected" pads (getGamepads() may return null holes), each in the standard layout — a pad Chromium left unmapped is
+// remapped where its raw layout is known (pad-mapping.js).
 export function getPads() {
-    return Array.from(navigator.getGamepads()).filter((p) => p && p.connected);
+    return Array.from(navigator.getGamepads()).filter((p) => p && p.connected).map(standardizePad);
 }
 
-// Type of the last pad showing activity (the button labels follow it if no main controller is set — see
-// renderer/controller/controller-labels.js). pad.id is classified by the shared classifyController() (controller-id.js). null = no
-// active pad right now.
-export function detectActivePadType(pads) {
+// The PHYSICAL pad in use — the merged pad drops it; the button labels follow its type (controller-labels.js) and the navigation rumble
+// goes to it alone (feedback.js `setRumblePad`). It is the pad with the last FRESH input: a button newly pressed or a stick newly
+// pushed past AXIS_THRESHOLD — so a pad lying with a button held / a drifting stick does not keep the role while another one is used.
+let heldInputsPrev = new Map(); // pad.index -> the input keys held in the previous frame
+let lastActivePadIndex = null;
+
+function heldInputs(p) {
+    const keys = new Set();
+    (p.buttons || []).forEach((b, i) => { if (b && b.pressed) keys.add(`b${i}`); });
+    (p.axes || []).forEach((a, i) => { if (typeof a === 'number' && Math.abs(a) > AXIS_THRESHOLD) keys.add(`a${i}${a < 0 ? '-' : '+'}`); });
+    return keys;
+}
+
+// Called once a frame with getPads(); returns the pad in use, or null (none used yet / it disconnected).
+export function trackActivePad(pads) {
+    const next = new Map();
     for (const p of pads) {
-        const active = (p.buttons || []).some((b) => b && b.pressed)
-            || (p.axes || []).some((a) => typeof a === 'number' && Math.abs(a) > DEADZONE);
-        if (active) return classifyController(p.id);
+        const held = heldInputs(p);
+        const prev = heldInputsPrev.get(p.index);
+        if ([...held].some((k) => !prev || !prev.has(k))) lastActivePadIndex = p.index;
+        next.set(p.index, held);
     }
-    return null;
+    heldInputsPrev = next;
+    const pad = pads.find((p) => p.index === lastActivePadIndex) || null;
+    if (!pad) lastActivePadIndex = null;
+    return pad;
+}
+
+/** @param {{ id?: string } | null} pad */
+export function padType(pad) {
+    return pad ? classifyController(pad.id) : null;
 }
 
 // Synthetic "merged" pad: buttons[i].pressed = pressed on any pad, axes[i] = the value with the biggest absolute deflection across

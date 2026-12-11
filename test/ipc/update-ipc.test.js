@@ -112,3 +112,29 @@ test('get-app-updates — the background updater status; run-app-updates is refu
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(sent.filter(([ch]) => ch === 'app-updates-changed'), []);
 });
+
+test('apply-update — a repeated request while one runs is ignored (it would overwrite the rollback marker with the pulled HEAD)', async (t) => {
+    const selfUpdate = require('../../lib/update/self-update.js');
+    let calls = 0;
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    t.mock.method(selfUpdate, 'applyUpdate', async () => { calls += 1; await gate; return { ok: true }; });
+    const { ipcMain, relaunched } = setup();
+    const first = ipcMain.send('apply-update');
+    await ipcMain.send('apply-update');
+    release();
+    await first;
+    assert.equal(calls, 1);
+    assert.equal(relaunched.length, 1);
+    await ipcMain.send('apply-update');
+    assert.equal(calls, 2, 'free again once the first one ended');
+});
+
+test('apply-update — an unexpected rejection still releases the Update view (update-failed), no relaunch', async (t) => {
+    const selfUpdate = require('../../lib/update/self-update.js');
+    t.mock.method(selfUpdate, 'applyUpdate', async () => { throw new Error('EACCES'); });
+    const { ipcMain, sent, relaunched } = setup();
+    await ipcMain.send('apply-update');
+    assert.deepEqual(sent, [['update-failed', { message: 'EACCES', status: null }]]);
+    assert.deepEqual(relaunched, []);
+});

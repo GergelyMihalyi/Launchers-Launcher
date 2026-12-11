@@ -26,7 +26,7 @@ test('parseLibraryCacheJson — achievements / snippet (entities decoded) / deve
     assert.deepEqual(sm.parseLibraryCacheJson('nope'), { achievements: null, description: '', developer: '' });
 });
 
-test('parseStoreAppDetails — description (markup stripped), genres, year from the localized date, developer, genre / category ids; a failure → null', () => {
+test('parseStoreAppDetails — description (markup stripped), genres, year from the localized date, developer, genre / category ids; a miss → null', () => {
     const text = JSON.stringify({ 620: { success: true, data: {
         short_description: 'Portal&#39;s <b>sequel</b>.', genres: [{ id: '1', description: 'Akció' }, { id: '2', description: 'Kaland' }],
         release_date: { coming_soon: false, date: '2011. ápr. 18.' }, developers: ['Valve'],
@@ -36,7 +36,33 @@ test('parseStoreAppDetails — description (markup stripped), genres, year from 
         description: "Portal's sequel.", genres: ['Akció', 'Kaland'], year: 2011, developer: 'Valve', genreIds: [1, 2], categories: [2, 39],
     });
     assert.equal(sm.parseStoreAppDetails(JSON.stringify({ 620: { success: false } }), '620'), null);
-    assert.equal(sm.parseStoreAppDetails('x', '620'), null);
+    // an unusable answer is not a miss: it throws, so the cache keeps the old data
+    for (const bad of ['x', 'null', '<html></html>', '{}', JSON.stringify({ 730: { success: false } }), JSON.stringify({ 620: { success: true } })]) {
+        assert.throws(() => sm.parseStoreAppDetails(bad, '620'), undefined, bad);
+    }
+});
+
+test('createSteamStore — an expired good copy survives an unusable 200 answer; the store\'s own miss is stored', async () => {
+    const cacheDir = tmpDir('gl-steamstore-bad-');
+    let answer = JSON.stringify({ 620: { success: true, data: { short_description: 'S', genres: [], developers: ['Valve'] } } });
+    let now = 1e12;
+    const store = sm.createSteamStore({
+        cacheDir, allowNetwork: () => true, language: () => 'en', now: () => now,
+        download: async (url, dest) => { fs.writeFileSync(dest, answer); return { ok: true, status: 200 }; },
+    });
+    assert.equal((await store.get('620')).description, 'S');
+    const file = path.join(cacheDir, '620-english.json');
+    for (const bad of ['null', '<html>rate limited</html>']) {
+        now += sm.STORE_TTL_MS + 1;
+        answer = bad;
+        assert.equal((await store.get('620')).description, 'S', bad);
+        assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).data.description, 'S', `${bad}: the good copy stays on disk`);
+        assert.equal((await store.peek('620')).description, 'S');
+    }
+    now += sm.STORE_TTL_MS + 1;
+    answer = JSON.stringify({ 620: { success: false } });
+    assert.equal(await store.get('620'), null);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).data, null, 'a real miss is stored');
 });
 
 test('readSteamLocalMeta / findSteamScreenshots — the newest user copy; thumbnails preferred, newest first, count', async () => {

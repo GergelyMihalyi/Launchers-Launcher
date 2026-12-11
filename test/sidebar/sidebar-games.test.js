@@ -1,12 +1,12 @@
 'use strict';
 
 // renderer/sidebar/sidebar-games.js — the pure parts of the sidebar's games view: the strip tiles (running game first, the closing
-// "All games") and the entry → launcher mapping. The details' facts: sidebar-game-details.test.js.
+// "All games"). The entry → launcher mapping: sidebar-strip-html.test.js; the details' facts: sidebar-game-details.test.js.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { requireRenderer } = require('../helpers/renderer-env.js');
-const { sidebarGameTiles, sidebarFavoriteTiles, gameLauncherIdOf } = requireRenderer('sidebar/sidebar-games.js');
+const { sidebarGameTiles, sidebarFavoriteTiles } = requireRenderer('sidebar/sidebar-games.js');
 
 test('sidebarGameTiles — running game first, then the recent ones (no key / name dropped), "All games" last', () => {
     const recent = [{ key: 'a', name: 'A' }, { key: '', name: 'x' }, { key: 'b', name: 'B' }];
@@ -28,10 +28,17 @@ test('sidebarFavoriteTiles — the pinned games (a hidden one left out), no runn
     assert.deepEqual(sidebarFavoriteTiles(null), [{ type: 'all' }]);
 });
 
-test('gameLauncherIdOf — the kind is the launcher id; custom → params.launcherId', () => {
-    assert.equal(gameLauncherIdOf({ kind: 'steam' }), 'steam');
-    assert.equal(gameLauncherIdOf({ kind: 'pcsx2' }), 'pcsx2');
-    assert.equal(gameLauncherIdOf({ kind: 'custom', params: { launcherId: 'custom-citron' } }), 'custom-citron');
-    assert.equal(gameLauncherIdOf({ kind: 'custom', params: {} }), null);
-    assert.equal(gameLauncherIdOf(null), null);
+test('strip view — a tile with fewer buttons coming under the focus clamps the button index (✕ stays live)', () => {
+    const { stubLauncher } = require('../helpers/renderer-env.js');
+    const { createSidebarStripView } = requireRenderer('sidebar/sidebar-games.js');
+    const calls = [];
+    globalThis.launcher = stubLauncher({ resumeActiveSession: async () => { calls.push('resume'); return { ok: true, activated: true }; } });
+    let list = [{ type: 'game', entry: { key: 'steam-game-1', name: 'Portal' } }, { type: 'all' }];
+    const view = createSidebarStripView({ titleKey: 'x', labelKey: 'x', tiles: () => list });
+    Object.assign(view.state, { focus: 0, zone: 'actions', action: 1 }); // "LAUNCHER Steam open"
+    list = [{ type: 'resume', name: 'Portal', cover: null, launcherId: 'steam' }, ...list]; // its session began: the resume tile at 0
+    view.render();
+    assert.equal(view.state.action, 0);
+    view.activate();
+    assert.deepEqual(calls, ['resume']);
 });

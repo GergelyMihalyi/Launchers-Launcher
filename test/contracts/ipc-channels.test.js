@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { listJsFiles } = require('../helpers/fs.js');
+const { listFiles, readRepoFile } = require('../helpers/source-tree.js');
 
 const root = path.join(__dirname, '..', '..');
 const mainSrc = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
@@ -17,9 +17,8 @@ const mainSrc = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
 // …) — EVERY `lib/**/*.js` that calls `sendToRenderer(` goes into the channel scan. Recursive
 // discovery, NOT a manual list: a manual list once silently missed two sending modules
 // (recent-covers, recent-games-merge).
-const libDir = path.join(root, 'lib');
-const senderSrcs = listJsFiles(libDir)
-    .map((rel) => fs.readFileSync(path.join(libDir, rel), 'utf8'))
+const libSrcs = listFiles('lib', '.js').map(readRepoFile);
+const senderSrcs = libSrcs
     .filter((src) => src.includes('sendToRenderer('));
 const mainSideSrc = [mainSrc, ...senderSrcs].join('\n');
 const preloadSrc = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
@@ -30,8 +29,7 @@ const uniq = (xs) => [...new Set(xs)];
 // Main-side registration: every `lib/**/*.js` that registers by itself — the `register*Ipc({ ipcMain, … })`
 // functions of `lib/ipc/<domain>-ipc.js` (main.js only calls them). The channel name is a
 // verbatim literal at the call site, so the regex sees it. Recursive discovery, not a manual list.
-const registrarSrcs = listJsFiles(libDir)
-    .map((rel) => fs.readFileSync(path.join(libDir, rel), 'utf8'))
+const registrarSrcs = libSrcs
     .filter((src) => src.includes('ipcMain.'));
 const registerSideSrc = [mainSrc, ...registrarSrcs].join('\n');
 const mainHandlers = uniq(matchAll(registerSideSrc, /ipcMain\.(?:on|handle)\(\s*['"]([^'"]+)['"]/g));

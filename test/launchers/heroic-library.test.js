@@ -11,7 +11,7 @@ const path = require('path');
 const { tmpDir } = require('../helpers/fs.js');
 const crypto = require('crypto');
 const {
-    parseGogInstalled, parseGogLibrary, parseLegendaryInstalled, parseLegendaryLibrary, parseNileInstalled,
+    parseGogInstalled, parseLegendaryInstalled, parseNileInstalled,
     libraryEntriesByName, resolveHeroicCover, findInstalledGames,
 } = require('../../lib/launchers/heroic-library.js');
 
@@ -31,17 +31,6 @@ test('parseGogInstalled — an empty list for a missing "installed" array', () =
     assert.deepEqual(parseGogInstalled(null), []);
 });
 
-test('parseGogLibrary — appName -> title map, non-installed/DLC entries (e.g. gog-redist) may be included, used only for resolution', () => {
-    const titles = parseGogLibrary({
-        games: [
-            { app_name: 'gog-redist', title: 'Galaxy Common Redistributables', is_installed: true },
-            { app_name: '1669367757', title: 'The First Templar - Special Edition', is_installed: false },
-        ],
-    });
-    assert.equal(titles.get('1669367757'), 'The First Templar - Special Edition');
-    assert.equal(titles.get('gog-redist'), 'Galaxy Common Redistributables');
-});
-
 test('parseLegendaryInstalled — the keys of legendary\'s installed.json, DLCs and non-entry values skipped', () => {
     const data = {
         abc123: { app_name: 'abc123', title: 'Brotato', is_dlc: false },
@@ -59,11 +48,6 @@ test('parseNileInstalled — the ids of nile\'s installed.json array', () => {
         ['amzn1.a', 'amzn1.b']);
     assert.deepEqual(parseNileInstalled({}), []);
     assert.deepEqual(parseNileInstalled(null), []);
-});
-
-test('parseLegendaryLibrary — appName -> title map', () => {
-    const titles = parseLegendaryLibrary({ library: [{ app_name: 'abc123', title: 'Brotato' }] });
-    assert.equal(titles.get('abc123'), 'Brotato');
 });
 
 test('findInstalledGames — ignores the "is_installed" field of the cache, only the store tools\' installed lists decide', () => {
@@ -151,4 +135,23 @@ test('libraryEntriesByName — app_name -> raw entry map (gog "games" / legendar
 test('findInstalledGames — neither store is used (empty Heroic config) -> empty array', () => {
     const root = tmpDir('gl-heroic-empty-');
     assert.deepEqual(findInstalledGames(root), []);
+});
+
+test('findInstalledGames — the library cache is parsed again only when it changed (mtime + size)', (t) => {
+    const root = tmpDir('gl-heroic-memo-');
+    fs.mkdirSync(path.join(root, 'gog_store'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'store_cache'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'gog_store', 'installed.json'), JSON.stringify({ installed: [{ appName: '1', is_dlc: false }] }));
+    const lib = path.join(root, 'store_cache', 'gog_library.json');
+    fs.writeFileSync(lib, JSON.stringify({ games: [{ app_name: '1', title: 'First' }] }));
+    const reads = t.mock.method(fs, 'readFileSync');
+    const libReads = () => reads.mock.calls.filter((c) => c.arguments[0] === lib).length;
+
+    assert.equal(findInstalledGames(root)[0].name, 'First');
+    assert.equal(findInstalledGames(root)[0].name, 'First');
+    assert.equal(libReads(), 1);
+
+    fs.writeFileSync(lib, JSON.stringify({ games: [{ app_name: '1', title: 'First Renamed' }] }));
+    assert.equal(findInstalledGames(root)[0].name, 'First Renamed');
+    assert.equal(libReads(), 2);
 });

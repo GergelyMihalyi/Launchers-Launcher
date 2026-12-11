@@ -81,3 +81,12 @@ test('steamCompatToolOf — own mapping; Steam\'s default only with a Proton pre
     assert.equal(steamCompatToolOf(root, '60', map), null); // no prefix: a native game
     assert.deepEqual(steamCompatToolOf(root, '50', {}), { name: '', installed: true }); // no mapping at all: Steam's own default
 });
+
+test('steamCompatToolOf — a game in a second Steam library has its Proton prefix there (libraryfolders.vdf)', () => {
+    const root = tmpDir('steam-root-');
+    const second = tmpDir('steam-lib2-');
+    writeFile(root, 'steamapps/libraryfolders.vdf', `"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"${root}"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"${second}"\n\t}\n}\n`);
+    mkdirp(path.join(second, 'steamapps', 'compatdata', '70', 'pfx'));
+    assert.deepEqual(steamCompatToolOf(root, '70', { 0: 'proton_experimental' }), { name: 'proton_experimental', installed: true });
+    assert.equal(steamCompatToolOf(root, '71', { 0: 'proton_experimental' }), null);
+});

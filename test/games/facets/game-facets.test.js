@@ -10,8 +10,7 @@ const { combineGamesList } = require('../../../lib/games/games-list.js');
 const { EMULATOR_REGISTRY } = require('../../../shared/launcher-registry.js');
 const { dolphinPlatform } = require('../../../lib/launchers/dolphin-library.js');
 // The renderer's row keys.
-const { gameListRowFromApi } = requireRenderer('games-panel/games-panel-sources.js');
-const { sortKeyOfRow } = requireRenderer('games-panel/games-panel-unified.js');
+const { favoriteKeyOfRow, gameListRowFromApi } = requireRenderer('games-panel/games-panel-sources.js');
 
 test('facetKey = the renderer\'s key of the same game (store rows through list-games, emulator rows as the panel spreads them)', () => {
     const steam = [{ appid: 620, name: 'Portal 2' }];
@@ -20,11 +19,11 @@ test('facetKey = the renderer\'s key of the same game (store rows through list-g
     for (const row of combineGamesList(steam, heroic, lutris)) {
         const raw = row.source === 'steam' ? steam[0] : row.source === 'lutris' ? lutris[0] : heroic.find((h) => h.appName === row.appName);
         const source = row.source === 'steam' || row.source === 'lutris' ? row.source : 'heroic';
-        assert.equal(facetKey(source, raw), sortKeyOfRow(gameListRowFromApi(row)), row.id);
+        assert.equal(facetKey(source, raw), favoriteKeyOfRow(gameListRowFromApi(row)), row.id);
     }
     for (const e of EMULATOR_REGISTRY) {
         const raw = { [e.idField]: 'X1', id: 'X1', name: 'n' };
-        assert.equal(facetKey(e.id, raw), sortKeyOfRow({ type: `${e.id}-game`, ...raw }), e.id);
+        assert.equal(facetKey(e.id, raw), favoriteKeyOfRow({ type: `${e.id}-game`, ...raw }), e.id);
     }
     assert.equal(facetKey('steam', { name: 'no id' }), null);
     assert.equal(facetKey('unknown', { id: 1 }), null);

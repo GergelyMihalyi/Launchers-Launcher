@@ -125,6 +125,7 @@ pkg_for() {
         fedora:flatpak)          echo "flatpak" ;;
         fedora:git)              echo "git" ;;
         fedora:which)            echo "which" ;;
+        fedora:ps)               echo "procps-ng" ;;
         fedora:zstd)             echo "zstd" ;;
         fedora:cec-ctl)          echo "v4l-utils" ;;
         fedora:curl)             echo "curl" ;;
@@ -138,6 +139,7 @@ pkg_for() {
         arch:flatpak)            echo "flatpak" ;;
         arch:git)                echo "git" ;;
         arch:which)              echo "which" ;;
+        arch:ps)                 echo "procps-ng" ;;
         arch:zstd)               echo "zstd" ;;
         arch:cec-ctl)            echo "v4l-utils" ;;
         arch:curl)               echo "curl" ;;
@@ -151,6 +153,7 @@ pkg_for() {
         debian:flatpak)          echo "flatpak" ;;
         debian:git)              echo "git" ;;
         debian:which)            echo "debianutils" ;;
+        debian:ps)               echo "procps" ;;
         debian:zstd)             echo "zstd" ;;
         debian:cec-ctl)          echo "v4l-utils" ;;
         debian:curl)             echo "curl" ;;
@@ -263,9 +266,11 @@ collect_prereqs() {
     PKGS_REQ=(); PKGS_OPT=(); UNMAPPED_REQ=(); NODE_LOCAL=0
     check_node
     need git "git (updates)"
-    # the launcher looks commands up with an external `which` (self-test, launcher detection, CEC …);
+    # the launcher looks some commands up with an external `which` (self-test, CEC, "Do not disturb", zstd);
     # a minimal Fedora has none — then every command looks missing
     need which "which (command lookup)"
+    # running programs: `ps` (lib/launch/running.js), `pgrep` / `pkill` (bin/ scripts) — procps; a minimal Fedora has none either
+    need ps "ps (running programs)"
     if ! is_gnome; then need kscreen-doctor "kscreen-doctor (monitor switching)"; fi
     need pactl "pactl (audio output)"
     need bluetoothctl "bluetoothctl (Bluetooth)"
@@ -424,9 +429,12 @@ setup_desktop_entry() {
 
 # --- auto-start chain ---------------------------------------------------------
 # install_unit <name> — copies a systemd/ template into the user unit folder with the templates'
-# default repo path (`%h/launchers-launcher`) rewritten to the actual install folder.
+# default repo path (`%h/launchers-launcher`) rewritten to the actual install folder; a unit whose
+# installed file changes goes into CHANGED_UNITS (setup_autostart restarts it if it runs).
+CHANGED_UNITS=()
 install_unit() {
     local src="$REPO_DIR/systemd/$1" dest="$SYSTEMD_USER_DIR/$1"
+    [ "$(sed "s|%h/launchers-launcher|$REPO_DIR|g" "$src")" = "$(cat "$dest" 2>/dev/null)" ] || CHANGED_UNITS+=("$1")
     if [ "$DRY_RUN" = 1 ]; then
         printf '    %s\n' "+ sed 's|%h/launchers-launcher|$REPO_DIR|g' $src > $dest"
     else
@@ -448,10 +456,14 @@ setup_autostart() {
     run systemctl --user daemon-reload
     run systemctl --user enable --now launchers-launcher-watcher.service
     run systemctl --user enable --now launchers-launcher-bt-trigger.service
+    # `enable --now` does nothing for a RUNNING unit: one whose file changed (the folder moved) keeps its old path until it restarts
+    # (the menu icon and the controller would start nothing). `try-restart` leaves a stopped unit alone; the watcher's restart closes
+    # a running launcher (games run in their own scopes), the BT trigger does not sweep again in the same session.
+    local unit
+    for unit in "${CHANGED_UNITS[@]}"; do run systemctl --user try-restart "$unit"; done
 
     ok "auto-start enabled"
     warn "for a cold boot (trigger before login): loginctl enable-linger $USER  — not needed with kiosk autologin"
-    warn "removing the old udev chain (if present): sudo rm -f /etc/udev/rules.d/99-dualsense-tv-mode.rules /usr/local/bin/dualsense-tv-mode.sh && sudo udevadm control --reload"
 }
 
 # --- install ------------------------------------------------------------------
@@ -520,7 +532,6 @@ do_uninstall() {
     echo
     say "Manual (sudo) cleanup, if needed:"
     echo "  sudo rm -f $WATCHER_DEST"
-    echo "  sudo rm -f /etc/udev/rules.d/99-dualsense-tv-mode.rules /usr/local/bin/dualsense-tv-mode.sh && sudo udevadm control --reload"
     echo
     ok "kept: ~/.config/launchers-launcher/  (settings), node_modules/ and the per-user Node ($NODE_HOME)"
     # A Steam game whose launch option names the env wrapper would not start without it (docs/dev/proton.md#steam-games).

@@ -5,13 +5,15 @@
 // the panel's own launches (the sort stats). The pure helpers are exported (test/games-panel/games-panel-facets.test.js). Background:
 // docs/dev/games-panel.md#filters-platform-genre-players-not-played-yet
 
+import { FACET_PLAYER_STEPS, GAME_GENRES, GAME_PLATFORMS } from '../../shared/facet-vocabulary.js';
+import { parseRetroarchEntryKey, retroarchEntryKey } from '../../shared/game-key.js';
 import { btnGlyph, btnIcon } from '../controller/controller-labels.js';
 import { tr } from '../i18n/i18n.js';
-import { emptyState, ignoreError, loadingBlock, safeHtml } from '../util.js';
+import { emptyState, ignoreError, loadingBlock, safeHtml, rawHtml } from '../util.js';
 import { gamesFilter, refreshGamesFilterPopup } from './games-panel-filter.js';
 import { renderGamesPanel } from './games-panel-render.js';
 import { gamesPanelQuery } from './games-panel-search.js';
-import { sortKeyOfRow } from './games-panel-unified.js';
+import { favoriteKeyOfRow } from './games-panel-sources.js';
 import { gamesPanel, gamesPanelSystem, gamesSortStats } from './games-panel.js';
 
 export const FACET_FILTER_NONE = Object.freeze({ platform: '', genre: '', players: 0, unplayed: false });
@@ -47,7 +49,7 @@ function ownLaunchPlayed(stats, key) {
 /**
  * A row's filter values — `{ platform, genres, players, played }` — from main's facts (`data`) + the own launches (`stats`). `system` =
  * the RetroArch drill-down's system (its rows are ROM entries `{ label }`); otherwise the row's own shape: an ALL row (`favKey`, a ROM's
- * `retroSystem`), a pinned-list row (`key`, `kind`), a chip's game / emulator row (`sortKeyOfRow`). Pure.
+ * `retroSystem`), a pinned-list row (`key`, `kind`), a chip's game / emulator row (`favoriteKeyOfRow`). Pure.
  */
 export function facetValuesOf(data, stats, row, system) {
     let key = null;
@@ -64,13 +66,16 @@ export function facetValuesOf(data, stats, row, system) {
         const ra = row.kind === 'retroarch' ? parseRetroarchEntryKey(key) : null;
         if (ra) { sys = ra.system; label = ra.label; }
     } else {
-        key = sortKeyOfRow(row);
+        key = favoriteKeyOfRow(row);
     }
     let platform = null;
     let g = null;
+    let variantPlayed = false;
     if (sys != null) {
         const s = ownFacet(data && data.retro, sys);
         if (s) { platform = s.platform; g = ownFacet(s.games, label); }
+        // a collapsed title (`variants`, best first): any version played — e.g. the Europe one under the USA representative — counts
+        if (s && Array.isArray(row.variants)) variantPlayed = row.variants.some((v) => !!v && !!(ownFacet(s.games, String(v.label)) || {}).played);
     } else {
         g = ownFacet(data && data.keys, key);
         platform = g && g.platform;
@@ -79,7 +84,7 @@ export function facetValuesOf(data, stats, row, system) {
         platform: platform || null,
         genres: g && Array.isArray(g.genres) ? g.genres : FACET_EMPTY,
         players: g && Number(g.players) > 0 ? Number(g.players) : 0,
-        played: !!(g && g.played) || ownLaunchPlayed(stats, key),
+        played: !!(g && g.played) || variantPlayed || ownLaunchPlayed(stats, key),
     };
 }
 
@@ -208,7 +213,7 @@ export function gamesFacetBarHtml(count) {
     const f = currentFacetFilter();
     if (!isFacetFilterActive(f)) return '';
     const meta = !gamesFacetData ? tr('games.facetLoading') : (count == null ? '' : tr('games.searchCount', { n: count }));
-    return `<div class="games-search games-facet-bar"><span class="games-search-icon">${btnIcon('menu')}</span>`
+    return safeHtml`<div class="games-search games-facet-bar"><span class="games-search-icon">${rawHtml(btnIcon('menu'))}</span>`
         + safeHtml`<span class="games-search-text">${facetSummary(f, tr)}</span><span class="games-search-meta">${meta}</span></div>`;
 }
 

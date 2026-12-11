@@ -1,16 +1,18 @@
 // Games panel — live search: shared filtering of the root view AND the RetroArch system drill-down; the Select/View button opens a docked
-// on-screen keyboard (keyboard.js `live` mode), the list behind refreshes after every edit. The pure text normalizer/search helpers
-// (`normalizeSearchText`/`searchTokens`/`searchCharCount`/`isSearchActive`/`searchRows`/`SEARCH_MIN_CHARS`) are DOM-free and exported
-// (test/games-panel/games-panel.test.js). Background: docs/dev/games-panel.md#search
+// on-screen keyboard (keyboard.js `live` mode), the list behind refreshes after every edit. The pure search helpers (on format.js
+// `normalizeSearchText`: `searchTokens`/`searchCharCount`/`isSearchActive`/`searchRows`/`SEARCH_MIN_CHARS`) are DOM-free and exported
+// (test/games-panel/games-panel-search.test.js). Background: docs/dev/games-panel.md#search
 
+import { retroarchEntryKey } from '../../shared/game-key.js';
 import { feedback } from '../feedback.js';
+import { normalizeSearchText } from '../format.js';
 import { tr } from '../i18n/i18n.js';
-import { keyboardPanel, openKeyboard } from '../keyboard.js';
-import { $, esc } from '../util.js';
+import { keyboardPanel, openKeyboard } from '../keyboard/keyboard.js';
+import { $, safeHtml, rawHtml } from '../util.js';
 import { currentFacetFilter, facetFilterRows, gamesFacetBarHtml, gamesFacetData, gamesFacetFilter, isFacetFilterActive } from './games-panel-facets.js';
 import { gamesFilter, gamesHiddenGames, gamesShowHidden, isGameFiltered } from './games-panel-filter.js';
 import { renderGamesPanel, renderGamesPanelHint } from './games-panel-render.js';
-import { gamesPanel, gamesPanelFocusIndex, gamesPanelLoadOk, gamesPanelRows, gamesPanelSystem, gamesPanelSystemGames, gamesSortStats, setGamesPanelFocusIndex, setGamesPanelPendingFocusKey } from './games-panel.js';
+import { gamesPanel, gamesPanelFocusIndex, gamesPanelGridCols, gamesPanelLoadOk, gamesPanelRows, gamesPanelSystem, gamesPanelSystemGames, gamesSortStats, moveGamesFocusToTop } from './games-panel.js';
 
 // Live search. `gamesPanelQuery` = the live search text (per panel session, not persisted; STAYS on a chip switch, cleared when entering/
 // leaving the RetroArch system drill-down); filtering is live from `SEARCH_MIN_CHARS` (normalized) characters. `gamesSearchTyping` = the docked
@@ -31,21 +33,11 @@ let systemViewCache = { src: null, q: '', hiddenGames: null, showHidden: false, 
 const GAMES_RECENT_QUERIES_MAX = 5;
 let gamesRecentQueries = [];
 
-// --- Live search: pure helpers (test/games-panel/games-panel.test.js) ---
+// --- Live search: pure helpers (test/games-panel/games-panel-search.test.js) ---
 // The cost is negligible even on the ~15,700 item RetroArch set (measured: ~0.5 ms per filter, the one-off key building ~22 ms), so no
 // index/IPC — a plain substring filter on the pre-normalized key.
 export const SEARCH_MIN_CHARS = 3;   // narrows from this many (normalized, space-free) characters
 const SEARCH_MAX_CHARS = 40;
-
-// Lowercase, accents stripped (NFD + combining marks: ő/ű/é/Pokémon match too), every non-letter/digit character becomes a space, spaces
-// collapsed. "Zelda: Link's Awakening" -> "zelda link s awakening".
-export function normalizeSearchText(s) {
-    return String(s == null ? '' : s)
-        .normalize('NFD').replace(/[̀-ͯ]/g, '')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
-}
 
 // The tokens of the search text (normalized, split on spaces) — for an order-independent AND match.
 export function searchTokens(query) {
@@ -161,26 +153,35 @@ export function gamesSearchBarHtml(count) {
         ? tr('games.searchCount', { n: count })
         : tr('games.searchMore', { n: SEARCH_MIN_CHARS - searchCharCount(gamesPanelQuery) });
     const bar = '<div class="games-search"><span class="games-search-icon">🔍</span>'
-        + `<span class="games-search-text">${esc(gamesPanelQuery)}${gamesSearchTyping ? '▏' : ''}</span>`
-        + `<span class="games-search-meta">${esc(meta)}</span></div>`;
-    return facetBar ? `<div class="games-bars">${facetBar}${bar}</div>` : bar;
+        + safeHtml`<span class="games-search-text">${gamesPanelQuery}${gamesSearchTyping ? '▏' : ''}</span>`
+        + safeHtml`<span class="games-search-meta">${meta}</span></div>`;
+    return facetBar ? safeHtml`<div class="games-bars">${rawHtml(facetBar)}${rawHtml(bar)}</div>` : bar;
 }
 
 /**
- * The focused row into view under the sticky search / filter bar: the FIRST row → the very top (the chip row and the bars show too —
- * `block: 'nearest'` from a scrolled-down list stopped with the first row at the top edge: the chips above it out of view, the row under
- * the bar), any other one clear of the bar (`scroll-padding-top` = the bar's height, which `scrollIntoView` honours).
+ * The focused row into view under the sticky search / filter bar: a row on the FIRST LINE → the very top (the chip row and the bars show
+ * too — `block: 'nearest'` from a scrolled-down list stopped with the first line at the top edge: the chips above it out of view, the row
+ * under the bar), any other one clear of the bar (`scroll-padding-top` = the bar's height, which `scrollIntoView` honours).
  */
 export function scrollGamesPanelFocus() {
     const content = $('gamesPanelContent');
     const bar = /** @type {HTMLElement|null} */ (content.querySelector(':scope > .games-bars, :scope > .games-search'));
     content.style.scrollPaddingTop = bar ? `${bar.offsetHeight}px` : '';
-    if (gamesPanelFocusIndex === 0) {
+    const el = /** @type {HTMLElement|null} */ (content.querySelector('.focused'));
+    if (gamesPanelFocusIndex === 0 || onFirstLine(content, el)) {
         content.scrollTop = 0;
         return;
     }
-    const el = content.querySelector('.focused');
     if (el) el.scrollIntoView({ block: 'nearest' });
+}
+
+// The first line is not just index 0: in a grid every cell of the top row is on it (▲ from the second row keeps the column — the chips
+// stayed out of view from any column but the first, seen 2026-12-07). Checked only below the column count: there the virtual window starts
+// at index 0 (`virtualWindow`), so the first rendered item IS the list's first row.
+function onFirstLine(content, el) {
+    if (!el || gamesPanelFocusIndex >= gamesPanelGridCols) return false;
+    const first = /** @type {HTMLElement|null} */ (content.querySelector('.game-cell, .settings-item'));
+    return !!first && first.offsetTop === el.offsetTop;
 }
 
 // New search text (live): the focus goes to the first match (indexes shift), the hint refreshes (the back button's label becomes "Clear
@@ -189,8 +190,7 @@ export function setGamesQuery(text) {
     const next = String(text == null ? '' : text).slice(0, SEARCH_MAX_CHARS);
     if (next === gamesPanelQuery) return;
     gamesPanelQuery = next;
-    setGamesPanelFocusIndex(0);
-    setGamesPanelPendingFocusKey(null);
+    moveGamesFocusToTop();
     renderGamesPanelHint();
     renderGamesPanel();
 }
@@ -208,14 +208,13 @@ export function setGamesSearchDock(on) {
 function finishGamesSearch(text) {
     gamesSearchTyping = false;
     gamesPanelQuery = String(text == null ? '' : text).trim().slice(0, SEARCH_MAX_CHARS);
-    setGamesPanelFocusIndex(0);
-    setGamesPanelPendingFocusKey(null);
+    moveGamesFocusToTop();
     setGamesSearchDock(false);
     renderGamesPanelHint();
     renderGamesPanel();
 }
 
-// Select/View: a docked, live on-screen keyboard (renderer/keyboard.js, `live` + `onChange`) — the list above refreshes after every letter.
+// Select/View: a docked, live on-screen keyboard (renderer/keyboard/keyboard.js, `live` + `onChange`) — the list above refreshes after every letter.
 // DONE = the filter stays (focus on the first match), CANCEL / ○ = the search text from before opening is restored.
 export function openGamesSearch() {
     if (keyboardPanel.isOpen()) return;

@@ -15,17 +15,9 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const root = path.join(__dirname, '..', '..');
-const binDir = path.join(root, 'bin');
+const { ROOT: root, sourceFiles } = require('../helpers/source-tree.js');
 
-const SCRIPTS = [
-    ...fs.readdirSync(binDir).filter((f) => f.endsWith('.sh')).map((f) => path.join('bin', f)),
-    ...fs.readdirSync(path.join(root, '.githooks')).map((f) => path.join('.githooks', f)),
-    'install.sh',
-    'get-launchers-launcher.sh',
-    // tools/*.sh: some exist only in the development repository (see .public-exclude)
-    ...fs.readdirSync(path.join(root, 'tools')).filter((f) => f.endsWith('.sh')).map((f) => path.join('tools', f)),
-].sort();
+const SCRIPTS = sourceFiles('sh').sort();
 
 const hasShellcheck = spawnSync('shellcheck', ['--version'], { stdio: 'ignore' }).status === 0;
 

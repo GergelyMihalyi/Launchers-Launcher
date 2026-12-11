@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { REPORT_KEYS, reportConfig } = require('../../lib/bug-report/bug-report-config.js');
-const { KEY_TYPES } = require('../../lib/config/config.js');
+const { KEY_TYPES } = require('../../lib/config/config-key-types.js');
 
 test('every key of the table is a real config key (a rename would silently drop it from the report)', () => {
     const unknown = Object.keys(REPORT_KEYS).filter((k) => !Object.prototype.hasOwnProperty.call(KEY_TYPES, k));

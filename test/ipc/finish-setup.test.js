@@ -74,6 +74,19 @@ test('applyFinishSetup — addLaunchers: does not duplicate an already added id'
     assert.equal(deps.customLaunchers.filter((l) => l.id === 'steam').length, 1);
 });
 
+test('applyFinishSetup — an addLaunchers array is answered by exactly one launchers-changed, also when nothing was new (the wizard\'s toast flag)', async () => {
+    for (const addLaunchers of [['steam'], [], ['heroic']]) {
+        const sent = [];
+        const deps = fakeDeps({ sendToRenderer: (ch) => sent.push(ch) });
+        deps.customLaunchers.push({ id: 'steam', name: 'Steam', cmd: 'steam', args: [] });
+        await createFinishSetup(deps)({ addLaunchers });
+        assert.deepEqual(sent, ['launchers-changed'], JSON.stringify(addLaunchers));
+    }
+    const sent = [];
+    await createFinishSetup(fakeDeps({ sendToRenderer: (ch) => sent.push(ch) }))({ language: 'en' });
+    assert.deepEqual(sent, [], 'no launcher step in the payload → no push');
+});
+
 test('applyFinishSetup — monitor/sink: writeDisplayConfig only with the given fields, with a sink setAudioSink runs too', async () => {
     const deps = fakeDeps();
     const apply = createFinishSetup(deps);

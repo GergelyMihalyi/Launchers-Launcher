@@ -27,3 +27,8 @@ test('CONTROLS_HELP — the PS combos all start with the PS (home) button', () =
     const combos = CONTROLS_HELP.find((s) => s.titleKey === 'help.combos');
     for (const r of combos.rows) assert.equal(r.keys[0], 'home');
 });
+
+test('CONTROLS_HELP — the home section lists L2 / R2 (previous / next section of the sidebar)', () => {
+    const home = CONTROLS_HELP.find((s) => s.titleKey === 'help.home');
+    assert.ok(home.rows.some((r) => r.label === 'L2 / R2' && r.textKey === 'help.sections'));
+});

@@ -3,8 +3,8 @@
 // Hardening of the kiosk window — at source level (main.js cannot be
 // required in the sandbox). The test fails if:
 //   - sandbox / contextIsolation / nodeIntegration: false drops out of the webPreferences of
-//     `mainWindowOptions()` in `lib/launch/main-window.js`;
-//   - the navigation lock or the renderer crash guard is not wired to the window;
+//     `mainWindowOptions()` in `lib/window/main-window.js`;
+//   - the navigation lock, the permission lock or the renderer crash guard is not wired to the window;
 //   - the `ozone-platform` switch does not come from the socket-based `pickOzonePlatform()` but from
 //     an env variable (XDG_SESSION_TYPE/WAYLAND_DISPLAY — the SIGSEGV lesson), the `package.json`
 //     `start` does not go through `bin/start.sh` + `bin/start-plan.js` (Chromium picks the ozone platform
@@ -19,8 +19,9 @@ const path = require('node:path');
 const root = path.join(__dirname, '..', '..');
 const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 const src = strip(fs.readFileSync(path.join(root, 'main.js'), 'utf8'));
-// Window creation + the two guards are in lib/launch/main-window.js.
-const winSrc = strip(fs.readFileSync(path.join(root, 'lib', 'launch', 'main-window.js'), 'utf8'));
+// Window creation + the two guards are in lib/window/main-window.js; main.js section 4 builds it via lib/window/window-services.js.
+const winSrc = strip(fs.readFileSync(path.join(root, 'lib', 'window', 'main-window.js'), 'utf8'));
+const winServicesSrc = strip(fs.readFileSync(path.join(root, 'lib', 'window', 'window-services.js'), 'utf8'));
 
 function bodyOf(text, signature) {
     const start = text.indexOf(signature);
@@ -37,16 +38,20 @@ test('mainWindowOptions — webPreferences: sandbox, contextIsolation, nodeInteg
     assert.match(body, /spellcheck:\s*false/);
 });
 
-test('createMainWindow — the hardened options, navigation lock and renderer-crash guard are wired in; main.js calls it', () => {
+test('createMainWindow — the hardened options, navigation + permission lock and renderer-crash guard are wired in; main.js calls it', () => {
     const body = bodyOf(winSrc, 'function createMainWindow(');
     assert.match(body, /new BrowserWindow\(mainWindowOptions\(/);
     assert.match(body, /guardNavigation\(win\.webContents/);
     assert.match(body, /watchRendererCrashes\(win\.webContents/);
+    assert.match(body, /denyPermissions\(win\.webContents\.session/);
+    assert.match(bodyOf(winSrc, 'function denyPermissions('), /callback\(false\)[\s\S]*setPermissionCheckHandler\(\(\) => false\)/);
     assert.match(winSrc, /setWindowOpenHandler\(/);
     assert.match(winSrc, /'will-navigate'/);
     assert.match(winSrc, /'render-process-gone'/);
-    assert.match(bodyOf(src, 'function createWindow()'), /createMainWindow\(/);
-    assert.match(src, /app\.on\('child-process-gone'/);
+    assert.match(bodyOf(winServicesSrc, 'function createWindow()'), /createMainWindow\(/);
+    assert.match(winServicesSrc, /app\.on\('child-process-gone'/);
+    assert.match(src, /createWindowServices\(/);
+    assert.match(src, /mainWindow = createWindow\(\)/);
 });
 
 test('ozone-platform from the socket-based pickOzonePlatform(); no env-based decision; the CLI switch is given by bin/start.sh', () => {

@@ -18,7 +18,7 @@ and frame generation to Steam games.
 
 ## What it does
 
-- **Settings → Games → Proton** (`renderer/settings/settings-proton.js`, the `createMultiToggleSubview` factory): one on/off row per
+- **Settings → Games → Proton** (`renderer/settings/games/settings-proton.js`, the `createMultiToggleSubview` factory): one on/off row per
   switch. These are the global defaults, **all off** unless set. The rows come from main as the keys of the `protonDefaults` pref,
   in table order, so the renderer holds no copy of the table.
 - **Game details view of a Heroic or Steam game** (`renderer/games-panel/games-panel-proton.js`): a **"Proton" row** listing the switches the
@@ -95,7 +95,7 @@ own env counts as on — `heroicOn`); `anyProton` = read by the graphics stack, 
 The two Sony switches only matter for a Sony pad; GE reads them in `winebus` (not in the `proton` script, verified in GE-Proton11-11).
 **Where the Proton log goes under Heroic:** Heroic sets `PROTON_LOG_DIR` and `SteamGameId=heroic-<install folder name>` on the launch
 line (seen in `launch.log`). The flatpak's `PROTON_LOG_DIR` is `~/.var/app/com.heroicgameslauncher.hgl`, so the file is e.g.
-`~/.var/app/com.heroicgameslauncher.hgl/steam-heroic-APlagueTale.log`. The switch hint says "Heroic's data folder".
+`~/.var/app/com.heroicgameslauncher.hgl/steam-heroic-APlagueTale.log`. The switch hint names both places: Heroic's data folder, and `~/steam-<appid>.log` for a Steam game.
 
 **Removed: `PROTON_USE_SDL` / `PROTON_PREFER_SDL`** ("SDL controller", user test 2026-12-03: the DualSense stopped working in a
 Heroic game). The cause, from GE-Proton11-11's own files:
@@ -199,7 +199,8 @@ step). The Proton / MangoHud / frame-generation rows show for every Steam game; 
 launch option runs the wrapper (`steamKeyWrapped`, `games-panel-badges.js`).
 
 The Proton tool of a Steam game (`steamCompatToolOf`): its own `CompatToolMapping` entry; without one, Steam's default (`"0"`) — but
-only if the game has a Proton prefix (`steamapps/compatdata/<appid>`; a native Linux game has none). A custom tool that is not in
+only if the game has a Proton prefix (`steamapps/compatdata/<appid>`; a native Linux game has none) — searched in every library of
+`libraryfolders.vdf`: Steam keeps the prefix in the game's own library (a game on a second drive was "not Proton" until 2026-12-09). A custom tool that is not in
 `compatibilitytools.d/` (folder name or its `compatibilitytool.vdf` name) is `installed: false` → `runnerMissing`.
 
 **Verified on the machine (2026-12-03, native Steam, Battletoads on GE-Proton11-11, a probe script as the launch option):**

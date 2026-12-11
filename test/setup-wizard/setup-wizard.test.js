@@ -1,80 +1,51 @@
 'use strict';
 
-// renderer/setup-wizard/setup-wizard.js — the `wizStepInfo` (pure step meta) + `wizStepFrom` (skipping) + `wizListNote` (tr key)
-// helpers. `wizStepInfo` does NOT call `tr()` (the renderer's `wizStepLabel` resolves the
-// label) — so the module can be required on its own without i18n.
+// renderer/setup-wizard/setup-wizard.js — a step whose queries are still out (the game folder probe waits on a sleeping NAS) shows the
+// loader and takes no ✕: clicking through can no longer commit empty lists (which erased the stored main controller).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { requireRenderer } = require('../helpers/renderer-env.js');
-const {
-    wizStepInfo, wizStepFrom, wizListNote, WIZ_SEQ, WIZ_REAL,
-} = requireRenderer('setup-wizard/setup-wizard.js');
+const { requireRenderer, stubLauncher } = require('../helpers/renderer-env.js');
 
-test('WIZ_SEQ — welcome + 7 real steps (language, keyboard layout, launchers, game folder first) + button layout + done', () => {
-    assert.deepEqual(WIZ_SEQ, ['welcome', 'language', 'keyboard', 'launchers', 'games', 'monitor', 'sink', 'controller', 'controls', 'done']);
-    assert.deepEqual(WIZ_REAL, ['language', 'keyboard', 'launchers', 'games', 'monitor', 'sink', 'controller']);
-});
+const wizard = requireRenderer('setup-wizard/setup-wizard.js');
+const state = requireRenderer('state.js');
+const { wizStepInfo } = requireRenderer('setup-wizard/wizard-steps.js');
+const { BTN } = requireRenderer('controller/controller-edge.js');
 
-test('wizStepInfo — the frame steps have no counter', () => {
-    assert.equal(wizStepInfo(0).id, 'welcome');
-    assert.equal(wizStepInfo(0).counter, '');
-    assert.equal(wizStepInfo(8).id, 'controls');
-    assert.equal(wizStepInfo(8).counter, '');
-    assert.equal(wizStepInfo(9).id, 'done');
-    assert.equal(wizStepInfo(9).counter, '');
-});
+const pad = (...keys) => ({ buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: keys.includes(i), value: 0 })), axes: [0, 0, 0, 0] });
+const flush = () => new Promise((r) => setImmediate(r));
+const DS = { mac: 'AA:BB:CC:DD:EE:FF', name: 'DualSense', type: 'playstation', connected: true };
 
-test('wizStepInfo — the real steps get a "k / 7" counter', () => {
-    assert.equal(wizStepInfo(1).id, 'language');
-    assert.equal(wizStepInfo(1).counter, '1 / 7');
-    assert.equal(wizStepInfo(2).id, 'keyboard');
-    assert.equal(wizStepInfo(2).counter, '2 / 7');
-    assert.equal(wizStepInfo(4).id, 'games');
-    assert.equal(wizStepInfo(4).counter, '4 / 7');
-    assert.equal(wizStepInfo(7).id, 'controller');
-    assert.equal(wizStepInfo(7).counter, '7 / 7');
-});
-
-test('wizStepInfo — a skipped step is not counted', () => {
-    assert.equal(wizStepInfo(5, ['games']).id, 'monitor');
-    assert.equal(wizStepInfo(5, ['games']).counter, '4 / 6');
-    assert.equal(wizStepInfo(7, ['games']).counter, '6 / 6');
-});
-
-test('wizStepFrom — steps over the skipped steps both ways, clamps at the ends', () => {
-    assert.equal(WIZ_SEQ[wizStepFrom(3, 1)], 'games');
-    assert.equal(WIZ_SEQ[wizStepFrom(3, 1, ['games'])], 'monitor');
-    assert.equal(WIZ_SEQ[wizStepFrom(5, -1, ['games'])], 'launchers');
-    assert.equal(wizStepFrom(0, -1), 0);
-    assert.equal(wizStepFrom(WIZ_SEQ.length - 1, 1), WIZ_SEQ.length - 1);
-});
-
-test('wizStepInfo — index clamp outside the range', () => {
-    assert.equal(wizStepInfo(-3).id, 'welcome');
-    assert.equal(wizStepInfo(99).id, 'done');
-});
-
-test('wizListNote — an empty string for the launchers step (no empty/fail note)', () => {
-    assert.equal(wizListNote('launchers', { builtins: [] }), '');
-});
-
-test('wizListNote — there is an item -> empty (no explanatory line)', () => {
-    assert.equal(wizListNote('monitor', { monitors: [{ name: 'DP-1' }], monitorsOk: true }), '');
-    assert.equal(wizListNote('sink', { sinks: [{ name: 's1' }] }), '');
-});
-
-test('wizListNote — empty list + successful/failed query -> the matching tr key', () => {
-    assert.equal(wizListNote('monitor', { monitors: [], monitorsOk: true }), 'wizard.noteMonitorEmpty');
-    assert.equal(wizListNote('monitor', { monitors: [], monitorsOk: false }), 'wizard.noteMonitorFail');
-    assert.equal(wizListNote('sink', { sinks: [], sinksOk: false }), 'wizard.noteSinkFail');
-    assert.equal(wizListNote('controller', { controllers: [], controllersOk: true }), 'wizard.noteControllerEmpty');
-});
-
-test('wizListNote — an empty string for the welcome / done / theme / language step', () => {
-    assert.equal(wizListNote('welcome', {}), '');
-    assert.equal(wizListNote('done', {}), '');
-    assert.equal(wizListNote('theme', { themes: [] }), '');
-    assert.equal(wizListNote('language', {}), '');
-    assert.equal(wizListNote('monitor', undefined), 'wizard.noteMonitorEmpty');
+test('the game folder query still out — the launcher step waits (loader, ✕ inert); once it answers, ✕ through keeps the stored choices', async (t) => {
+    const savedHome = state.homeView;
+    state.setHomeView(new Proxy({}, { get: () => () => {} })); // the commit redraws home: every contract method a no-op
+    t.after(() => state.setHomeView(savedHome));
+    const finished = [];
+    let answerEmu;
+    globalThis.launcher = stubLauncher({
+        listMonitors: async () => ({ ok: true, items: [{ name: 'DP-1', label: 'Monitor' }] }),
+        listAudioSinks: async () => ({ ok: true, items: [{ name: 'hdmi', description: 'HDMI' }] }),
+        listBtDevices: async () => ({ ok: true, items: [DS] }),
+        getDisplayConfig: async () => ({ monitor: 'DP-1', sink: 'hdmi' }),
+        getPref: async (key) => (key === 'mainController' ? { mac: DS.mac, name: DS.name, type: DS.type } : null),
+        listLauncherCatalog: async () => ({ ok: true, items: [] }),
+        getSelftest: async () => [],
+        getEmuSetup: () => new Promise((res) => { answerEmu = res; }),
+        finishSetup: (payload) => { finished.push(payload); },
+    });
+    wizard.setupWizard.reset();
+    wizard.openSetupWizard(false);
+    await flush();
+    const press = () => { wizard.handleSetupWizardInput(pad()); wizard.handleSetupWizardInput(pad(BTN.cross)); };
+    for (let i = 0; i < 12; i++) press();
+    assert.equal(wizStepInfo(wizard.wizStep).id, 'launchers');
+    assert.match(String(globalThis.document.getElementById('setupContent').innerHTML), /launcher-loader|loader/);
+    assert.deepEqual(finished, []);
+    answerEmu({ ok: true, romRoot: '', emulatorIds: [] });
+    await flush();
+    for (let i = 0; i < 12 && !finished.length; i++) press();
+    assert.equal(finished.length, 1);
+    assert.equal(finished[0].monitor, 'DP-1');
+    assert.equal(finished[0].sink, 'hdmi');
+    assert.equal(finished[0].mainController && finished[0].mainController.mac, DS.mac);
 });

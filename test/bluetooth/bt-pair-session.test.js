@@ -13,8 +13,9 @@ const MAC = 'AA:BB:CC:DD:EE:FF';
 // A fake `bluetoothctl`: records the stdin lines; `say()` pushes output; stdin EOF makes it close like the real one.
 function fakeBluetoothctl() {
     const child = new EventEmitter();
-    child.stdout = new EventEmitter();
-    child.stderr = new EventEmitter();
+    const stream = () => Object.assign(new EventEmitter(), { setEncoding: () => {} });
+    child.stdout = stream();
+    child.stderr = stream();
     child.exitCode = null;
     child.signalCode = null;
     child.lines = [];
@@ -24,7 +25,7 @@ function fakeBluetoothctl() {
         end: () => { setImmediate(() => { child.exitCode = 0; child.emit('exit', 0); child.emit('close', 0); }); },
     });
     child.kill = () => true;
-    child.say = (text) => child.stdout.emit('data', Buffer.from(text));
+    child.say = (text, to = child.stdout) => to.emit('data', text);
     const spawnFn = (cmd, args, opts) => { child.spawned = { cmd, args, env: opts.env }; return child; };
     return { child, spawnFn };
 }
@@ -45,6 +46,17 @@ test('startPairSession — no arguments (interactive: own agent); pair after the
     assert.deepEqual(child.lines, [`pair ${MAC}`, '0000']);
     assert.equal(s.respond({ accept: true, value: '1111' }), false); // nothing pending any more
     child.say('\r[CHG] Device AA:BB:CC:DD:EE:FF Paired: yes\nPairing successful\n');
+    assert.deepEqual(await s.done, { ok: true });
+});
+
+test('startPairSession — stdout and stderr keep their own half lines: a stderr chunk does not break a stdout line in two', async () => {
+    const { child, spawnFn } = fakeBluetoothctl();
+    const s = startPairSession(MAC, { spawnFn });
+    child.say('Agent regis');
+    child.say('hci0: some warning without a line end', child.stderr);
+    child.say('tered\n');
+    assert.deepEqual(child.lines, [`pair ${MAC}`], 'the stdout line came together across the stderr chunk');
+    child.say('Pairing successful\n');
     assert.deepEqual(await s.done, { ok: true });
 });
 
@@ -71,8 +83,8 @@ test('startPairSession — a code to type on the device is shown once per code; 
     child.say('Request canceled\n');
     assert.deepEqual(asked, [{ type: 'display', code: '123456' }, { type: 'cancel' }]);
     assert.equal(s.respond({ accept: true }), false); // a shown code is not a question
-    s.cancel();
-    assert.deepEqual(await s.done, { ok: false, error: 'canceled' });
+    child.emit('close', 0);
+    assert.deepEqual(await s.done, { ok: false, error: 'bluetoothctl exited' });
 });
 
 test('startPairSession — a declined PIN ends the session (no "no" exists for a PIN): stdin closed, canceled', async () => {

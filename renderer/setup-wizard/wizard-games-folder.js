@@ -7,7 +7,8 @@ import { syncEdge } from '../controller/controller-edge.js';
 import { feedback } from '../feedback.js';
 import { tr } from '../i18n/i18n.js';
 import { createDirBrowser } from '../settings/settings-dir-browse.js';
-import { renderWizStep, setupWizard, wizChoices, wizData, wizNext } from './setup-wizard.js';
+import { setupWizard, wizChoices, wizData, wizNext } from './setup-wizard.js';
+import { renderWizStep } from './wizard-render.js';
 
 // The sub-line of a folder row by where it comes from (literal i18n keys).
 export const WIZ_GAMES_SUB = {

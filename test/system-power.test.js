@@ -32,8 +32,9 @@ test('dispatchSystemAction — unknown action: logs, but calls nothing, does not
     const deps = fakeDeps();
     const power = createSystemPower(deps);
     assert.doesNotThrow(() => power.dispatchSystemAction('bogus'));
+    assert.doesNotThrow(() => power.dispatchSystemAction('constructor')); // an inherited key is no action
     assert.equal(deps.sent.length, 0);
-    assert.ok(deps.logs.some((l) => l.includes('unknown action')));
+    assert.equal(deps.logs.filter((l) => l.includes('unknown action')).length, 2);
 });
 
 test('getSleepTimerState — initially off', () => {
@@ -72,4 +73,48 @@ test('setSleepTimer — accepts only the whitelisted minute values, everything e
     const state = power.setSleepTimer(90);
     assert.equal(state.minutes, 90);
     power.clearSleepTimer();
+});
+
+// The sleep timer on mocked timers + a mocked wall clock (`Date`); `exec` is a spy (no real systemctl). A suspend is simulated by
+// moving only the wall clock (`setTime`) — the monotonic timers do not advance while the machine sleeps.
+function timedPower(t) {
+    t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 0 });
+    const deps = fakeDeps();
+    const calls = [];
+    const power = createSystemPower({ ...deps, exec: async (cmd, args) => { calls.push([cmd, ...args]); } });
+    return { deps, calls, power };
+}
+
+test('sleep timer — warns once in the last minute, at the deadline suspends and pushes the cleared state', (t) => {
+    const { deps, calls, power } = timedPower(t);
+    power.armSleepTimer(30);
+    t.mock.timers.tick(29 * 60000 + 15000);
+    t.mock.timers.tick(15000);
+    assert.equal(deps.sent.filter((s) => s.channel === 'sleep-timer-warning').length, 1);
+    assert.equal(calls.length, 0);
+    t.mock.timers.tick(30000);
+    assert.deepEqual(calls, [['systemctl', '--no-ask-password', 'suspend']]);
+    assert.deepEqual(deps.sent.at(-1), { channel: 'sleep-timer-changed', payload: { minutes: 0, endsAt: null } });
+    assert.deepEqual(power.getSleepTimerState(), { minutes: 0, endsAt: null });
+});
+
+test('sleep timer — the machine slept through the deadline: ends WITHOUT a second suspend after the resume', (t) => {
+    const { deps, calls, power } = timedPower(t);
+    power.armSleepTimer(60);
+    t.mock.timers.tick(10 * 60000);
+    t.mock.timers.setTime(8 * 3600000); // suspended by hand for ~8 hours
+    t.mock.timers.tick(15000);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(deps.sent.at(-1), { channel: 'sleep-timer-changed', payload: { minutes: 0, endsAt: null } });
+    t.mock.timers.tick(60 * 60000);
+    assert.equal(calls.length, 0);
+});
+
+test('sleep timer — a short suspend before the deadline: still suspends at the wall-clock deadline', (t) => {
+    const { calls, power } = timedPower(t);
+    power.armSleepTimer(30);
+    t.mock.timers.tick(10 * 60000);
+    t.mock.timers.setTime(15 * 60000); // asleep for 5 minutes
+    t.mock.timers.tick(15 * 60000);
+    assert.equal(calls.length, 1);
 });

@@ -1,13 +1,14 @@
 # Install, start-up chain, self-update
 
 Files: `install.sh`, `get-launchers-launcher.sh`, `bootstrap.js`, `bin/*.sh`, `systemd/*.service`, `share/`,
-`lib/update/*`, `lib/host-deps/*`, `renderer/settings/settings-update.js`.
+`lib/update/*`, `lib/host-deps/*`, `renderer/settings/system/settings-update.js`.
 
 ## Contents
 
 - [The start-up chain](#the-start-up-chain)
 - [`bin/` scripts and where they run from](#bin-scripts-and-where-they-run-from)
 - [systemd user units](#systemd-user-units)
+- [Installed copies: the drift check](#installed-copies-the-drift-check)
 - [Privileges](#privileges)
 - [`install.sh`](#installsh)
 - [Self-update and rollback](#self-update-and-rollback)
@@ -26,14 +27,16 @@ BT controller connects ─► launchers-launcher-bt-trigger.service (user unit, 
 
 - **`bootstrap.js` is the real Electron entry** (`package.json` `main`), not `main.js`. The single-instance lock lives
   here, **before** `require('./main.js')` (if there is no lock → `app.quit()` and `main.js` is never loaded, so no config
-  operation runs; a second start only brings the existing window forward — `main.js`'s `second-instance` handler). It does
+  operation runs; a second start only brings the existing window forward — `main.js`'s `second-instance` handler →
+  `bringToFront()` of `lib/window/window-services.js`). It does
   `try { require('./main.js') } catch` because a syntax error **inside** `main.js` throws at `require()` (parse) time,
   which a try/catch *inside* `main.js` could never catch. It also installs global `uncaughtException` / `unhandledRejection`
   handlers for asynchronous start-up errors; **`unhandledRejection` is fatal only in the start-up window**
   (first renderer load + `STARTUP_FATAL_GRACE_MS`; `lib/startup/fatal-policy.js`), afterwards it is `log.error` + a counter in
   Diagnostics; `uncaughtException` is always fatal. **Scope: only the Node main process** — a broken
-  `renderer/*.js` syntax error does not throw in main, and this mechanism does not cover it.
-- `__dirname`-relative code in `main.js` (assets, `CHANGELOG.md`, the `git`/`npm` `cwd`, the `preload.js` path) works from any
+  `renderer/*.js` syntax error does not throw in main; that case is the renderer start check's (`lib/startup/renderer-start-check.js`:
+  no `launchersRendered` within 30 s → rollback / one reload, [below](#self-update-and-rollback)).
+- `__dirname`-relative code in `main.js` (handed to `lib/` as `repoRoot`: assets, `CHANGELOG.md`, the `git`/`npm` `cwd`, the `preload.js` path) works from any
   requirer: a module's `__dirname` is its own file's. `electron .` / `npm start` load only `package.json`'s `main`; no
   `bin/*.sh` references `main.js`.
 - `postinstall: install-electron` (idempotent, cached in `~/.cache/electron/`): since Electron 35 the binary is **not**
@@ -44,7 +47,7 @@ BT controller connects ─► launchers-launcher-bt-trigger.service (user unit, 
 
 | Script | Runs from | Edit takes effect |
 |---|---|---|
-| `bin/launchers-launcher-watcher.sh` | **`/usr/local/bin/`** (a manual copy) | only after the user re-copies it **and** restarts the unit — **always tell the user** |
+| `bin/launchers-launcher-watcher.sh` | **`/usr/local/bin/`** (a manual copy) | only after the user re-copies it **and** restarts the unit — **always tell the user** (until the copy, Diagnostics shows "Installed copies: DIFFERS", [below](#installed-copies-the-drift-check)) |
 | `bin/launchers-launcher-bt-trigger.sh` | the repo (`%h/launchers-launcher/bin/…`) | only after `systemctl --user restart launchers-launcher-bt-trigger.service` (a long-running `while true` — bash reads the whole block at start, so an edit does not reach the running process; this cost a live bug on 2026-09-12) |
 | `bin/tv-mode-enter.sh` | the repo | at the **next trigger** (a fresh process each time) |
 | `bin/launchers-launcher-show.sh` | the repo | at the next use |
@@ -60,22 +63,50 @@ devDependency, it would pull in 124 packages).
   and records the exit code (`LAUNCHER_RC`); in the
   `while true` loop `LAUNCHER_RC != 0` (a crash) → an immediate restart without waiting for a socket message, with a burst
   limit `CRASH_MAX` (5) / `CRASH_WINDOW` (60 s) (env-overridable), beyond which it `break`s back to waiting on the socket;
-  a clean exit (0, e.g. PS+○ / TV-mode exit → `app.quit()`) goes straight back to the top. A separate
-  `systemd/launchers-launcher.service` was **deliberately not made** (dual life-cycle responsibility). The exit-code convention
-  matters: a successful self-update / rollback does `app.relaunch(); app.exit(0)` so the watcher does not start a second
-  copy. The watcher writes its own log, `~/.local/share/launchers-launcher-watcher.log` (not rotated; Electron's stderr lands
-  there too).
+  a clean exit (0, e.g. PS+○ / TV-mode exit → `app.quit()`) goes straight back to the top. **Every listen starts with `rm -f` of the
+  socket** (ncat leaves the file behind after a message, and a second `ncat -l -U` on it fails at once with "address already in
+  use" — before 2026-12-08 that cost a junk "Unknown message" round per launch), and a failing `ncat` (missing, runtime dir not
+  writable) waits 5 s per try with one log line per streak instead of spinning. A separate
+  `systemd/launchers-launcher.service` was **deliberately not made** (dual life-cycle responsibility). **Relaunch (2026-12-08):** the
+  watcher exports `LAUNCHERS_LAUNCHER_SUPERVISED=1`; under it every relaunch (self-update, rollback, config restore / import, the
+  safe-mode relaunch — `lib/startup/app-exit.js` `relaunchApp`) is only `app.exit(75)` (`RELAUNCH_RC`), and the watcher starts the next
+  run at once, counted in the same burst limit. Before, `app.relaunch(); app.exit(0)` made the new run an orphan: the watcher had
+  removed its lock on the clean exit, so a later crash was never restarted, and the BT trigger, seeing no lock, ran
+  `tv-mode-enter.sh` (closing the programs of its list) on every controller reconnect while the launcher was up. Without the watcher
+  (`npm start`, a direct start) — and under an older installed watcher that does not export the flag — it stays `app.relaunch()` +
+  `exit(0)`. The BT trigger also checks the launcher's own Electron process (`pgrep -f <repo>/node_modules/electron`, as
+  `launchers-launcher-show.sh` does), for a launcher started without the watcher. Before each start it refreshes `XAUTHORITY` and
+  allows X access for **the user's own UID only** (`xhost +SI:localuser:<user>`; until 2026-12-08 `+local:`, which let every local
+  user in). **The run lock** (the watcher writes the launcher's
+  PID while it runs, the BT trigger and the show script read it) is `$XDG_RUNTIME_DIR/launchers-launcher.lock` — a tmpfs, empty
+  after a reboot. Until 2026-12-08 it was `~/.local/share/launchers-launcher.lock`, which survived a power cut: the next boot gave
+  the stale PID (always in the session's first ~3100–3200 PIDs) to another process of the user's, `kill -0` said "running", and the
+  watcher and the BT trigger skipped every start (the watcher removes the old file at its start). A live PID alone does not count
+  either: `launcher_pid_alive` (the same body in the three scripts, `test/contracts/launcher-lock.test.js`) also wants the
+  PID's `/proc/<pid>/cmdline` to be a step of the start chain (the watcher's subshell → `bin/start.sh` → Electron, or `npm start`).
+  The watcher writes its own log, `~/.local/share/launchers-launcher-watcher.log` (Electron's stdout / stderr lands there
+  too).
+- **The scripts' own logs are capped** (2026-12-08; until then the watcher log grew without a limit): the watcher, the BT trigger
+  `tv-mode-enter.sh` (which writes into the BT trigger's log — its own lines and a `cmd` line's output) and the menu icon's
+  `launchers-launcher-show.sh` (which writes into the watcher's log — its lines and a direct start's output) all move their file to
+  `.1` (one backup) when it is over `LOG_MAX` (1 MiB), **before** appending (`rotate_log()`; the BT trigger has the same check inline
+  in its `log()`). The watcher appends the launcher's output right after a `log` line, so each launcher run starts in a file below
+  the cap; a run's own output is not cut mid-run (Electron keeps its open descriptor — if a rotation happens during the run, the
+  rest of that run lands in `.1`). `test/contracts/script-log-cap.test.js` checks the four scripts (the watcher's `rotate_log`
+  extracted and run, `tv-mode-enter.sh` run for real on an oversized log). The log export and the bug report take each `.1` too.
 - **The BT trigger** and `tv-mode-enter.sh`: see [output-tv.md](output-tv.md#the-tv-mode-lifecycle). They read the sidecars
   ([infrastructure.md](infrastructure.md#sidecar-files-for-shell-scripts)).
 - **`launchers-launcher-show.sh`**: the `.desktop` icon's `Exec=`. Running → a second `bin/start.sh` → the `second-instance` handler
-  brings the window forward; not running → `printf 'launch' | ncat --send-only -U <watcher-socket>` (the `tv-mode-enter.sh`
+  brings the window forward (`show()` + the foreground guard's `raise()` — behind a game the window is mapped, `show()` alone does
+  not raise it; [launching.md](launching.md#foreground-guard-and-do-not-disturb)); not running → `printf 'launch' | ncat --send-only -U <watcher-socket>` (the `tv-mode-enter.sh`
   pattern), fallback a direct `bin/start.sh`. Both scripts put the installed user-local Node first on `PATH`.
 - **The install folder is the user's choice** (default `~/launchers-launcher`). Nothing in the app depends on it (`__dirname`-relative);
   the shell side gets it like this: `launchers-launcher-show.sh` derives it from its own path, the watcher reads
   `LAUNCHERS_LAUNCHER_DIR` (the watcher unit's `Environment=`; default `~/launchers-launcher` — an older unit without the line keeps
   working), the BT-trigger unit has it in `ExecStart`. The `systemd/*.service` templates carry the default `%h/launchers-launcher`,
   which `install.sh` `install_unit()` rewrites (`sed`) to the real folder when copying. Moving the folder = run `install.sh` again
-  from the new place (units, `.desktop`, autostart entry are rewritten; the `xdg-autostart` entry is rewritten on the next start too).
+  from the new place (units, `.desktop`, autostart entry are rewritten; the `xdg-autostart` entry is rewritten on the next start too — the resync compares its `Exec=` line with this checkout, `isAutostartEntryCurrent`; until 2026-12-09 it only
+  checked that the file existed, so the old path stayed).
 
 ## systemd user units
 
@@ -85,12 +116,52 @@ which the user enables (`systemctl --user enable --now`); see `systemd/README.md
 - **`launchers-launcher-watcher.service`** supervises the watcher script (`Restart=always`, `RestartSec=3`). The template
   follows the **version that is proven on the machine**: `After=graphical-session.target`,
   `ExecStart=/usr/local/bin/launchers-launcher-watcher.sh`, `WantedBy=default.target`, **no `PartOf=`**. (An abstract example in
-  an early plan, with `PartOf=` and a repo-absolute `ExecStart`, was deliberately not followed.)
+  an early plan, with `PartOf=` and a repo-absolute `ExecStart`, was deliberately not followed.) Its default
+  `KillMode=control-group` stops everything in the unit's cgroup — the launcher, but not the games: a launched native program runs
+  in its own scope ([launching.md](launching.md#the-launch-scope)), a flatpak in flatpak's.
 - **`launchers-launcher-bt-trigger.service`**: the root-free BT trigger (`Restart=always`, `After=bluetooth.target`,
   `ExecStart=%h/launchers-launcher/bin/launchers-launcher-bt-trigger.sh` — from the repo, not `/usr/local/bin`). Enable with
   `cp systemd/launchers-launcher-bt-trigger.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl
   --user enable --now launchers-launcher-bt-trigger.service`; a cold start (before login) needs `loginctl enable-linger $USER`
   (not on a kiosk with autologin).
+
+## Installed copies: the drift check
+
+`install.sh` copies four files **out of** the repo, and a `git pull` / self-update does not touch them — so they drifted silently
+(2026-12: the `/usr/local/bin` watcher still logged its old, untranslated start line weeks after the repo's was translated).
+Settings → System → Diagnostics → Version shows them in one row (`get-app-info` `installedCopies`; the bug report's
+`diagnostics.json` carries it too). **Report-only: nothing is copied automatically** (the watcher's copy needs sudo).
+
+- **The table** (`lib/update/installed-copies-drift.js` `INSTALLED_COPIES`, pure; a mirror of `install.sh` —
+  `test/contracts/installed-copies-mirror.test.js` checks the destinations, the `install_unit` list and both `sed` lines):
+  `bin/launchers-launcher-watcher.sh` → `/usr/local/bin/` (a verbatim `cp`), `systemd/launchers-launcher-watcher.service` and
+  `systemd/launchers-launcher-bt-trigger.service` → `~/.config/systemd/user/` (`install_unit()`: `sed` of `%h/launchers-launcher`),
+  `share/launchers-launcher.desktop` → `~/.local/share/applications/` (`setup_desktop_entry()`: `sed` of `@REPO@`). A new file
+  `install.sh` copies out = one row there.
+- **How it compares** (the rendering is reproducible, so the templated ones are compared, not skipped):
+  - the watcher script **byte for byte** — it is a plain `cp`, and it is the one that RUNS from its copy;
+  - a unit / the desktop entry **rendered** with every spelling of the repo folder an install may have written — the folder the app
+    runs from, its real path (`install.sh`'s `REPO_DIR` is `readlink -f`-resolved), and `~/launchers-launcher` when that resolves to the
+    repo (this machine: a symlink) — and **without comment and blank lines** (systemd / the desktop-entry reader ignore them; a
+    template comment edited later is no drift, a changed or missing directive is). An **unrendered** unit (hand-copied, still
+    `%h/launchers-launcher` — systemd expands `%h` itself) counts as up to date when `~/launchers-launcher` is the repo.
+- **States:** a copy is `same` / `differs` / `missing` / `unknown` (not readable); the row: any differs → **DIFFERS: <names>** (a
+  warning badge) + one row per fix command; one unreadable → UNKNOWN; **none installed** (the repo runs without `install.sh`) →
+  NOT INSTALLED, **neutral**; otherwise UP TO DATE — a missing one next to installed ones is neutral too (an install without the
+  auto-start chain has only the menu icon). The fix commands (`fixCommand()`): the watcher `sudo cp <repo>/bin/launchers-launcher-watcher.sh
+  /usr/local/bin/`, the rendered ones `<repo>/install.sh` (it re-renders the menu icon always, the units with the auto-start step).
+- **I/O** (`lib/update/installed-copies-check.js` `checkInstalledCopies({ repoDir })`): async `fs/promises` reads of the sources and
+  the copies, a missing file = `missing`, any other read error = `unknown`; the whole check under
+  `INSTALLED_COPIES_CHECK_TIMEOUT_MS` (5 s, a home on a stalled network mount); never throws. `registerDiagnosticsIpc` takes
+  `repoRoot` (`main.js`: `__dirname`) for it. No cache: four small local files per Diagnostics refresh.
+- **Limits:** it compares **files**, not the running process — right after the copy the row says UP TO DATE, but the watcher's bash
+  runs the old code until its unit restarts (next login / reboot; `systemctl --user restart launchers-launcher-watcher.service` does
+  it now, **but it also stops the launcher**, which runs inside that unit's cgroup — so do it from a terminal, not with the launcher
+  in front; a running game keeps running, it is in its own scope); a changed unit needs `systemctl --user daemon-reload` (`install.sh` does it) and applies at the unit's next start. Run
+  from another checkout (a dev worktree) every copy shows DIFFERS — they belong to the installed folder, which is correct.
+- Tests: `test/update/installed-copies-drift.test.js` (the comparison), `test/update/installed-copies-check.test.js` (a temp repo +
+  a temp home, the `~/launchers-launcher` symlink case, a folder in a copy's place), the mirror test above,
+  `test/settings/system/settings-diagnostics-sections.test.js` (`installedCopiesRows`), the Diagnostics e2e scenario.
 
 ## Privileges
 
@@ -114,7 +185,10 @@ install -y` / `dnf install -y` / `pacman -S --needed --noconfirm`, with sudo; th
 `flatpak remote-add --user --if-not-exists flathub` → for a CEC device the `video` group question → the `.desktop` icon
 (`setup_desktop_entry()`: `sed` of the `@REPO@` token in `share/launchers-launcher.desktop` into `~/.local/share/applications/`)
 → optionally (with confirmation) the watcher into `/usr/local/bin` + the two user units + `systemctl --user enable --now`.
-**The watcher runs from `/usr/local/bin`: the auto-start step re-copies it.**
+**The watcher runs from `/usr/local/bin`: the auto-start step re-copies it.** A unit whose installed file changed (the folder moved,
+a new template) gets a `systemctl --user try-restart` after the enable (2026-12-09): `enable --now` does nothing for a RUNNING unit,
+which kept the old path (the menu icon and the controller started nothing until the next login). The watcher's restart closes a
+running launcher; the BT trigger's does not sweep again in the same session ([output-tv.md](output-tv.md)).
 
 - Required: `git`, `which` (the launcher's command lookup — [infrastructure.md](infrastructure.md#host-dependencies)),
   `kscreen-doctor` (not on GNOME), `pactl`, `bluetoothctl`, `gdbus` (+ `npm` if Node is the distro's); optional: `ncat`,
@@ -148,33 +222,62 @@ Settings → System → Update (`check-update` / `apply-update`). It **modifies 
 operation in reverse. **Still to verify on the machine:** that `git fetch/pull` works from the launcher process's environment
 (SSH — `SSH_AUTH_SOCK` — not only from an interactive terminal) and that `relaunch` cooperates with the watcher.
 
+**Every git call is non-interactive** (`lib/update/git-run.js`, 2026-12-08): `GIT_TERMINAL_PROMPT=0`, `SSH_ASKPASS_REQUIRE=never`,
+no `GIT_ASKPASS` / `SSH_ASKPASS`, `GIT_SSH_COMMAND='ssh -o BatchMode=yes'` — only when the user has no ssh command of their own: `GIT_SSH_COMMAND` / `GIT_SSH`
+in the env or the repo's `core.sshCommand` (a set env var overrides that config: a deploy key configured the git way was ignored
+until 2026-12-09, the Update view said *offline*). The launcher's
+env carries the session's `SSH_ASKPASS=/usr/bin/ksshaskpass`: with the key not in the agent, `git fetch` opened a passphrase dialog
+that the foreground guard pushed behind the kiosk window, and the fetch hung for `GIT_FETCH_TIMEOUT_MS` before the view said
+"offline". Now it fails at once with git's own error in the log (`check-update: git fetch error: …`); the fix is to load the key
+into the agent (or use an HTTPS remote).
+
 - **Status** (`lib/update/self-update.js` `deriveUpdateStatus(raw)` from `fetchOk` / `git status --porcelain` /
-  `rev-list --count HEAD..@{u}` / `diff --name-only`): `offline` (fetch failed) / `no-upstream` (the current branch has no
-  tracking branch — checked first via `@{u}`, otherwise the `rev-list` failed as a "check-update error") / `dirty` (a dirty working
-  tree — update **disabled**) / `up-to-date` / `available` (+ `ahead`, `needsNpmInstall`, `dirtyFiles`, `branch`).
+  `rev-list --count HEAD..@{u}` + `@{u}..HEAD` / `diff --name-only`): `offline` (fetch failed) / `no-upstream` (the current branch
+  has no tracking branch — checked first via `@{u}`, otherwise the `rev-list` failed as a "check-update error") / `dirty` (a dirty
+  working tree — update **disabled**) / `up-to-date` / `diverged` (new upstream commits AND local ones: `pull --ff-only` could never
+  apply them — no update offered, the view says to rebase on the machine) / `available` (+ `ahead`, `needsNpmInstall`, `dirtyFiles`,
+  `branch`).
   `parsePorcelainCount`, `touchesPackageManifest` are pure helpers; `checkForUpdate(repoRoot, log)` and `applyUpdate(repoRoot,
   { log, onProgress })` hold the handler bodies (lazy-requiring config/exec). `check-update` runs only when the Update sub-view
   is entered — no start-up network call.
-- **`apply-update`:** `git pull --ff-only --quiet` (**only fast-forward** — a merge conflict would leave a half-done repo), then,
+- **`apply-update`:** first `git status --porcelain` **again** — a file changed since the check (the machine runs from a
+  development checkout) stops it as `dirty` (`{ ok: false, status }` → `update-failed { message, status }`, the view shows the
+  `dirty` state; 2026-12-08: until then only the check looked, and a later reset could take the change with it). Then
+  `git pull --ff-only --quiet` (**only fast-forward** — a merge conflict would leave a half-done repo), then,
   if the pull touched `package.json`/`package-lock.json` (diff of HEAD before ↔ after), an `apply-update-progress`
   `{ phase: 'npm-install' }` push (the UI switches text) and an automatic **`npm install --no-save --no-audit --no-fund`**
   (not `npm ci`: only 3 dependencies, and `ci` would wipe and reinstall the ~280 MB `node_modules` for any manifest touch;
   `--no-save` so a different npm version never rewrites the lock, which would dirty the repo and silently make every later update
   stop at `dirty`). `NPM_INSTALL_TIMEOUT_MS` 5 min (an Electron version change may re-download the binary). Replacing
   `node_modules` under a **running** Electron is safe on Linux (an open/mapped inode stays alive; only the next start sees the new
-  tree). On `npm install` failure: `git reset --hard <pre-pull HEAD>` + `update-failed`, **no relaunch** (the running instance is
+  tree). On `npm install` failure: `git reset --keep <pre-pull HEAD>` (`GIT_RESET_TIMEOUT_MS`) + `update-failed`, **no relaunch** (the running instance is
   in memory). **Honest limit:** `node_modules/` is git-ignored, so the reset cannot repair it; an `npm install` interrupted midway
   (network) may leave it uncertain until a future start — rare and no worse than the old fully manual instruction.
 - **Rollback marker:** after a successful pull (+ npm install) `pendingUpdateRollback = { fromSha, appliedAt }` is written with the
-  pre-pull HEAD SHA, then `app.relaunch(); app.exit(0)`. It is **cleared** (a) on a healthy start — `main.js` `app.whenReady()`
-  after `createWindow()`/`applyStartupOutputs()`/`startLauncherWatchers()`, with a guarded read+write (no needless disk write on a normal
-  start), (b) in `performPendingRollback()` — only after a **successful** `git reset --hard` (a failed reset keeps the marker and the
-  caller does *not* relaunch into a still-broken state, leaving it to the watcher's crash-restart). `isValidRollbackTarget(pending)`
-  checks the marker is a hex SHA. If the next start's new code does not come up, `bootstrap.js` (both its `uncaughtException` and
-  `unhandledRejection` paths) calls `performPendingRollback(repoRoot, log)`: `git reset --hard` and `app.relaunch();
-  app.exit(0)` (**the same exit-code convention as a successful `apply-update`**); no valid marker → `app.exit(1)` **without**
-  relaunch, left to the watcher's crash restart, as for any unhandled `uncaughtException` today. `GIT_RESET_TIMEOUT_MS` 15 s.
-- **"What's new":** after the pull `pendingChangelog = <HEAD sha>`; the next start shows a one-off panel with the first
+  pre-pull HEAD SHA, then the relaunch (`relaunchApp`, [above](#bin-scripts-and-where-they-run-from)); **a marker that cannot be written
+  undoes the pull** (`git reset --keep` + the old packages, `{ ok: false }` → `update-failed`: no update without its rollback net; any
+  other rejection of `apply-update` sends `update-failed` too, so the Update view never stays on "UPDATING…"). It is **cleared** (a)
+  at the **healthy point** — the new renderer's `launchersRendered` startup mark + 20 s (`lib/startup/renderer-start-check.js`; 2026-12-08
+  it moved from the window reveal to the render, 2026-12-09 to the healthy point: at the render, a fatal startup error a moment later
+  found no marker), with a guarded read+write (no needless disk write on a normal start), (b) in
+  `performPendingRollback()` — only after a **successful** `git reset --keep` (a failed reset keeps the marker and the caller does *not*
+  relaunch into a still-broken state, leaving it to the watcher's crash-restart). `isValidRollbackTarget(pending)` checks the marker is a
+  hex SHA. If the next start's new code does not come up, the rollback runs from two places: **the main process** — `bootstrap.js` (a
+  parse error in `require('./main.js')`, an `uncaughtException`, a startup `unhandledRejection`) calls `performPendingRollback(repoRoot,
+  log)`: `git reset --keep` and `relaunchApp(app)` (**the same relaunch as a successful `apply-update`**) — **`--keep`, not `--hard`**
+  (2026-12-08): an uncommitted change in a file the update did not touch stays, one in a file it touched stops the reset (logged,
+  the marker stays) instead of being thrown away — **if the update had changed
+  `package.json` / the lock (`git diff --name-only <fromSha> HEAD`, read before the reset), an `npm install` (the same
+  `NPM_INSTALL_ARGS`) puts the old packages back first** (2026-12-08: until then the old code was relaunched on the update's
+  `node_modules` — after an Electron-major update, on the new binary; an npm failure is only logged); no valid
+  marker → `app.exit(1)` **without** relaunch, left to the watcher's crash restart, as for any unhandled `uncaughtException` today —
+  and **the renderer**: a broken `renderer/*.js` stops the whole ES-module graph (no UI, no fatal overlay) while main runs on, so the
+  renderer start check rolls back when `launchersRendered` does not come within `RENDERER_START_TIMEOUT_MS` (30 s after the reveal /
+  the last page load) and relaunches through `main.js` `relaunch()` (exit 0); without a marker it reloads the page once, then gives up;
+  a renderer that keeps crashing (the crash guard's 3 crashes) is rolled back the same way before safe mode
+  ([infrastructure.md](infrastructure.md#stability-safe-mode-fatal-errors-gpu-fallback)). `GIT_RESET_TIMEOUT_MS` 15 s.
+- **"What's new":** after the pull `pendingChangelog = <HEAD sha>` (a rollback clears it with its marker: the old code must not
+  announce the update it undid); the next start shows a one-off panel with the first
   **non-empty** section of `CHANGELOG.md` (`lib/update/changelog.js` `parseLatestSection(md)` → `{ heading, lines }`): a release
   commit starts with a fresh, empty `## [Unreleased]`, and the panel must show the release under it.
 - **Dependency report** (Update view's "Dependencies" section): [infrastructure.md](infrastructure.md#diagnostics-log-startup-timeline-format-drift);
@@ -207,10 +310,15 @@ started by `main.js` after the startup warm-up, aborted by `onLaunchSequenceStar
   `~/.config/rpcs3/GuiConfigs/CurrentSettings.ini` (RPCS3 source: `gui_settings.h` `m_check_upd_start`; values `true`/`false`/`auto`/`background`),
   so RPCS3 itself never asks at startup.
 - **Steam is deliberately left out** (user decision). Lutris (rpm) and other distro packages are the package manager's job.
-- UI: Settings → Launchers → *Launcher updates* (`renderer/settings/settings-app-updates.js`): the on/off row, "Update now" (`run-app-updates`,
+- UI: Settings → Launchers → *Launcher updates* (`renderer/settings/launchers/settings-app-updates.js`): the on/off row, "Update now" (`run-app-updates`,
   ignores the interval but not a running game), the last run per launcher. `app-updates-changed` pushes the state; after an automatic run
   that updated something the renderer toasts the names.
-- A new native updater = a module with `run({ launcher, signal, isRunning })` → `{ status, from?, to?, reason? }` + one `NATIVE_UPDATERS` row.
+- **Top-bar chip** ([infrastructure.md](infrastructure.md#download-activity)): each app of a `flatpak update` run gets an `update` job
+  for the run (no %: `--noninteractive`), so its icon shows for any run longer than 0.7 s — also when nothing turned out to be new. A
+  native updater reports its download through `onProgress(pct)` (RPCS3: the AppImage's bytes / `latest_build.linux.size`); its job
+  begins on the first report, so a check without a download shows nothing.
+- A new native updater = a module with `run({ launcher, signal, isRunning, onProgress })` → `{ status, from?, to?, reason? }` + one
+  `NATIVE_UPDATERS` row (`onProgress` is optional to call).
 - Tests: `test/update/app-updates.test.js`, `test/update/rpcs3-update.test.js`.
 
 ## The desktop entry

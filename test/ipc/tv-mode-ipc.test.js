@@ -42,6 +42,19 @@ test('exitTvMode — cleanup, then quit; without standbyOnExit no CEC standby', 
     assert.equal(calls.quit, 1);
 });
 
+test('exitTvMode — a repeated request while one runs gets the running one: one cleanup, one quit', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let cleanups = 0;
+    const { h, calls } = makeHandlers({ exitTvModeCleanup: async () => { cleanups += 1; await gate; } });
+    const first = h.exitTvMode();
+    assert.equal(h.exitTvMode(), first);
+    release();
+    await first;
+    assert.equal(cleanups, 1);
+    assert.equal(calls.quit, 1);
+});
+
 test('exitTvMode — standbyOnExit + CEC: standby to the configured cecTarget', async () => {
     const { h, calls } = makeHandlers({ displayCfg: { standbyOnExit: true, cecTarget: 5 } });
     await h.exitTvMode();

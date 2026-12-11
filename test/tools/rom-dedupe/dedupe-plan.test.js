@@ -64,6 +64,30 @@ test('planDedupe — mirrored folders: the shorter path stays, the other folder 
     assert.deepEqual(p.folders, [{ dir: '/r/fds/gg', moving: 2, bytes: 20, files: 2, all: true }]);
 });
 
+test('planDedupe — two paths of ONE file (a symlinked / bind-mounted folder) are no copies: nothing moves', () => {
+    const same = { ...okId({ '': 'A0000001' }), inode: '2049:77' };
+    const p = plan([pl('Nintendo - Super Nintendo Entertainment System', [
+        item('/r/real/snes/game.sfc', 'A0000001'), item('/r/alias/snes/game.sfc', 'A0000001'),
+    ])], { ids: { '/r/real/snes/game.sfc': same, '/r/alias/snes/game.sfc': same } });
+    assert.deepEqual(p.moves, []);
+});
+
+test('planDedupe — a path of a file reached twice never moves, even when a third, real copy stays', () => {
+    const same = { ...okId({ '': 'A0000001' }), inode: '2049:77' };
+    const files = ['/r/alias/snes/game.sfc', '/r/copy/snes/game.sfc', '/r/real/snes/game.sfc'];
+    const p = plan([pl('Nintendo - Super Nintendo Entertainment System', files.map((f) => item(f, 'A0000001')))], {
+        ids: { '/r/real/snes/game.sfc': same, '/r/alias/snes/game.sfc': same }, prefer: ['/r/copy'],
+    });
+    assert.deepEqual(p.moves, []);
+});
+
+test('collectRomFiles — a disk image an .m3u lists is a disc file, never a candidate', () => {
+    const items = [item('/r/a/Game (Disk 1).adf', 'A0000001'), item('/r/full/Game (Disk 1).adf', 'A0000001')];
+    const { candidates, skipped } = collectRomFiles([pl('Commodore - Amiga', items)], { m3uFiles: new Set(['/r/a/Game (Disk 1).adf']) });
+    assert.deepEqual(candidates, []);
+    assert.equal(skipped.disc, 1);
+});
+
 test('planDedupe — the folder with more ROMs of its own stays, even on a longer path', () => {
     const p = plan([pl('Nintendo - Nintendo Entertainment System', [
         item('/r/x/a.nes', 'A0000001'), item('/r/full/set/a.nes', 'A0000001'), item('/r/full/set/only-here.nes', 'C0000001'),

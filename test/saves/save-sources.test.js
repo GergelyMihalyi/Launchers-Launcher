@@ -3,6 +3,7 @@
 // lib/saves/save-sources.js — discovery of the save folders.
 
 const test = require('node:test');
+const { findMelondsRomSaves } = require('../../lib/saves/rom-saves.js');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { withTempHome, writeFile } = require('../helpers/fs.js');
@@ -39,7 +40,11 @@ test('detectSaveSources — following the config overrides, only the existing pa
         writeFile(home, 'nds/Mario.nds', Buffer.alloc(4));
         writeFile(home, 'nds/sub/Mario.sav', Buffer.alloc(3));
 
-        const found = await detectSaveSources({ melondsRomDirs: [path.join(home, 'nds')] });
+        // the ROM folders are walked in the scan child (lib/saves/rom-saves.js) — here in-process, the two roots asked in ONE call
+        const asked = [];
+        const findRomSaves = async (roots, dirs) => { asked.push(roots.length); return findMelondsRomSaves(roots, dirs); };
+        const found = await detectSaveSources({ melondsRomDirs: [path.join(home, 'nds')], findRomSaves });
+        assert.deepEqual(asked, [2], 'both melonDS roots (flatpak + native) in one walk — a manual folder is walked once');
         const byId = Object.fromEntries(found.map((s) => [s.id, s]));
         assert.deepEqual(Object.keys(byId).sort(), ['cemu', 'duckstation', 'melonds', 'pcsx2', 'retroarch', 'ryujinx']);
         assert.deepEqual(byId.retroarch.paths, [{ path: path.join(home, 'rasaves'), bytes: 4 }]);
@@ -48,6 +53,8 @@ test('detectSaveSources — following the config overrides, only the existing pa
         assert.equal(byId.cemu.bytes, 2, 'only usr/save, not the game content');
         assert.deepEqual(byId.ryujinx.paths.map((p) => path.basename(p.path)), ['Profiles.json']);
         assert.deepEqual(byId.melonds.paths, [{ path: path.join(home, 'nds/sub/Mario.sav'), bytes: 3 }]);
+        const withoutWalk = await detectSaveSources({ melondsRomDirs: [path.join(home, 'nds')] });
+        assert.equal(withoutWalk.some((x) => x.id === 'melonds'), false, 'no finder → the ROM folders are never read in main');
     });
 });
 

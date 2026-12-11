@@ -19,7 +19,7 @@ function setup(over = {}) {
         mainController: { writeSidecar: () => {} }, autostart: { writeSidecar: () => {} },
         xdgAutostart: { writeAutostartEntry: () => {}, removeAutostartEntry: () => {} },
         repoRoot: '/repo', stopDoNotDisturb: () => {},
-        safeModeReason: null,
+        safeModeReason: null, configRecovery: null,
         ...over,
     });
     return { ipcMain, sent };
@@ -81,8 +81,29 @@ test('set-pref — a write that throws → pref-changed ok:false with the stored
     assert.ok(log.lines.some((l) => l.startsWith('ERROR') && l.includes('disk full')));
 });
 
+test('set-pref — a side effect that throws takes the stored value back: "failed" and the config agree', () => {
+    reset();
+    const { ipcMain, sent } = setup({
+        xdgAutostart: { writeAutostartEntry: () => { throw new Error('no ~/.config/autostart'); }, removeAutostartEntry: () => {} },
+    });
+    ipcMain.send('set-pref', { key: 'startWithSystem', value: true });
+    assert.deepEqual(sent.pop(), ['pref-changed', { key: 'startWithSystem', ok: false, value: false }]);
+    assert.equal(ipcMain.invoke('get-pref', 'startWithSystem'), false);
+});
+
 test('get-boot-state — sync: the safe-mode reason', () => {
     reset();
-    assert.deepEqual(setup({ safeModeReason: 'env' }).ipcMain.sendSync('get-boot-state'), { safeMode: 'env' });
-    assert.deepEqual(setup().ipcMain.sendSync('get-boot-state'), { safeMode: null });
+    assert.deepEqual(setup({ safeModeReason: 'env' }).ipcMain.sendSync('get-boot-state'), { safeMode: 'env', configRecovery: null });
+    assert.deepEqual(setup().ipcMain.sendSync('get-boot-state'), { safeMode: null, configRecovery: null });
+});
+
+test('get-boot-state — a corrupt-config rescue is told once: the first read consumes it, the safe-mode reason stays', () => {
+    reset();
+    const { ipcMain } = setup({ safeModeReason: 'crashes', configRecovery: { backupDate: '2026-12-07' } });
+    assert.deepEqual(ipcMain.sendSync('get-boot-state'), { safeMode: 'crashes', configRecovery: { backupDate: '2026-12-07' } });
+    assert.deepEqual(ipcMain.sendSync('get-boot-state'), { safeMode: 'crashes', configRecovery: null }); // a renderer reload
+});
+
+test('registerPrefsIpc — configRecovery is a required dep (null = nothing to tell, a forgotten one throws at startup)', () => {
+    assert.throws(() => setup({ configRecovery: undefined }), /configRecovery/);
 });

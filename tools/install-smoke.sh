@@ -12,7 +12,8 @@
 #   tools/install-smoke.sh --help
 #
 # Needs podman (CONTAINER_ENGINE=docker for docker) and network. The working tree is copied as it
-# is (uncommitted changes included, ignored files such as node_modules not), the Electron zip comes
+# is (uncommitted changes included, ignored files such as node_modules not; without .git all of it but
+# node_modules), the Electron zip comes
 # from ~/.cache/electron when it is there. Each distro writes its own log; the folder is printed.
 #
 # Internal modes (inside the container): --inside (root: base setup + the test user), --user-phase.
@@ -37,7 +38,7 @@ image_for() {
         debian) echo docker.io/library/debian:13 ;;
         fedora) echo docker.io/library/fedora:latest ;;
         arch)   echo docker.io/library/archlinux:latest ;;
-        ubuntu) echo docker.io/library/ubuntu:24.04 ;;
+        ubuntu) echo docker.io/library/ubuntu:26.04 ;;
         *) return 1 ;;
     esac
 }
@@ -66,14 +67,20 @@ host_main() {
 
     work="$(mktemp -d "${TMPDIR:-/tmp}/launchers-launcher-install-smoke.XXXXXX")"
     say "working tree → $work/tree.tar"
-    # -c also lists tracked files deleted in the working tree: tar would fail on them
-    (cd "$repo" && git ls-files -co --exclude-standard -z \
-        | while IFS= read -r -d '' f; do { [ -e "$f" ] || [ -L "$f" ]; } && printf '%s\0' "$f"; done \
-        | tar --null -T - -cf "$work/tree.tar")
+    if [ -e "$repo/.git" ]; then
+        # -c also lists tracked files deleted in the working tree: tar would fail on them
+        (cd "$repo" && git ls-files -co --exclude-standard -z \
+            | while IFS= read -r -d '' f; do { [ -e "$f" ] || [ -L "$f" ]; } && printf '%s\0' "$f"; done \
+            | tar --null -T - -cf "$work/tree.tar")
+    else
+        # a copy without git (a release archive, the release gate's export): all of it but the installed dependencies
+        tar -C "$repo" --exclude=./node_modules -cf "$work/tree.tar" .
+    fi
     cp "$SELF" "$work/install-smoke.sh"
 
     ver="$(sed -n '/"node_modules\/electron": {/,/}/s/.*"version": "\([^"]*\)".*/\1/p' "$repo/package-lock.json" | head -1)"
-    zip="$(find "$HOME/.cache/electron" -maxdepth 2 -name "electron-v$ver-linux-x64.zip" 2>/dev/null | head -1)"
+    # -print -quit, no `| head`: a missing cache folder (find exits 1) or a second match (SIGPIPE) must not end the script under pipefail
+    zip="$(find "$HOME/.cache/electron" -maxdepth 2 -name "electron-v$ver-linux-x64.zip" -print -quit 2>/dev/null || true)"
     if [ -n "$zip" ]; then
         # the cache folder name is a hash of the download URL: the same in the container
         mkdir -p "$work/electron"
@@ -230,10 +237,10 @@ user_phase() {
     say "npm test"
     if npm test >/tmp/npm-test.out 2>&1; then
         # skipped: shellcheck is not installed by install.sh (test/contracts/shell.test.js skips it)
-        result ok "npm test ($(sed -n 's/^# pass //p' /tmp/npm-test.out | tail -1) passed, $(sed -n 's/^# skipped //p' /tmp/npm-test.out | tail -1) skipped)"
+        result ok "npm test ($(sed -nE 's/^(#|ℹ) pass //p' /tmp/npm-test.out | tail -1) passed, $(sed -nE 's/^(#|ℹ) skipped //p' /tmp/npm-test.out | tail -1) skipped)"
     else
         cat /tmp/npm-test.out
-        result FAIL "npm test ($(sed -n 's/^# fail //p' /tmp/npm-test.out | tail -1) failed — the output is above)"
+        result FAIL "npm test ($(sed -nE 's/^(#|ℹ) fail //p' /tmp/npm-test.out | tail -1) failed — the output is above)"
     fi
     if [ "$FAILED" = 0 ]; then result ok RESULT; else result FAIL RESULT; fi
     exit "$FAILED"

@@ -4,7 +4,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { requireRenderer } = require('../helpers/renderer-env.js');
+const { requireRenderer, stubLauncher } = require('../helpers/renderer-env.js');
 const { idlePowerActions, AUTO_SUSPEND_WARN_MS } = requireRenderer('home/idle-power.js');
 
 const MIN = 60 * 1000;
@@ -43,4 +43,23 @@ test('idlePowerActions — jump after wake-up (the warning was skipped): the sle
 
 test('idlePowerActions — beyond the threshold, without warning: sleep right away (no warn)', () => {
     assert.deepEqual(idlePowerActions(31 * MIN, { suspendMs: 30 * MIN, disconnectMs: 0 }, none()), ['suspend']);
+});
+
+test('checkIdle — a wall-clock jump (NTP after boot, a changed system time) does not suspend: idle runs on the monotonic clock', (t) => {
+    const { checkIdle, setIdleTimeoutMinutes } = requireRenderer('home/idle.js');
+    const { setLastInputAt } = requireRenderer('gamepad.js');
+    const { setAutoSuspendMinutes } = requireRenderer('home/idle-power.js');
+    const calls = [];
+    globalThis.launcher = stubLauncher({ systemAction: (a) => { calls.push(a); return Promise.resolve(); } });
+    t.after(() => { globalThis.launcher = stubLauncher(); setAutoSuspendMinutes(0); });
+    setIdleTimeoutMinutes(0); // no screensaver (its clock interval would keep the test alive)
+    setAutoSuspendMinutes(30);
+    checkIdle(); // the focus "return": a fresh count
+    setLastInputAt(performance.now());
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 60 * 60 * 1000 });
+    checkIdle();
+    assert.deepEqual(calls, [], 'three hours on the wall clock, no time on the monotonic one');
+    setLastInputAt(performance.now() - 31 * 60 * 1000);
+    checkIdle();
+    assert.deepEqual(calls, ['suspend'], 'the monotonic idle time does suspend');
 });

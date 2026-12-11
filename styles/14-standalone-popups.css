@@ -1,0 +1,72 @@
+/* styles/14-standalone-popups.css — The content of the two stand-alone popups on the shared `.settings-panel` frame: the in-app Flathub
+   installer (renderer/launcher-install.js) and "What's new" (renderer/changelog.js; its `.changelog-para` paragraph is reused by Settings
+   subviews); the frame itself is in 04-panels.css. The styles/NN-*.css files load in NUMERIC ORDER in index.html
+   (test/contracts/css-links.test.js). */
+
+/* In-app flatpak installer (renderer/launcher-install.js). */
+.li-status {
+    text-align: center;
+    padding: 0.6em 0 1em;
+    font-size: 0.95rem;
+}
+
+.li-cmd {
+    text-align: center;
+    font-family: var(--font-body, monospace);
+    font-size: 0.8rem;
+    color: var(--dim);
+    padding-bottom: 1em;
+    word-break: break-all;
+}
+
+.li-bar {
+    height: 0.9em;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    overflow: hidden;
+    margin: 0.4em auto;
+    max-width: 24em;
+}
+
+.li-bar-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.3s ease;
+}
+
+/* Until a % arrives (flatpak is pulling the metadata / the remote): a pulsing bar. */
+.li-bar-indeterminate {
+    animation: li-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes li-pulse {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+}
+
+.li-pct {
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--dim);
+}
+
+/* "What's new" panel (renderer/changelog.js) — informational, non-focusable rows: `### X` subheader (settings-subhead), `- item` bullet, any
+   other line a paragraph. */
+.changelog-item {
+    position: relative;
+    padding-left: 1.4em;
+}
+
+.changelog-item::before {
+    content: "▹";
+    position: absolute;
+    left: 0.3em;
+    color: var(--accent);
+}
+
+.changelog-para {
+    color: var(--dim);
+    font-size: 0.82rem;
+    padding: 0.3em 0;
+}

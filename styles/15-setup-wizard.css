@@ -1,0 +1,62 @@
+/* styles/15-setup-wizard.css — The setup wizard's own content (renderer/setup-wizard/, on the shared `.settings-panel` frame of
+   04-panels.css): the welcome step's logo, the button-layout help grid (its Controls step; also Settings → Controls), the "Done" step's
+   check list. The styles/NN-*.css files load in NUMERIC ORDER in index.html
+   (test/contracts/css-links.test.js). */
+
+/* The setup wizard's welcome step: the logo (wordmark) above the intro text. */
+.wizard-logo {
+    display: block;
+    height: 22vh;
+    max-height: 220px;
+    margin: 0 auto 0.5em;
+}
+
+/* Button layout help (renderer/controller/controller-help.js) — the grid of the wizard's "Button layout" step (one column per section) AND
+   the rows of the Settings subview. The wizard panel is only wider for this step (`:has`), the other steps keep their size. */
+#setupOverlay .settings-panel:has(.controls-help) {
+    width: min(92vw, 47.5rem);
+}
+
+.controls-help {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(17em, 1fr));
+    gap: 0.4em 1.6em;
+}
+
+.controls-help-row {
+    display: flex;
+    align-items: center;
+    gap: 0.8em;
+    padding: 0.25em 0;
+}
+
+.controls-help-keys {
+    flex: 0 0 auto;
+    min-width: 4.6em;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15em;
+    margin-right: 0.6em;
+}
+
+.controls-help-plus {
+    color: var(--dim);
+    font-size: 0.8em;
+    margin: 0 0.1em;
+}
+
+.controls-help-label {
+    color: var(--accent);
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+.controls-help-text {
+    color: var(--text);
+    font-size: 0.9rem;
+}
+
+.wiz-check {
+    display: inline-block;
+    text-align: left;
+}

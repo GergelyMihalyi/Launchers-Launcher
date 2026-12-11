@@ -17,10 +17,15 @@ const { tmpDir, withTempHome } = require('../helpers/fs.js');
 const { buildFakeIso, serialToBootLine, buildFakeParamSfo, buildFakePbp } = require('../helpers/fixtures.js');
 const {
     readGameDirs, duckstationGameId, findInstalledGames,
-    duckstationCoverPath, resolveDuckstationCover,
-    duckstationThumbnailUrl, ensureDuckstationCovers, coverNamesBySerial, duckstationResourcesDirs, duckstationGameDbMissing,
+    resolveDuckstationCover,
+    ensureDuckstationCovers, coverNamesBySerial, duckstationGameDbMissing,
     duckstationGameArgs,
 } = require('../../lib/launchers/duckstation-library.js');
+const { coverPath } = require('../../lib/launchers/shared/cover-cache.js');
+const { libretroThumbnailUrl } = require('../../lib/launchers/shared/libretro-thumbs.js');
+// the library's own cover store (createCoverStore('duckstation', 'png')) / its thumbnail system
+const duckstationCoverPath = (id) => coverPath('duckstation', id, 'png');
+const duckstationThumbnailUrl = (label) => libretroThumbnailUrl('Sony - PlayStation', label);
 const { scanRecentFor } = require('../../lib/launchers/emulator-sources/emulator-sources.js');
 
 // A PS1 disc image (a SYSTEM.CNF in the root only), either a plain 2048 bytes/sector `.iso` OR
@@ -134,14 +139,6 @@ test('findInstalledGames — a .pbp package by its PARAM.SFO serial; the gamedb 
     assert.equal(duckstationGameDbMissing(fakeHome, configRoot), false);
     assert.equal(duckstationGameDbMissing(tmpDir('gl-ds-home-'), configRoot), true);
     assert.equal(duckstationGameDbMissing(tmpDir('gl-ds-home-'), path.join(configRoot, 'not-set-up')), false); // DuckStation unused
-});
-
-test('duckstationResourcesDirs — both flatpak installations, each in the older and the AppImage-based layout, then the native ones', () => {
-    const dirs = duckstationResourcesDirs('/h');
-    const files = '/h/.local/share/flatpak/app/org.duckstation.DuckStation/current/active/files';
-    assert.deepEqual(dirs.slice(0, 2), [`${files}/bin/resources`, `${files}/squashfs-root/usr/bin/resources`]);
-    assert.ok(dirs.includes('/var/lib/flatpak/app/org.duckstation.DuckStation/current/active/files/squashfs-root/usr/bin/resources'));
-    assert.ok(dirs.includes('/usr/share/duckstation/resources'));
 });
 
 test('findInstalledGames — empty list for an empty/missing [GameList]', () => {
